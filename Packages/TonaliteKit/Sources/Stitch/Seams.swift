@@ -331,17 +331,12 @@ public struct Seams: Sendable {
     /// Frame `i` on the grid: for each cell its outline covers, the log of its luminance (corrected by its exposure,
     /// from the luminance level nearest the cell's size) and how far in from its edges.
     static func look(_ v: Frame, _ i: Int, plan: Plan, cell: Int, gw: Int, gh: Int, photometric: Photometric) -> Look {
-        var lo = (Int.max, Int.max), hi = (Int.min, Int.min)
-        let w = Double(v.picture.width), h = Double(v.picture.height), n = 32
-        for k in 0...n {
-            let t = Double(k) / Double(n)
-            for (x, y) in [(t * w, 0.0), (t * w, h), (0, t * h), (w, t * h)] {
-                guard let p = plan.projection.place(plan.middle.apply(v.direction(x - 0.5, y - 0.5))) else { continue }
-                let px = Int((p.0 * plan.focal + plan.origin.x) / Double(cell)), py = Int((p.1 * plan.focal + plan.origin.y) / Double(cell))
-                lo = (min(lo.0, px), min(lo.1, py)); hi = (max(hi.0, px), max(hi.1, py))
-            }
+        let w = Double(v.picture.width), h = Double(v.picture.height)
+        guard let b = Plan.bounds(v, projection: plan.projection, middle: plan.middle, steps: 32) else { return Look() }
+        func at(_ p: (Double, Double)) -> (Int, Int) {
+            (Int((p.0 * plan.focal + plan.origin.x) / Double(cell)), Int((p.1 * plan.focal + plan.origin.y) / Double(cell)))
         }
-        guard lo.0 <= hi.0 else { return Look() }
+        let (lo, hi) = (at(b.lo), at(b.hi))
         let x0 = max(0, lo.0 - 1), y0 = max(0, lo.1 - 1)
         let x1 = min(gw - 1, hi.0 + 1), y1 = min(gh - 1, hi.1 + 1)
         guard x0 <= x1, y0 <= y1 else { return Look() }

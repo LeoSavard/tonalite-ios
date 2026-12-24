@@ -49,7 +49,9 @@ struct ProjectionItems: View {
         if automatic {
             Button { merge(nil) } label: {
                 Text("Automatic")
-                if let own = choices.first(where: \.own) { Text(own.projection.title) }
+                if let own = choices.first(where: \.own) {
+                    Text(own.projection.title + (own.leaves >= 0.005 ? String(format: "; cuts off the outer %.0f %%", own.leaves * 100) : ""))
+                }
             }
             .accessibilityIdentifier("merge.as.automatic")
         }

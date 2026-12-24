@@ -505,8 +505,10 @@ and `Merge.shot(folder)`.
    where it is smooth over a frame, on the same places. The phone's own frames need it: their raw is not one
    exposure's all over, whatever is held ("In a dark scene").
 5. **The picture** (`Stitcher.swift`): a projection, flat for a view within 55° of its middle every way (seen from
-   the middle, so a view straight down or up is flat too), a cylinder
-   around the vertical for a wider one, a sphere for one also more than 60° up or down from level; its pixels as fine as the frames' at their middle
+   the middle, so a view straight down or up is flat too), and for a wider one as long as a flat picture that ends 65°
+   from its middle leaves out under a third of what the frames saw; else a cylinder around the vertical, or a sphere
+   where some of it is more than 60° up or down from level ("Which projection", below). It is chosen before the frames are
+   aligned. The picture's pixels are as fine as the frames' at their middle
    (the finest lens's, for a shot of three), at most 150 million. Each pixel is a direction; each frame that sees it
    (through its lens's distortion and its own warp) gives its colour by a cubic through its own pixels
    (`Picture.sampleCubic`, Catmull-Rom's weights, held within the four nearest pixels' values so an edge does not
@@ -591,20 +593,31 @@ pixels, turned as the shot was. Written as `<shot>-merged.dng` beside the frames
 The owner, 2026-12-24, of panoramas that came out bowed: "I couldn't find an option to decide for which type of
 projection I wanted before merging, and after they had merged I couldn't seem to find a way to ask for a different
 projection." The four they meant were spheres: 9 and 10 frames of the main lens, their middles 75° apart across and 98°
-up and down, corners up to 117° from the middle. By itself a merge is flat only while every corner is within 55°
-(step 5 above), and nothing on the screen said so. `Stitch/Projections.swift`:
+up and down, corners up to 117° from the middle. By itself a merge was flat only while every corner was within 55°,
+and nothing on the screen said so. `Stitch/Projections.swift`:
 
+- **By itself** (`Merge.own`; method 6, the owner's choice of 2026-12-24, of a flat picture that cuts off the far edges
+  against a sphere that keeps them): flat while every corner is within 55° of the middle, as before; and beyond that too,
+  where a flat picture leaves out under a third of what the frames saw. The owner's four leave out 27 % and are now flat;
+  their captures that leave out 41 % and more stay spheres. Else a cylinder while all of the view is within 60° of level,
+  else a sphere. How high a view goes is read from its frames' outlines: until method 6 from their corners alone, and a frame
+  that looks up has the middle of its top edge far above its corners (one at 55° up, 64° tall and 80° wide, reaches 87°,
+  its corners 54°), so that a dome could come out a cylinder. It is chosen from where the motion had the frames, as the
+  screen's choices are, so that what was said is what is made. The merge's notes say what is left out ("beyond its edges:
+  27 % of what the frames saw").
+- **A single wide row** of frames drawn flat bows in at the top and the bottom toward its middle, with nothing in its
+  corners: it opens cropped to where it is whole, as every merge does.
 - **Before a merge**: Merge as… beside the camera's Merge the panorama, Merge in the library's tile, and Projection in
-  Merge photos offer Automatic (the rule of step 5, unchanged, and still what plain Merge does), Flat, Cylinder and
+  Merge photos offer Automatic (that rule, and what plain Merge does), Flat, Cylinder and
   Sphere. In the first two each says what it does to this panorama, worked out from `panorama.json` alone in some
   milliseconds (`Merge.choices`): how much of what the frames saw it cuts off, and how much less fine it is where the
   150 million pixels do not hold it whole.
-- **Flat, of a view too wide for it**: a flat picture asked for ends 65° from its middle, across and up, and so does a
+- **Flat, of a view too wide for it**: a flat picture ends 65° from its middle, across and up, and so does a
   cylinder up and down (`Merge.widest`). At 65° a flat picture draws a thing 2.4 times larger across its way out than in
   the middle and 5.6 times along it, and it grows without end from there. What is beyond is left out: about 27 % of what
   the frames saw, for each of the owner's four. On a capture like them of 12 frames the flat picture was seen by some
-  frame at every pixel, where the sphere was 26 % unseen and opens cropped to 54 % of itself. The 65° is a first
-  choice, to be settled by the owner's eye.
+  frame at every pixel, where the sphere was 26 % unseen and opens cropped to 54 % of itself. The 65° is the owner's
+  choice, 2026-12-24, with the same picture at 60°, 65° and 70° side by side.
 - **Refused, and why said** (`Merge.Unfit`), where it would leave out more than half: before anything is developed (for
   photos, once they are placed). It is never drawn as another. The share is of the frames as the motion had them;
   where the merge then finds that the camera moved near a wall it may be another (41 % said and 54 % in the end, for one
@@ -621,9 +634,19 @@ up and down, corners up to 117° from the middle. By itself a merge is flat only
   before this has no `unmet`, and is merged again from the beginning.
 - **Your server** is sent the first merge and its `merge.json`, as before: a merge again stays on the phone.
 
-Found on the way and not fixed: the automatic plan draws nothing farther than 3 radians from the middle
-(`Plan.covering`), so a panorama all the way round loses the 16° opposite its middle. It changes what a merge computes,
-which is a new method's number.
+**All the way round** (method 6; "fix the 16 degree loss", the owner, 2026-12-24). A picture ended 3 radians from its
+middle, so that a panorama all the way round lost the 16° opposite it. A cylinder's and a sphere's picture now goes to
+180° either side, and a sphere's to straight up and straight down. How far a frame reaches is no longer read from its
+outline's points alone (`Plan.bounds`): a frame that lies across the direction opposite the middle is at both ends of the
+picture, and one with straight up or down in it has every heading. The picture's size, the rows each frame is drawn in
+and the cells it may have between the seams all come from there. The picture's two ends meet, but no seam is cut across them:
+the frames on either side of the join are placed and matched in brightness together like any others, and are not made to
+meet there. On a real capture that reaches all the way round (21 frames, Linux, 48 s) the one frame that lies across the
+join, whose part beyond 3 radians was left out before, is drawn on both sides of it, its lines running on from one end
+of the picture to the other.
+
+The contract (`contract/phone/panorama-merge.json`) has eight views without pictures, `views`: what each takes by itself,
+and the size, the origin and the share left out of each projection's picture, which the server's merge is held to.
 
 ### Matches
 
@@ -1187,7 +1210,8 @@ short, the larger picture and the server's own are offered and made as large as 
 can change from one reading to the next. This phone shows what the answer says and works out no size of its own.
 
 **Straight lines.** This merge draws a flat picture, its straight lines straight, while every frame's corner is
-within 55° of the middle across and up ("The merge", step 5). The server's own solve by itself draws a flat picture
+within 55° of the middle across and up ("The merge", step 5; since method 6 also of a wider view, its far edges cut).
+The server's own solve by itself draws a flat picture
 under 100° each way and a cylinder beyond (verticals straight, other lines bowed toward the picture's edges), so of
 the three captures above the 10- and the 17-frame ones keep their lines there and the 44-frame one, about 100°
 across, would not. Drawn flat by the server's own merge, that capture's whole part is 22,464 × 11,736 (62 s,

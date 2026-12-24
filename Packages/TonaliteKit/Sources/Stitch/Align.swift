@@ -87,6 +87,12 @@ public struct Frame: Sendable {
         return p
     }
 
+    /// Whether a world direction falls on the frame.
+    func sees(_ d: (Double, Double, Double)) -> Bool {
+        guard let p = project(d) else { return false }
+        return p.0 >= 0 && p.1 >= 0 && p.0 <= Double(picture.width - 1) && p.1 <= Double(picture.height - 1)
+    }
+
     /// A world direction as a camera that stood at `stand` sees the surface's point along it: (d / nearness − centre),
     /// times the nearness; `d` itself for a camera that stood where the others did. Nil where the surface has no point.
     @inline(__always)

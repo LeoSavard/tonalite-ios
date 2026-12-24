@@ -28,8 +28,8 @@ private func package(_ looks: [(Double, Double)]) throws -> URL {
     return dir
 }
 
-/// 128° across: a cylinder by itself, and flat still holds it (64° either way).
-private let wide = [(34.0, 2.0), (12, -1), (-11, 1), (-34, 0)]
+/// 208° across: a cylinder by itself, since a flat picture leaves out over a third of it, and under half.
+private let wide = [(74.0, 2.0), (37, -1), (0, 1), (-37, 0), (-74, 0)]
 
 @Test func aProjectionAskedForIsTheOneDrawnAndIsWrittenDown() throws {
     let dir = try package(wide)
@@ -133,7 +133,7 @@ private let wide = [(34.0, 2.0), (12, -1), (-11, 1), (-34, 0)]
     #expect(held[1].smaller < held[0].smaller)
     // Under two frames there is nothing to merge.
     var one = pano
-    one.frames.removeLast(3)
+    one.frames.removeLast(4)
     #expect(Merge.choices(one).isEmpty)
 }
 
@@ -143,15 +143,46 @@ private let wide = [(34.0, 2.0), (12, -1), (-11, 1), (-34, 0)]
     defer { try? FileManager.default.removeItem(at: dir) }
     let pano = try Panorama.read(dir)
     let flat = try #require(Merge.choices(pano).first { $0.projection == .flat })
-    #expect(flat.fits && !flat.own && flat.leaves > 0.15 && flat.leaves < 0.35, "\(flat.leaves)")
+    #expect(flat.own && flat.leaves > 0.15 && flat.leaves < 1.0 / 3, "\(flat.leaves)")
     let focal = try #require(pano.frames[0].camera).focal
     #expect(abs(Double(flat.width) - 2 * tan(65 * deg) * focal) < 4, "\(flat.width)")
-    let made = try Merge.panorama(dir, projection: .flat)
+    let made = try Merge.panorama(dir)
     #expect(made.result.projection == .flat)
-    #expect(made.notes.contains { $0.hasPrefix("asked for: flat, ") && $0.hasSuffix("% of what the frames saw beyond its edges") }, "\(made.notes)")
+    #expect(made.notes.contains { $0.hasPrefix("beyond its edges: ") }, "\(made.notes)")
     // Not a word of it where nothing is left out: a cylinder holds this one.
     let cylinder = try #require(Merge.choices(pano).first { $0.projection == .cylinder })
-    #expect(cylinder.own && cylinder.leaves == 0)
+    #expect(!cylinder.own && cylinder.leaves == 0)
+    #expect(!(try Merge.again(dir, as: .cylinder)).notes.contains { $0.hasPrefix("beyond its edges: ") })
+}
+
+@Test func aPanoramaAllTheWayRoundIsWholeOppositeItsMiddleAndAtThePoles() throws {
+    // Eight frames round the horizon: until method 6 the picture ended 172° either way.
+    let ring = try package((0..<8).map { (Double($0) * 45, 0) })
+    defer { try? FileManager.default.removeItem(at: ring) }
+    let round = try Merge.panorama(ring)
+    let s = try #require(round.solution)
+    let across: Double = Double(s.width) / s.planFocal
+    #expect(s.projection == .cylinder && abs(across - 2 * Double.pi) < 0.02, "\(across)")
+    for x in [0, 1, s.width - 2, s.width - 1] {
+        let rgb = try LinearDNGWriter.pixel(round.url, x: x, y: s.height / 2)
+        #expect(rgb[1] > 0, "column \(x) of \(s.width) is empty")
+    }
+    // The same with frames up to the pole: every row to the top is drawn, by the frames that see it.
+    var looks: [(Double, Double)] = [(0, 80), (180, 80)]
+    for k in 0..<8 { looks.append((Double(k) * 45, 0)) }
+    for k in 0..<6 { looks.append((Double(k) * 60, 40)) }
+    let dome = try package(looks)
+    defer { try? FileManager.default.removeItem(at: dome) }
+    let sphere = try Merge.panorama(dome)
+    let t = try #require(sphere.solution)
+    let top: Double = t.origin[1] / t.planFocal
+    #expect(t.projection == .sphere && abs(top - Double.pi / 2) < 0.02, "\(top)")
+    var empty = 0
+    for y in 0..<8 { for x in stride(from: 0, to: t.width, by: 16) where try LinearDNGWriter.pixel(sphere.url, x: x, y: y)[1] <= 0 { empty += 1 } }
+    #expect(empty == 0, "\(empty) places of the top rows are empty")
+    let outlines = Merge.outlines(try Panorama.read(dome))
+    let plan = Merge.panoramaPlan(outlines, as: .sphere, focal: t.planFocal, maxPixels: .max)
+    #expect(Merge.leftOut(outlines, of: plan) == 0)
 }
 
 @Test func whyAProjectionIsRefusedIsSaidInNumbers() {
