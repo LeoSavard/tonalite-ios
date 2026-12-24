@@ -133,7 +133,10 @@ struct PhotosPage: View {
                                         .frame(width: 164)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityElement(children: .combine)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityLabel(r.fileName)
+                                .accessibilityValue(Self.edited(r) ?? "On your server")
                                 .accessibilityHint("Opens it from your server")
                                 .accessibilityIdentifier("recent.server")
                                 .contextMenu {
@@ -245,7 +248,10 @@ struct PhotosPage: View {
         }
         .background(Color.panel)
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-        .accessibilityElement(children: .combine)
+        // Its name alone names it; where it was last, after.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(entry.fileName)
+        .accessibilityValue(note)
     }
 
     /// Read again when a thumbnail changes (`thumbnailVersion`).

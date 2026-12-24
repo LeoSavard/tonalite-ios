@@ -339,9 +339,11 @@ struct ServerPanoramas: View {
     /// own merge, else every file goes.
     nonisolated static func local(_ folder: URL, finished: Bool) -> Local? {
         guard let panorama = try? Panorama.read(folder), panorama.frames.count > 1 else { return nil }
+        // What goes is the newest picture (PanoramaSender.source): its size.
+        let newest = Merge.made(in: folder).first.flatMap { $0.first ? nil : $0.picture }
         func files(_ names: [String]) -> Local.Files {
             let sizes = names.map { name in
-                (try? folder.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                (try? (name == Shot.mergedName(in: folder) ? newest ?? folder.appendingPathComponent(name) : folder.appendingPathComponent(name)).resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
             }
             return Local.Files(names: names, bytes: Int64(sizes.reduce(0, +)))
         }

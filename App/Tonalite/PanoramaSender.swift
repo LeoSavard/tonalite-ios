@@ -9,6 +9,8 @@
 import BackgroundTasks
 import Foundation
 import Server
+import Still
+import Stitch
 import UIKit
 
 @MainActor
@@ -29,6 +31,30 @@ final class PanoramaSender {
     private(set) var ended = 0
     /// The packages on the server, by name, as last read (`look`).
     private(set) var there: [String: PanoramaPackage] = [:]
+
+    /// The folder the files go from. A panorama merged again as another projection goes as its newest picture (Merge.made),
+    /// under the names the server knows a panorama's first by: the files linked under those names in a folder of the same
+    /// name, no copy made. Nil where they cannot be.
+    nonisolated static func source(_ folder: URL, names: [String]) -> URL? {
+        let picture = Shot.mergedName(in: folder)
+        guard names.contains(picture), let newest = Merge.made(in: folder).first, !newest.first else { return folder }
+        let to = FileManager.default.temporaryDirectory.appendingPathComponent("send", isDirectory: true)
+            .appendingPathComponent(folder.lastPathComponent, isDirectory: true)
+        try? FileManager.default.removeItem(at: to)
+        do {
+            try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
+            for name in names {
+                let from = name == picture ? newest.picture
+                    : folder.appendingPathComponent(name == Panorama.decidedName ? Panorama.decidedName(as: newest.projection?.rawValue) : name)
+                do { try FileManager.default.linkItem(at: from, to: to.appendingPathComponent(name)) }
+                // Another volume (the drive): copied.
+                catch { try FileManager.default.copyItem(at: from, to: to.appendingPathComponent(name)) }
+            }
+            return to
+        } catch {
+            return nil
+        }
+    }
 
     private var waiting: [Job] = []
     private var current: Job?
@@ -116,7 +142,11 @@ final class PanoramaSender {
             let job = waiting.removeFirst()
             current = job
             let task = Task {
-                _ = try await client.sendPanorama(folder: job.folder, names: job.names, server: server, token: token) { [weak self] p in
+                guard let from = await Task.detached(operation: { Self.source(job.folder, names: job.names) }).value else {
+                    throw PanoramaSendError.missing(Shot.mergedName(in: job.folder))
+                }
+                defer { if from != job.folder { try? FileManager.default.removeItem(at: from) } }
+                _ = try await client.sendPanorama(folder: from, names: job.names, server: server, token: token) { [weak self] p in
                     guard let self, current?.id == job.id else { return }
                     going[job.id] = p
                     let all = Double(done + waiting.count + 1)
