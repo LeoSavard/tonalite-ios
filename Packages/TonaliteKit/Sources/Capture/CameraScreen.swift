@@ -710,7 +710,7 @@ public struct CameraView: View {
             ZStack {
                 // A mid-grey around the picture, as around the photo in the editors: black makes it look brighter
                 // and more contrasty than it is.
-                Color.ground.ignoresSafeArea()
+                Color.ground.ignoresSafeArea().onTapGesture(perform: closePanel)
                 VStack(spacing: 4) {
                 if !wide || monitorView { levelMeter }
                 if monitorView {
@@ -776,6 +776,11 @@ public struct CameraView: View {
         let side = model.turn % 180 != 0
         return PreviewView(model: model, shown: model.shownLayer)
             .aspectRatio(side ? 1 / model.aspect : model.aspect, contentMode: .fit)
+            // A tap on the picture beside an open menu closes it, and focuses nothing (the owner, 2026-12-24: "I want the
+            // menus to close once I click outside of them"). Under what stands on the picture, the menu included.
+            .overlay {
+                if open != nil { Color.clear.contentShape(Rectangle()).onTapGesture(perform: closePanel).accessibilityHidden(true) }
+            }
             .overlay(alignment: .topLeading) {
                 if let m = model.mark {
                     RoundedRectangle(cornerRadius: 4).stroke(Color.pick, lineWidth: m.held ? 3 : 1.5)
