@@ -919,6 +919,7 @@ struct PhotoModeView: View {
         }
         if depth, lidarSees {
             all.append(("Depth", model.measuresDepth ? "The LiDAR scanner measures how far things are, for blur and haze in the editor."
+                            + (threeCameras && series == nil ? " Merged, the photo keeps it; around what the main lens sees, it is estimated." : "")
                         : "This iPhone can't measure depth now, so the photo has none."))
         }
         if flash != .off { all.append(("Flash", flash == .auto ? "Fires when it is dark." : "Fires with every photo.")) }

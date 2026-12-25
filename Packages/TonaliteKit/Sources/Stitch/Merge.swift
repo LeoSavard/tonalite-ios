@@ -4,6 +4,7 @@
 // frames read and developed, aligned, their exposures brought together, and rendered. Plain Swift, tested on Linux.
 
 import Foundation
+import RawDecode
 import Still
 
 public enum Merge {
@@ -481,6 +482,10 @@ public enum Merge {
         }
         let focal = frames.first { $0.lens == resolution }?.camera.focal ?? frames[main].camera.focal
         let orientation = dngs[main].orientation
+        // The main camera's depth, where the shot has it: the merge then has one too.
+        let map = shot.depth.flatMap { d in
+            d.file == shot.cameras[main].file ? (try? Data(contentsOf: folder.appendingPathComponent(d.file), options: .mappedIfSafe)) : nil
+        }.flatMap { DNGDepth($0, asStored: true) }.map { DepthMap(width: $0.width, height: $0.height, metres: $0.metres) }
         let base = (shot.cameras[main].file as NSString).deletingPathExtension.replacingOccurrences(of: "-main", with: "")
         // As bright as the main frame opens by itself: at the gain it states, as the preview showed it.
         return try finish(frames, reference: reference, plan: { frames in
@@ -489,7 +494,7 @@ public enum Merge {
             return plan
         }, root: main, range: 2 * .pi / 180, url: folder.appendingPathComponent(base + "-merged.dng"),
            date: shot.taken, notes: ["merge of " + shot.cameras.map(\.name).joined(separator: ", ") + " at the \(resolution) lens's resolution"],
-           progress: progress, adjust: adjust ? Adjust.Options() : nil)
+           progress: progress, adjust: adjust ? Adjust.Options() : nil, depth: map)
     }
 
     /// How far from where the phone's motion said a panorama's frame is searched for, radians.
@@ -505,11 +510,11 @@ public enum Merge {
                        said: String = "where the motion said", make: String? = "Apple", model: String = "iPhone",
                        smoothTones: Bool = false, seamCells: Int? = nil, adjust: Adjust.Options? = nil,
                        motion: [Rotation]? = nil, mapped: Bool = false, level: Bool = false,
-                       meet: Meet.Options? = nil) throws -> Outcome {
+                       meet: Meet.Options? = nil, depth: DepthMap? = nil) throws -> Outcome {
         let solved = solve(frames, root: root, range: range, notes: notes, progress: progress, said: said, smoothTones: smoothTones,
                            adjust: adjust, motion: motion, level: level)
         return try draw(solved, reference: reference, plan: plan, asked: asked, url: url, date: date, progress: progress, make: make,
-                        model: model, seamCells: seamCells, mapped: mapped, meet: meet, level: level)
+                        model: model, seamCells: seamCells, mapped: mapped, meet: meet, level: level, depth: depth)
     }
 
     /// What a merge finds before it has a picture in mind: nothing of it hangs on the projection.
@@ -575,7 +580,7 @@ public enum Merge {
     /// The second half: the picture's plan, the seams cut on it, the frames made to meet along them, and the picture.
     static func draw(_ solved: Solved, reference: Float, plan makePlan: ([Frame]) -> Plan, asked: Projection?, url: URL, date: String,
                      progress: @escaping (String, Double) -> Void, make: String? = "Apple", model: String = "iPhone",
-                     seamCells: Int?, mapped: Bool, meet: Meet.Options?, level: Bool = true) throws -> Outcome {
+                     seamCells: Int?, mapped: Bool, meet: Meet.Options?, level: Bool = true, depth: DepthMap? = nil) throws -> Outcome {
         var (frames, lines) = (solved.frames, solved.notes)
         let photometric = solved.photometric
         let plan = makePlan(frames)
@@ -608,6 +613,11 @@ public enum Merge {
         }
         lines.append("method: " + method)
         let placed = frames
+        // `depth`: the root frame's map, for the picture to carry one of its own.
+        let distances = depth.flatMap { MergedDepth.drawn($0, main: solved.root, frames: frames, plan: plan) }
+        if let d = distances {
+            lines.append(String(format: "depth: %d × %d, the main camera's; %.0f %% of it estimated, around what the LiDAR saw", d.map.width, d.map.height, d.estimated * 100))
+        }
         let formatter = ISO8601DateFormatter()
         let exifDate = formatter.date(from: date).map { Shot.exifDate($0, timeZone: .current) }
         // A merge written smaller than its frames (more pixels than `maxPixels` holds) is drawn from the frames made
@@ -616,7 +626,7 @@ public enum Merge {
         frames = frames.map { $0.reduced(by: Int($0.camera.focal / plan.focal), mapped: mapped) }
         let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: reference, to: url,
                                          make: make, model: model, dateTime: exifDate, notes: lines.joined(separator: "; "),
-                                         seams: seams) { progress("Merging", $0) }
+                                         seams: seams, depth: distances?.map) { progress("Merging", $0) }
         lines.append(String(format: "%d × %d, %@, %.1f %% unseen", result.width, result.height, result.projection.rawValue, result.empty * 100))
         var outcome = Outcome(url: url, result: result, notes: lines)
         outcome.solution = Solution(root: solved.root, frames: placed, photometric: photometric, plan: plan, seams: seams, result: result)

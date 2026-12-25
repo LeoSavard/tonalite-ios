@@ -388,6 +388,17 @@ LiDAR: the plane goes on past that as it should, and what is behind comes out fa
 without patches still wrong. What has nothing to track in it keeps what the LiDAR says. **Not yet tried on a series with a
 real map.**
 
+## The depth of three cameras
+
+The owner, 2026-12-25: "the individual pictures have a depth map, but as soon as they are merged, the depth editor is no longer
+available, it should be either or". The merge has one (`Stitch/MergedDepth.swift`). The LiDAR's map is the main camera's: where the
+merge shows what that camera saw, it is that map, moved by the same placing as the picture. The ultra wide's rim, some two
+thirds of the merge, was measured by nothing: there the inverse distance goes on from the map's edge, each place the mean of its
+neighbours counted by how alike they look in the ultra wide's picture, so that it runs along a surface and stops at an edge.
+That is an estimate, and the notes say how much of the map it is. On the owner's two shots (a cat wheel before a window, a ball
+beside it; 0.65 to 2.3 m) the ring, the curtain and the ball are the LiDAR's, and the rim goes on from them without a step;
+nothing measured says how right it is there. The map is stored as a series' is, and adds under a second to the merge.
+
 ## What the bracket's ghosts were (2026-12-24)
 
 The owner, of the first real brackets: "the hdr de-ghosting needs some work". Merged as the phone had, on a Linux

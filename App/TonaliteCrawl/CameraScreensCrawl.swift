@@ -83,6 +83,38 @@ final class CameraScreensCrawl: XCTestCase {
         XCTAssertTrue(app.buttons["Back to Tonalité"].waitForExistence(timeout: 30), "a photo of the library goes back to the camera")
     }
 
+    /// Three cameras with Depth, merged: the merge has the Depth tool, as each of its photos does.
+    @MainActor
+    func testThreeCamerasMergedKeepTheirDepth() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"], three = app.buttons["photo.threeCameras"], depth = app.buttons["photo.depth"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 15), "no shutter")
+        if !three.isSelected { three.tap() }
+        if !depth.isSelected { depth.tap() }
+        app.buttons["camera.shutter"].tap()
+        let merge = app.buttons["photo.merge"], last = app.buttons["photo.last"]
+        XCTAssertTrue(merge.waitForExistence(timeout: 30), "nothing to merge")
+        merge.tap()
+        let until = Date().addingTimeInterval(120)
+        while Date() < until, last.label != "Open the merged photo" { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertEqual(last.label, "Open the merged photo", "the three did not merge")
+        three.tap()
+        last.tap()
+        XCTAssertTrue(app.buttons["group.light"].waitForExistence(timeout: 60), "the merge did not open")
+        let group = app.buttons["group.effects"]
+        XCTAssertTrue(app.reachGroup(group), "Effects could not be scrolled into the strip")
+        if !group.isSelected { group.tap() }
+        app.buttons["tab.depth"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["slider.Lens blur amount"].waitForExistence(timeout: 20), "the merge has no depth to blur by")
+        keep(app, "three cameras merged, Depth")
+        app.buttons["Back to the camera"].tap()
+    }
+
     @MainActor
     func testPhotoAndVideoAreOneButtonApartAndLinedUp() throws {
         continueAfterFailure = false
