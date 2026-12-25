@@ -371,12 +371,7 @@ final class PhotoModel {
             guard let taken else { return }
             thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
             // Merged behind the camera, which can take the next at once (MergeQueue.swift).
-            MergeQueue.shared.add(folder, kind: taken.kind) { [weak self] made in
-                guard let self, last?.folder == folder else { return }
-                last?.edit = made
-                last?.merged = true
-                thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(made) }.value
-            }
+            if last?.folder == folder { mergeBehind() } else { MergeQueue.shared.add(folder, kind: taken.kind) }
         }
     }
 
@@ -422,6 +417,18 @@ final class PhotoModel {
             Takes.shared.say("panorama: \(folder.lastPathComponent), \(pano.frames.count) frames, \(pano.lens)"
                              + (pano.exposureHeld ? ", exposure held" : ""))
             thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
+        }
+    }
+
+    /// The last shot's frames merged behind the camera, which goes on meanwhile (MergeQueue.swift).
+    func mergeBehind() {
+        guard let taken = last, taken.mergeable else { return }
+        let folder = taken.folder
+        MergeQueue.shared.add(folder, kind: taken.kind) { [weak self] made in
+            guard let self, last?.folder == folder else { return }
+            last?.edit = made
+            last?.merged = true
+            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(made) }.value
         }
     }
 
@@ -610,6 +617,8 @@ struct PhotoModeView: View {
     @State private var exposureMenu: ExposureControls.Menu?
     /// The histogram or the waveform over the picture; neither each time the camera opens.
     @State private var scope: ScopeTool?
+    /// What the camera runs, open over the picture.
+    @State private var notesOpen = false
     /// Where a tap focused, on the picture, until its mark goes.
     @State private var focused: FocusMark.Place?
     @State private var model = PhotoModel()
@@ -715,31 +724,92 @@ struct PhotoModeView: View {
         }
     }
 
+    /// A photo's screen: the picture from wall to wall, whole, at one size whatever is open or under way (the owner,
+    /// 2026-12-24: "The preview […] is very small and getting smaller as features get added. There is too much text that
+    /// could be a glyph in the corner or an optional overlay"). Nothing stands under it but the shutter's row: an open menu,
+    /// what the camera runs (behind its glyph), the lenses and what went wrong are over it, a merge on the last shot's picture.
     private var photoScreen: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             top
             ExposureControls(seconds: $seconds, iso: $iso, series: seriesChosen, longestFrame: model.longestFrame, isoRange: model.isoRange,
-                             open: $exposureMenu, scope: $scope)
+                             open: $exposureMenu, scope: $scope, part: .row)
                 .disabled(model.state == .exposing || model.state == .taking)
-            // The picture as wide as the screen: with the top row on one line it is as tall as the width allows, and
-            // the screen's margins went to it rather than to space beside it.
             picture
-                .aspectRatio(3 / 4, contentMode: .fit)
-                .overlay(alignment: .topLeading) { if let scope { ScopePanel(tool: scope, scope: model.scope).padding(10) } }
-                .overlay(alignment: .bottom) { if series != nil || !threeCameras { photoLenses.padding(10) } }
-                .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+                .aspectRatio(3024 / 4224, contentMode: .fit)
+                .overlay(alignment: .top) { overTop }
+                .overlay(alignment: .bottom) { overFoot }
+                .clipped()
                 .padding(.horizontal, -16)
-            VStack(spacing: 4) {
-                Text(model.summary).font(.footnote).foregroundStyle(Color.fg2)
-                ForEach(model.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.muted) }
-                trouble
-            }
-            .multilineTextAlignment(.center)
-            mergeRow
             Spacer(minLength: 0)
             bottomRow
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var overTop: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if exposureMenu != nil {
+                ExposureControls(seconds: $seconds, iso: $iso, series: seriesChosen, longestFrame: model.longestFrame, isoRange: model.isoRange,
+                                 open: $exposureMenu, scope: $scope, part: .menu)
+                    .padding(10)
+                    .background(Color.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+            }
+            HStack(alignment: .top) {
+                if let scope { ScopePanel(tool: scope, scope: model.scope) }
+                Spacer(minLength: 0)
+                Button { notesOpen.toggle() } label: {
+                    Image(systemName: notesOpen ? "info.circle.fill" : "info.circle").font(.system(size: 18))
+                        .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("What the camera runs")
+                .accessibilityValue(model.summary)
+                .accessibilityIdentifier("photo.info")
+            }
+            if notesOpen {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.summary).font(.footnote).foregroundStyle(Color.fg)
+                    ForEach(model.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.fg2) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(Color.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+                .allowsHitTesting(false)
+            }
+        }
+        .padding(10)
+    }
+
+    @ViewBuilder private var overFoot: some View {
+        VStack(spacing: 8) {
+            trouble.multilineTextAlignment(.center)
+            ZStack {
+                if series != nil || !threeCameras { photoLenses }
+                HStack {
+                    if let last = model.last, last.mergeable, !MergeQueue.shared.has(last.folder), model.panorama.isEmpty {
+                        Button { mergeBehind(last) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "square.2.layers.3d").accessibilityHidden(true)
+                                Text("Merge")
+                            }
+                            .font(.subheadline.weight(.medium)).padding(.horizontal, 8)
+                        }
+                        .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: false, chip: true))
+                        .accessibilityLabel(Self.mergeTitle(last.kind))
+                        .accessibilityIdentifier("photo.merge")
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(10)
+    }
+
+    /// The last shot merged behind the camera; a panorama on its own screen, as from its own.
+    private func mergeBehind(_ last: PhotoModel.LastShot) {
+        if last.kind == .panorama { merge() } else { model.mergeBehind() }
     }
 
     /// A panorama's screen: the camera's picture from wall to wall and all of it ("the preview should be shown
@@ -776,19 +846,16 @@ struct PhotoModeView: View {
             Button("Start the camera again") { restart() }
                 .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
                 .accessibilityIdentifier("photo.restart")
-        } else if let problem = (panoramaOn ? model.panorama.problem : nil) ?? model.problem {
+        } else if let problem = (panoramaOn ? model.panorama.problem : nil) ?? model.problem
+                    ?? model.last.flatMap({ MergeQueue.shared.failures[$0.folder.lastPathComponent] }) {
             overPicture(Text(problem).font(.caption).foregroundStyle(Color.danger))
         }
     }
 
     /// Words on a dark ground of their own where they stand over the picture.
-    @ViewBuilder private func overPicture(_ words: some View) -> some View {
-        if panoramaOn {
-            words.padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
-        } else {
-            words
-        }
+    private func overPicture(_ words: some View) -> some View {
+        words.padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Color.ground.opacity(0.8), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
     }
 
     /// The controls' look: on the panorama's picture, or beside a photo's.
@@ -821,8 +888,8 @@ struct PhotoModeView: View {
 
     /// Closes the menus open; true if one was.
     @discardableResult private func closeMenus() -> Bool {
-        guard exposureMenu != nil || panoramaOptions else { return false }
-        (exposureMenu, panoramaOptions) = (nil, false)
+        guard exposureMenu != nil || panoramaOptions || notesOpen else { return false }
+        (exposureMenu, panoramaOptions, notesOpen) = (nil, false, false)
         return true
     }
 
@@ -1300,10 +1367,23 @@ struct PhotoModeView: View {
                     }
                 }
                 .frame(width: 60, height: 60)
+                .overlay {
+                    // Its merge under way, the camera free meanwhile.
+                    if MergeQueue.shared.has(last.folder) {
+                        ZStack {
+                            Color.black.opacity(0.45)
+                            Circle().stroke(Color.white.opacity(0.3), lineWidth: 3).frame(width: 30, height: 30)
+                            Circle().trim(from: 0, to: max(0.03, MergeQueue.shared.share(last.folder) ?? 0))
+                                .stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                                .frame(width: 30, height: 30)
+                        }
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).stroke(Color.line))
             }
             .accessibilityLabel(last.merged ? "Open the merged photo" : "Open the last photo")
+            .accessibilityValue(MergeQueue.shared.has(last.folder) ? "Merging" : "")
             .accessibilityIdentifier("photo.last")
         } else {
             Color.clear.frame(width: 60, height: 60)

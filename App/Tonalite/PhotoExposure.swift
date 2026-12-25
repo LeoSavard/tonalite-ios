@@ -38,10 +38,20 @@ struct ExposureControls: View {
     /// The histogram or the waveform over the picture, or neither.
     @Binding var scope: ScopeTool?
 
+    /// The row of chips alone, the open menu alone (over the picture, which keeps its size), or both, one under the other.
+    var part = Part.both
+
     enum Menu { case shutter, iso, series, scope }
+    enum Part { case row, menu, both }
 
     var body: some View {
         VStack(spacing: 8) {
+            if part != .menu { row }
+            if part != .row { menu }
+        }
+    }
+
+    @ViewBuilder private var row: some View {
             // One row where it fits (it does, but for the longest shutter beside the highest ISO on a narrow
             // phone); else the third chip on a row of its own.
             ViewThatFits(in: .horizontal) {
@@ -61,6 +71,9 @@ struct ExposureControls: View {
                     }
                 }
             }
+    }
+
+    @ViewBuilder private var menu: some View {
             switch open {
             case .shutter:
                 values(HandExposure.shutters, chosen: seconds, label: { s in
@@ -101,7 +114,6 @@ struct ExposureControls: View {
             case nil:
                 EmptyView()
             }
-        }
     }
 
     /// Shutter and ISO, each opening its values.

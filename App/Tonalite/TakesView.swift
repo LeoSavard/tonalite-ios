@@ -287,11 +287,13 @@ final class TakesModel {
         // `nil` it ran on a background queue and Swift 6's isolation check stopped the app the moment a task began
         // (TestFlight 0.2.4, 2026-12-23: a crash on pressing Merge after a panorama; EXC_BREAKPOINT in
         // dispatch_assert_queue under BGTaskScheduler._runTask). The work itself still runs in its own Task.
+        let turn = Turn()
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             guard let task = task as? BGContinuedProcessingTask else {
                 task.setTaskCompleted(success: false)
                 return
             }
+            guard turn.take() else { return task.setTaskCompleted(success: true) }
             let box = ContinuedTask(task)
             Task { @MainActor in
                 let model = TakesModel.shared
@@ -306,6 +308,13 @@ final class TakesModel {
         request.strategy = .fail
         do {
             try BGTaskScheduler.shared.submit(request)
+            // One that never begins (ShotMerge.swift): sent while the app is open.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                guard turn.take() else { return }
+                let model = TakesModel.shared
+                model.work = Task { await model.runQueue(task: nil) }
+            }
             return true
         } catch {
             Takes.shared.say("sending: no continued processing task (\(error)); sending while the app is open")
