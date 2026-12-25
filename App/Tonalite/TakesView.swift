@@ -450,6 +450,7 @@ struct TakesView: View {
                         ProgressView(value: develop.fraction)
                         // A long develop watched on the low-energy screen (WorkingScreen.swift; the owner, 2026-12-19).
                         Button("Watch on a dark screen") { watching = true }
+                            .buttonStyle(ControlButtonStyle(chip: true))
                             .identified("takes.develop.watch")
                     }
                 } footer: {
@@ -525,10 +526,12 @@ private struct ServerSection: View {
                         Text("Sending…").font(.footnote)
                     }
                     Button("Stop sending") { model.stop() }
+                        .buttonStyle(ControlButtonStyle(chip: true))
                         .identified("takes.stop")
                 } else {
                     Button("Send all to your server") { sendAll() }
                         .disabled(model.takes.isEmpty)
+                        .buttonStyle(ControlButtonStyle(tone: .primary, chip: true))
                         .identified("takes.send")
                 }
                 if let left = c.footageLeft {
@@ -640,6 +643,7 @@ struct TakeView: View {
                                         .identified("take.develop.failed")
                                 }
                                 Button(take.developFailed == nil ? "Develop this take" : "Develop again") { developWhereChosen(take) }
+                                    .buttonStyle(ControlButtonStyle(tone: .primary, chip: true))
                                     .identified("take.develop")
                             }
                         } else {
@@ -666,6 +670,7 @@ struct TakeView: View {
                             if Conditions.shared.onWiFi { Task { await model.send([take]) } } else { mobileData = model.toSend([take]) }
                         }
                         .disabled(noRoom != nil)
+                        .buttonStyle(ControlButtonStyle(chip: true))
                         .identified("take.send")
                         if let noRoom {
                             Text(noRoom).font(.footnote).foregroundStyle(Color.warning)
@@ -674,6 +679,7 @@ struct TakeView: View {
                     }
                     if model.canFree(take) {
                         Button("Free up space") { freeing = true }
+                            .buttonStyle(ControlButtonStyle(chip: true))
                             .identified("take.free")
                     }
                     Button("Delete from this iPhone", role: .destructive) { deleting = take }
@@ -744,6 +750,7 @@ struct TakeView: View {
                 Button(take.serverFilms.isEmpty ? "Develop on your server" : "Develop on your server again") {
                     Task { await developOnServer(take, force: !take.serverFilms.isEmpty) }
                 }
+                .buttonStyle(ControlButtonStyle(chip: true))
                 .identified("take.server.develop")
             }
         }

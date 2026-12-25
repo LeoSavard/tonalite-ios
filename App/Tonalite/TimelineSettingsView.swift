@@ -75,7 +75,7 @@ struct TimelineSettingsView: View {
                     TextField("Height", text: $height).keyboardType(.numberPad).multilineTextAlignment(.trailing)
                         .onSubmit(applyCustom).identified("timeline.height")
                 }
-                Button("Apply the size") { applyCustom() }.identified("timeline.applySize")
+                Button("Apply the size") { applyCustom() }.chip().identified("timeline.applySize")
             } else {
                 Picker("Long edge", selection: Binding(get: { project.longEdge }, set: { setLongEdge($0) })) {
                     ForEach(Self.longEdges, id: \.0) { Text($0.1).tag($0.0) }

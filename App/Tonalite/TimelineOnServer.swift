@@ -300,6 +300,7 @@ struct ServerExportSheet: View {
                                     }
                                     .disabled(busy || ImportedFootage.shared.sending)
                                     .font(.caption.weight(.semibold))
+                                    .chip()
                                     .identified("serverExport.sendVideo")
                                 }
                             }
@@ -323,9 +324,11 @@ struct ServerExportSheet: View {
                                 }
                             }
                             .disabled(developing)
+                            .chip()
                             .identified("serverExport.develop")
                         }
                         Button("Look again") { Task { await onServer.check(model.project) } }
+                            .chip()
                             .identified("serverExport.check")
                         Button("Export on your server") {
                             Task {
@@ -338,7 +341,7 @@ struct ServerExportSheet: View {
                             }
                         }
                         .disabled(!onServer.ready)
-                        .fontWeight(.semibold)
+                        .chip(.primary)
                         .identified("serverExport.start")
                     }
                 }
