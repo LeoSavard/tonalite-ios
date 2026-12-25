@@ -201,7 +201,7 @@ struct ServerFolderView: View {
                                 // The web's chip: its edit is in a sidecar beside it.
                                 Text("edited").font(.caption).foregroundStyle(Color.fg2)
                                     .padding(.horizontal, 8).padding(.vertical, 2)
-                                    .background(Color.raised, in: Capsule())
+                                    .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                             }
                         }
                     }

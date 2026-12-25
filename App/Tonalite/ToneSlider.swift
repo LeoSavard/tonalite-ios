@@ -129,7 +129,7 @@ struct ToneSlider: View {
                     .font(.caption2.weight(.medium)).tracking(0.5)
                     .foregroundStyle(Color.fg)
                     .padding(.horizontal, 4)
-                    .background(Color.raised, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
             }
             Spacer(minLength: 8)
             if editing {
@@ -140,7 +140,7 @@ struct ToneSlider: View {
                     .monospacedDigit()
                     .foregroundStyle(Color.fg)
                     .frame(width: 80, height: 20)
-                    .background(Color.raised, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
                     .focused($fieldFocused)
                     .onSubmit { finishTyping() }
                     .onChange(of: fieldFocused) { _, focused in if !focused { finishTyping() } }

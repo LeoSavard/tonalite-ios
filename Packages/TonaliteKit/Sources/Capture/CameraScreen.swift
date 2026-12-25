@@ -845,7 +845,7 @@ public struct CameraView: View {
             }
             .overlay(alignment: .topLeading) {
                 if let m = model.mark {
-                    RoundedRectangle(cornerRadius: 4).stroke(Color.pick, lineWidth: m.held ? 3 : 1.5)
+                    RoundedRectangle(cornerRadius: Metrics.badgeRadius).stroke(Color.pick, lineWidth: m.held ? 3 : 1.5)
                         .frame(width: 72, height: 72)
                         .position(m.point)
                         .allowsHitTesting(false)
@@ -1170,7 +1170,7 @@ public struct CameraView: View {
     /// The waveform, short, for the monitoring view: its lines alone, no labels.
     private var shortWaveform: some View {
         WaveView(model: model)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.badgeRadius))
             .accessibilityLabel(model.monitoring ? "Waveform, in stops under the sensor's clip" : "Waveform")
     }
 
@@ -1424,7 +1424,7 @@ public struct CameraView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.photoRadius))
             .opacity(0.9)
             .allowsHitTesting(false)
             .accessibilityLabel(model.monitoring ? "Waveform, in stops under the sensor's clip" : "Waveform")

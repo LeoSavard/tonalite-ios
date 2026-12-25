@@ -1631,7 +1631,7 @@ struct ClipPicker: View {
                     let n = times(clip.key)
                     HStack(spacing: 12) {
                         ClipThumbnail(clip: clip).frame(width: 96)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(clip.name).font(.subheadline).foregroundStyle(Color.fg).lineLimit(1)
                             Text(VideoModel.time(clip.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.fg2)

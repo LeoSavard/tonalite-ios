@@ -54,6 +54,10 @@ enum Metrics {
     static let icon: CGFloat = 18
     static let controlRadius: CGFloat = 8
     static let cardRadius: CGFloat = 10
+    /// Thumbnails, and marks as small.
+    static let photoRadius: CGFloat = 6
+    /// A word's own ground: a badge, a field's.
+    static let badgeRadius: CGFloat = 4
 }
 
 /// A button of the control height. `quiet` in a bar; `panel` on a sheet; `overPhoto` on the photo, letting it through;

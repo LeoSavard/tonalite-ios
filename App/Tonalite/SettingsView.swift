@@ -130,7 +130,7 @@ struct SettingsView: View {
             .foregroundStyle(Color.fg)
             .padding(.horizontal, 12)
             .frame(minHeight: 56)
-            .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
     }
 }
 

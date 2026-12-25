@@ -278,7 +278,7 @@ struct UsageSection: View {
             Toggle("Record how I use the app", isOn: $usage.on)
                 .font(.subheadline).foregroundStyle(Color.fg)
                 .padding(.horizontal, 12).frame(minHeight: 56)
-                .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                 .identified("settings.usage")
             if !files.isEmpty {
                 HStack(spacing: 8) {

@@ -99,7 +99,7 @@ struct VideosPage: View {
             .font(.subheadline.weight(.medium))
             .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundStyle(filled ? Color.ground : Color.fg)
-            .background(filled ? Color.fg : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(filled ? Color.fg : Color.clear, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
     }
 
     private func sectionTitle(_ title: String) -> some View {

@@ -346,19 +346,23 @@ final class VideoLibrary {
         footage = (list + ServerClips.shared.footage).sorted { $0.date > $1.date }
     }
 
-    /// A clip's name: a take's, and when its run began (`run-20261213-105028-camera` → 13 Dec, 10:50:28); a video
-    /// brought in, its file's.
+    /// A clip's name: when its run began, then which take of it (`run-20261213-105028-camera/take-02` → Dec 13 at 10:50 AM · take 2),
+    /// so that a name cut short keeps what tells it from the others; a video brought in, its file's.
     static func name(key: String) -> String {
         let parts = key.split(separator: "/").map(String.init)
         if parts.first == importedFolder, let file = parts.last { return (file as NSString).deletingPathExtension }
         guard parts.count >= 3 else { return parts.last ?? key }
-        let take = parts[parts.count - 2], run = parts[parts.count - 3]
+        return name(run: parts[parts.count - 3], take: parts[parts.count - 2])
+    }
+
+    static func name(run: String, take: String) -> String {
         let digits = run.dropFirst(4).prefix(15)
         let parse = DateFormatter()
         parse.locale = Locale(identifier: "en_US_POSIX")
         parse.dateFormat = "yyyyMMdd-HHmmss"
         guard run.hasPrefix("run-"), let date = parse.date(from: String(digits)) else { return "\(take) · \(run)" }
-        return "\(take) · " + date.formatted(.dateTime.day().month(.abbreviated).hour().minute().second())
+        let which = Int(take.replacingOccurrences(of: "take-", with: "")).map { "take \($0)" } ?? take
+        return date.formatted(.dateTime.day().month(.abbreviated).hour().minute()) + " · " + which
     }
 
     // MARK: Timelines

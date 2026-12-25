@@ -49,6 +49,10 @@ public enum Metrics {
     public static let icon: CGFloat = 18
     public static let controlRadius: CGFloat = 8
     public static let cardRadius: CGFloat = 10
+    /// Thumbnails, and marks as small.
+    public static let photoRadius: CGFloat = 6
+    /// A word's own ground: a badge, a field's.
+    public static let badgeRadius: CGFloat = 4
 }
 
 /// A button of the control height (Tonalité's Button and Chip). `quiet` in a bar; `panel` on a sheet; `overPicture`

@@ -59,7 +59,7 @@ struct YourServerSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
         HStack(spacing: 8) {
             if server.state == .removed {
                 Button { pairing = true } label: { Text("Pair again").padding(.horizontal, 12) }.controlButton(.primary)
@@ -170,7 +170,7 @@ struct PairSheet: View {
                 .foregroundStyle(Color.fg)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
-                .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                 .identified("pair.\(label)")
         }
     }

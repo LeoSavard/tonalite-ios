@@ -131,7 +131,7 @@ struct WaitingPiece: View {
                 }
             }
             .frame(width: Self.height * 16 / 9, height: Self.height)
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.caption.weight(.medium)).foregroundStyle(Color.fg).lineLimit(1)
                 Text(clip.map { VideoModel.time($0.duration) } ?? (piece.kind == .title ? "Title" : "Picture"))
@@ -145,8 +145,8 @@ struct WaitingPiece: View {
             .accessibilityHidden(true)
         }
         .padding(4)
-        .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.line.opacity(0.6)))
+        .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).strokeBorder(Color.line.opacity(0.6)))
         .contentShape(Rectangle())
         .gesture(
             LongPressGesture(minimumDuration: 0.25)

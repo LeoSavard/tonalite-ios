@@ -565,21 +565,37 @@ private struct TakeRow: View {
 
     var body: some View {
         let toDevelop = develop.takes.contains { $0.standardizedFileURL == take.folder.standardizedFileURL }
-        VStack(alignment: .leading, spacing: 2) {
-            Text(take.title).font(.subheadline).foregroundStyle(Color.fg)
-            Text(take.run).font(.caption).foregroundStyle(Color.fg2).lineLimit(1).truncationMode(.middle)
-            Text([take.footage.day, ByteCountFormatter.string(fromByteCount: take.bytes, countStyle: .file), model.standing(take),
-                  toDevelop ? "to develop" : nil].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(Color.fg2)
-            if let why = model.problems[take.id] {
-                Text(why).font(.caption).foregroundStyle(Color.danger)
-            }
-            if take.films.isEmpty, take.developFailed != nil {
-                Text("The last develop failed").font(.caption).foregroundStyle(Color.danger)
+        HStack(spacing: 12) {
+            // What it shows, once it is developed: as every other clip in the app is told apart.
+            picture
+            VStack(alignment: .leading, spacing: 2) {
+                Text(VideoLibrary.name(run: take.run, take: take.title)).font(.subheadline).foregroundStyle(Color.fg)
+                Text([ByteCountFormatter.string(fromByteCount: take.bytes, countStyle: .file), model.standing(take),
+                      toDevelop ? "to develop" : nil].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(Color.fg2)
+                if let why = model.problems[take.id] {
+                    Text(why).font(.caption).foregroundStyle(Color.danger)
+                }
+                if take.films.isEmpty, take.developFailed != nil {
+                    Text("The last develop failed").font(.caption).foregroundStyle(Color.danger)
+                }
             }
         }
         .accessibilityElement(children: .combine)
         .identified("take.\(take.name)")
+    }
+
+    @ViewBuilder private var picture: some View {
+        Group {
+            if let film = take.films.first, let clip = VideoLibrary.shared.footage.first(where: { $0.url.standardizedFileURL == film.standardizedFileURL }) {
+                ClipThumbnail(clip: clip)
+            } else {
+                Color.raised.overlay { Image(systemName: "film").foregroundStyle(Color.muted) }
+            }
+        }
+        .frame(width: 80, height: 45)
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.photoRadius, style: .continuous))
+        .accessibilityHidden(true)
     }
 }
 
@@ -672,7 +688,7 @@ struct TakeView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color.ground)
-        .navigationTitle(take.title)
+        .navigationTitle(VideoLibrary.name(run: take.run, take: take.title))
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.readMarks() }
         .confirmationDialog("Free up space on this iPhone?", isPresented: $freeing, titleVisibility: .visible) {

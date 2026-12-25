@@ -112,8 +112,8 @@ struct LoupeOverlay: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(.rect(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.line, lineWidth: 1))
+        .clipShape(.rect(cornerRadius: Metrics.controlRadius))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius).stroke(Color.line, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.nextLoupeScale() }
         .onAppear { model.loupePixels = Int((side * displayScale).rounded()) }

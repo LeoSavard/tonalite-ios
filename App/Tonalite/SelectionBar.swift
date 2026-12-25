@@ -150,7 +150,7 @@ struct SelectionBar: View {
             }
         }
         .padding(12)
-        .background(Color.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.panel, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Selected photos")

@@ -361,7 +361,7 @@ struct MergePhotosView: View {
                 .font(.subheadline.weight(.medium))
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(Color.ground)
-                .background(Color.fg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.fg, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
         }
         .buttonStyle(.plain)
     }

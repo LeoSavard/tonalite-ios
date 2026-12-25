@@ -356,7 +356,7 @@ struct TonePad: View {
             let lo = fine ? corner : .zero
             let px = (model.recipe.perChannel - lo.x) / span, py = (model.recipe.toWhite - lo.y) / span
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.ground)
+                RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).fill(Color.ground)
                 Canvas { context, size in
                     // A line every ten (every step in fine, every five and ten stronger).
                     let lines = fine ? Array(stride(from: lo.x.rounded(.up), through: lo.x + span, by: 1)) : (1...9).map { Double($0) * 10 }
@@ -380,7 +380,7 @@ struct TonePad: View {
                     let start = CGRect(x: sx - 5, y: sy - 5, width: 10, height: 10)
                     context.stroke(Path(ellipseIn: start), with: .color(Color.fg2), lineWidth: 1.2)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                 if fine {
                     Text("FINE · \(Int(lo.x))–\(Int(lo.x + span)) × \(Int(lo.y))–\(Int(lo.y + span))")
                         .font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(Color.fg).padding(6)
@@ -533,7 +533,7 @@ struct CurveEditor: View {
                     context.stroke(dot, with: .color(Color(hex: 0xF4F4F4)), lineWidth: 2)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.ground))
+            .background(RoundedRectangle(cornerRadius: Metrics.photoRadius).fill(Color.ground))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)

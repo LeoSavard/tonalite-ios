@@ -67,7 +67,7 @@ struct IncompleteEdit: View {
                     .font(.footnote)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
-                    .background(Color.raised, in: RoundedRectangle(cornerRadius: 6))
+                    .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.photoRadius))
                 }
                 if !error.isEmpty {
                     Text(error).font(.footnote).foregroundStyle(Color.danger).fixedSize(horizontal: false, vertical: true)
@@ -78,7 +78,7 @@ struct IncompleteEdit: View {
                 Caption(text: "Takes those parts out and keeps the rest of the edit, as a new version: the one with them stays in History.")
             }
             .padding(14)
-            .background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.panel, in: RoundedRectangle(cornerRadius: Metrics.controlRadius))
             .frame(maxWidth: 440)
             .padding(16)
         }

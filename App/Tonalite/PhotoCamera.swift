@@ -1401,7 +1401,7 @@ struct PhotoModeView: View {
                 Text(waiting.words)
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Color.ground.opacity(0.7), in: Capsule())
+                    .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                     .offset(y: 52)
                     .allowsHitTesting(false)
                     .identified("panorama.waiting")
@@ -1450,7 +1450,7 @@ struct PhotoModeView: View {
                         Text("\(model.seriesTaken) of \(model.seriesOf) frames"
                              + (model.seriesTaken >= model.seriesOf ? ", \(model.seriesWritten) saved" : ""))
                             .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(Color.ground.opacity(0.7), in: Capsule())
+                            .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                             .identified("photo.frames")
                     }
                     .padding(10)
@@ -1466,7 +1466,7 @@ struct PhotoModeView: View {
                     Text(String(format: "%.1f s of %@ · %d frames", model.exposingShare * model.exposingSeconds,
                                 HandExposure.label(seconds: model.exposingSeconds), model.exposingFrames))
                         .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Color.ground.opacity(0.7), in: Capsule())
+                        .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                         .identified("photo.exposing")
                 }
                 .padding(10)
@@ -1496,7 +1496,7 @@ struct PhotoModeView: View {
                 ZStack {
                     Circle().trim(from: 0, to: model.exposingShare).stroke(Color.fg, lineWidth: 3).rotationEffect(.degrees(-90))
                         .frame(width: 76, height: 76)
-                    RoundedRectangle(cornerRadius: 6).fill(Color.danger).frame(width: 28, height: 28)
+                    RoundedRectangle(cornerRadius: Metrics.photoRadius).fill(Color.danger).frame(width: 28, height: 28)
                 }
             }
             .accessibilityLabel("Stop the long exposure")
@@ -1576,7 +1576,7 @@ private struct FocusMark: View {
     @State private var settled = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
+        RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
             .stroke(Color.pick, lineWidth: 2)
             .frame(width: 76, height: 76)
             .shadow(color: .black.opacity(0.5), radius: 2)
