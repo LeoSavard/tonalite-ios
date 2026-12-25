@@ -53,7 +53,7 @@ PhotoMerge.series(_ folder: URL, budget: Int = 120_000_000, progress:) throws ->
 | `Blend.swift` | `blend.rs`: `Plane`, `Blend.reduce`, `expand`, `fill`, `Bands`. |
 | `Linalg.swift` | `linalg.rs`: rotations, Horn's absolute orientation, the Jacobi eigensolver, Gaussian elimination. Nothing of the two merges uses it yet (the server's panorama and HDRI do); translated with the rest. |
 | `Sensels.swift`, `Refine.swift`, `Series.swift` | The phone's own: photo mode's frames as the sensor gave them, the merge corrected by them, and a folder's series into one DNG ("From the sensels"). |
-| `DepthFusion.swift`, `Field.swift` | A series' depth, from the LiDAR's map and the hand's shake ("The depth of a series"). |
+| `DepthFusion.swift`, `Field.swift` | A series' depth, from the LiDAR's map and the hand's shake ("The depth of a series"); a single photo's edges (docs/PHOTO-MODE.md, "The depth's edges"). |
 | `Bracket.swift`, `FocusStack.swift` | `merge.rs`'s `hdr` with `merge_bracket`, and `stack`: the merges whole, to a DNG. |
 | `Photo.swift` | A photo as the merges read it, half floats (`Half`, `Decoded`), `MergeFailure`. |
 | `Sources/PhotoMerge/Merges.swift` | The entry points: the phone's decode into `Photo`s. |

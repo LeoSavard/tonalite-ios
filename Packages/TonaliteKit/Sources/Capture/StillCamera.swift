@@ -129,8 +129,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var failures: [String] = []
     }
 
-    public init(options: Options, say: @escaping (String) -> Void = { _ in }) {
+    /// What makes a single photo's depth better by the photo, as it is written (`ShotWriter.Refine`); nil, nothing.
+    private let refineDepth: ShotWriter.Refine?
+
+    public init(options: Options, refineDepth: ShotWriter.Refine? = nil, say: @escaping (String) -> Void = { _ in }) {
         self.options = options
+        self.refineDepth = refineDepth
         self.say = say
     }
 
@@ -1352,7 +1356,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         // One lens alone in the main camera's place: the file is that lens's.
         if options.lens != .main { for i in frames.indices { frames[i].camera = named(frames[i].camera) } }
         return try ShotWriter.write(frames, depth: p.depth, into: folder, date: date, orientation: orientation, together: together,
-                                    notes: shotNotes, model: Self.model)
+                                    notes: shotNotes, model: Self.model, refine: refineDepth)
     }
 
     private func watchTurns() {
@@ -1639,7 +1643,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let isMain = { (f: ShotWriter.Frame) in f.camera.name == CaptureCamera.main.rawValue }
         frames = frames.filter(isMain) + frames.filter { !isMain($0) }
         return try ShotWriter.write(frames, depth: depth, into: folder, date: date, orientation: orientation,
-                                    together: spread <= 0.001 ? .synchronised : .nearest, notes: shotNotes, model: Self.model)
+                                    together: spread <= 0.001 ? .synchronised : .nearest, notes: shotNotes, model: Self.model,
+                                    refine: refineDepth)
     }
 
     /// The phone's model, as the system names it ("iPhone18,1").

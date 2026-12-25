@@ -164,7 +164,9 @@ import Testing
     var depth = ShotWriter.Depth(map: DepthMap(width: 4, height: 2, metres: [1, 2, 3, 4, 5, 6, 7, 8]), time: 100.7)
     depth.confidence = [0.5, 0.25, 0.25]
     let with = try waits.finish(depth: depth)
-    #expect(with.depth == depth.said(in: with.frames![0].file) && with.depth?.time == 100.7)
+    let reading = try #require(with.depth?.reading)
+    #expect(with.depth == depth.said(in: with.frames![0].file, reading: reading) && with.depth?.time == 100.7)
+    #expect(try Data(contentsOf: deep.appendingPathComponent(reading)) == depth.bytes)
     #expect(try Shot.read(deep) == with)
     let map = try #require(DNGDepth(Data(contentsOf: files[0])))
     #expect(map.width == 2 && map.height == 4 && zip(map.metres, [5, 1, 6, 2, 7, 3, 8, 4]).allSatisfy { abs($0 - $1) < 1e-3 })

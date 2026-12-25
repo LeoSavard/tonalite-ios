@@ -3,6 +3,7 @@
 // The depth of a series from the LiDAR's map and the hand's shake, on made-up places of known distance.
 
 import Foundation
+import RawDecode
 import Testing
 @testable import MultiFrame
 @testable import Still
@@ -125,4 +126,46 @@ private func fused(_ frames: [MosaicDNG], _ map: DepthMap) -> DepthFusion.Fused 
     let frames = (0..<4).map { frame(move: (0, 0, 0), turn: (0, 0, 0), seed: UInt64(200 + $0)) }, map = lidar()
     let alone = fused([frames[0]], map), both = fused(frames, map)
     #expect(both.note == alone.note && both.map == alone.map)
+}
+
+/// A photo written with its depth made better by itself: a map of a quarter of its pixels each way whose edges are the
+/// picture's, a note, and beside it the LiDAR's own reading, which still says where nothing came back.
+@Test func aSinglePhotosDepthHasThePicturesEdges() throws {
+    let photo = frame(move: (0, 0, 0), turn: (0, 0, 0), seed: 300)
+    var map = lidar()
+    for x in 80..<100 { map.metres[3 * map.width + x] = 0 }
+    var camera = Shot.Camera(name: "main", file: "", width: photo.width, height: photo.height, time: 0)
+    camera.intrinsics = [2 * focal, 0, Double(w), 0, 2 * focal, Double(h), 0, 0, 1]
+    var depth = ShotWriter.Depth(map: map, time: 0.6)
+    // The LiDAR's camera sees what the photo does, said in pixels of a picture half its size.
+    (depth.intrinsics, depth.referenceWidth, depth.referenceHeight) = ([focal, 0, Double(w) / 2, 0, focal, Double(h) / 2, 0, 0, 1], w, h)
+    let packed = ShotWriter.Frame(camera: camera, packed: Data(Btp2.pack(photo.sensels, width: photo.width, height: photo.height)), bytesPerRow: photo.width * 3 / 2,
+                                  pattern: photo.pattern, black: photo.black, white: photo.white, cameraToXYZ: photo.cameraToXYZ, gain: 1)
+    func written(_ refine: ShotWriter.Refine?) throws -> (shot: Shot, folder: URL, map: DepthMap) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("depth-\(UUID().uuidString)")
+        let shot = try ShotWriter.write([packed], depth: depth, into: folder, date: Date(), orientation: 1, together: .single, refine: refine)
+        let file = try Data(contentsOf: folder.appendingPathComponent(shot.cameras[0].file))
+        let d = try #require(DNGDepth(file, asStored: true))
+        return (shot, folder, DepthMap(width: d.width, height: d.height, metres: d.metres))
+    }
+    let plain = try written(nil), better = try written { PhotoDepth.refined($0, $1, $2, $3) }
+    defer { for f in [plain.folder, better.folder] { try? FileManager.default.removeItem(at: f) } }
+    #expect(plain.map.height == map.height && plain.shot.notes.isEmpty)
+    #expect(better.map.width == photo.width / 4 && better.map.height == photo.height / 4)
+    #expect(better.shot.notes.contains { $0.hasPrefix("depth from the LiDAR alone") })
+    let large = Field(plain.map.width, plain.map.height, plain.map.metres).resized(better.map.width, better.map.height)
+    let (a, b) = (found(DepthMap(width: large.w, height: large.h, metres: large.v)), found(better.map))
+    #expect(b.edges > a.edges + 0.2, "beside edges: \(a.edges), then \(b.edges)")
+    for (k, t) in things.enumerated() { #expect(abs(b.things[k] / t.z - 1) < 0.03, "\(t.z) m: \(b.things[k])") }
+
+    let said = try #require(better.shot.depth), name = try #require(said.reading)
+    let reading = [UInt8](try Data(contentsOf: better.folder.appendingPathComponent(name)))
+    #expect(said.width == map.width && said.height == map.height && reading.count == 2 * map.metres.count)
+    func half(_ i: Int) -> UInt16 { UInt16(reading[2 * i]) | UInt16(reading[2 * i + 1]) << 8 }
+    #expect(map.metres.indices.allSatisfy { half($0) == FloatTiles.half(map.metres[$0]) })
+    #expect(half(3 * map.width + 90) == 0 && half(3 * map.width + 70) != 0)
+
+    // Without what places the lens, the map stays the LiDAR's.
+    camera.intrinsics = nil
+    #expect(PhotoDepth.refined(photo, map, camera, depth) == nil)
 }

@@ -13,6 +13,7 @@ import Capture
 import ImageIO
 import Metal
 import MetalKernels
+import PhotoMerge
 import RawDecode
 import RawIngest
 import Stitch
@@ -175,7 +176,7 @@ final class PhotoModel {
         // Not a closure made here: it would be the main actor's, and the camera calls it from its own queue.
         let options = panoramaLens.map { StillCamera.Options(threeCameras: false, depth: false, lens: $0) }
             ?? .init(threeCameras: threeCameras, depth: depth, lens: lens, series: series)
-        let cam = StillCamera(options: options, say: PhotoModel.log)
+        let cam = StillCamera(options: options, refineDepth: PhotoMerge.refinedDepth, say: PhotoModel.log)
         cam.onLost = Self.lostHandler(self, cam)
         Task {
             do {

@@ -18,6 +18,22 @@ import Foundation
 import RawDecode
 import Still
 
+/// A single photo's depth: the LiDAR's map with its edges put where the picture's are, at a quarter of the photo's pixels each
+/// way (docs/PHOTO-MODE.md, "The depth's edges"). What a series does, without its shake.
+public enum PhotoDepth {
+    /// `ShotWriter.Refine`: what the camera asks as it writes a photo.
+    public static func refined(_ frame: MosaicDNG, _ map: DepthMap, _ camera: Shot.Camera, _ depth: ShotWriter.Depth) -> (map: DepthMap, note: String)? {
+        let began = Date()
+        guard let k = camera.intrinsics, let whole = map.filled(),
+              let lidar = DepthFusion.Lidar(map: whole, frame: (frame.width, frame.height), intrinsics: k, lidar: depth.intrinsics,
+                                            reference: depth.referenceWidth.flatMap { w in depth.referenceHeight.map { (w, $0) } },
+                                            columns: depth.map.width) else { return nil }
+        let made = DepthFusion.fuse(count: 1, reference: 0, focal: k[0], cx: k[2], cy: k[5], lidar: lidar) { _ in frame }
+        return (made.map, made.note + String(format: ", in %.0f ms; it had measured %.0f %% of the view", Date().timeIntervalSince(began) * 1000,
+                                             map.measuredShare * 100))
+    }
+}
+
 enum DepthFusion {
     /// The LiDAR's map on the reference's view, its rows and columns as the sensor reads them.
     struct Lidar {
@@ -26,6 +42,20 @@ enum DepthFusion {
         var cell: Double
         /// The part of the frame's view it saw (shares of its width and height); outside it `map` is an estimate.
         var seen: (x0: Double, y0: Double, x1: Double, y1: Double) = (0, 0, 1, 1)
+
+        init(map: DepthMap, cell: Double) { (self.map, self.cell) = (map, cell) }
+
+        /// `map` on the view of a `frame` with those `intrinsics`, made from a map of `columns` samples across whose camera's
+        /// are `lidar`, in `reference`'s pixels. Nil where what places them is missing.
+        init?(map: DepthMap, frame: (width: Int, height: Int), intrinsics k: [Double], lidar l: [Double]?, reference: (width: Int, height: Int)?,
+              columns: Int) {
+            guard k.count == 9, let l, l.count == 9, let reference, reference.width > 0, reference.height > 0, columns > 0,
+                  k[0] > 0, k[4] > 0, l[0] > 0, l[4] > 0 else { return nil }
+            func across(_ u: Double) -> Double { ((u - l[2]) / l[0] * k[0] + k[2]) / Double(frame.width) }
+            func down(_ v: Double) -> Double { ((v - l[5]) / l[4] * k[4] + k[5]) / Double(frame.height) }
+            self.init(map: map, cell: k[0] / (l[0] * Double(columns) / Double(reference.width)))
+            seen = (across(0), down(0), across(Double(reference.width)), down(Double(reference.height)))
+        }
     }
 
     struct Fused {
@@ -42,6 +72,8 @@ enum DepthFusion {
         let sure = Sure(lidar, frameWidth: 2 * eye.w)
         var solve = Solve(ref, eye, sure)
         progress(0.1)
+        let alone = "depth from the LiDAR alone, its edges put to the picture's"
+        guard count > 1 else { return Fused(map: metres(solve.inverse), note: alone) }
         let patches = Patches(ref.sharp)
         var others: [(picture: Field, top: Float)] = [], tracks: [Patches.Track] = []
         for k in 0..<count where k != reference {
@@ -51,7 +83,7 @@ enum DepthFusion {
             others.append((g.sharp, g.top))
             progress(0.1 + 0.4 * Double(others.count) / Double(count))
         }
-        var note = "depth from the LiDAR alone, its edges put to the picture's"
+        var note = alone
         // Two halves of the frames, each by itself: how far apart they put things is how sure the shake is. A phone that
         // stood still says nothing.
         if let fit = Shake(patches, tracks, eye, sure), fit.halves < 0.03 {
@@ -64,8 +96,11 @@ enum DepthFusion {
             note = String(format: "depth from the LiDAR and the hand's shake: it moved %.1f mm%@, sure to %.3f of 1/m", moved * 1000,
                           fit.weak ? " (the LiDAR sees too little to say it well)" : "", floor)
         }
-        let d = solve.inverse
-        return Fused(map: DepthMap(width: d.w, height: d.h, metres: d.v.map { 1 / max($0, farthest) }), note: note)
+        return Fused(map: metres(solve.inverse), note: note)
+    }
+
+    private static func metres(_ inverse: Field) -> DepthMap {
+        DepthMap(width: inverse.w, height: inverse.h, metres: inverse.v.map { 1 / max($0, farthest) })
     }
 
     /// The least inverse distance written: 333 m, beyond which nothing tells.
