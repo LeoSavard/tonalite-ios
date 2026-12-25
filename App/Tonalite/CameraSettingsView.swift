@@ -14,6 +14,7 @@ struct CameraSettingsView: View {
     @Bindable private var settings = AppSettings.shared
     var inCamera = false
     @State private var rules = SendRules.saved
+    @AppStorage(HardwareButton.key) private var hardwareButton = true
 
     var body: some View {
         Form {
@@ -21,8 +22,9 @@ struct CameraSettingsView: View {
                 recording
                 developed
                 if !inCamera { sending }
+                if HardwareButton.present { button }
                 Section {
-                    Button("Reset to defaults", role: .destructive) { store.record = RecordSettings() }
+                    Button("Reset to defaults", role: .destructive) { (store.record, hardwareButton) = (RecordSettings(), true) }
                         .identified("camera.reset")
                 }
             }
@@ -84,6 +86,15 @@ struct CameraSettingsView: View {
                 }
             }
             .font(.footnote).foregroundStyle(Color.fg2)
+        }
+    }
+
+    private var button: some View {
+        Section {
+            Toggle("Camera Control", isOn: $hardwareButton)
+                .identified("camera.hardwareButton")
+        } footer: {
+            Text("The button on the phone's side sets exposure and focus; pressed, it is the shutter, as the volume buttons are. Changed, it counts from the next time the camera opens.")
         }
     }
 

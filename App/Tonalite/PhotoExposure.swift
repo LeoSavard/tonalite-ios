@@ -44,12 +44,13 @@ struct ExposureControls: View {
     var part = Part.both
 
     enum Menu { case shutter, iso, series, scope }
-    enum Part { case row, menu, both }
+    /// `column` and `scope`: the row in two parts, for the column beside the picture held sideways.
+    enum Part { case row, column, scope, menu, both }
 
     var body: some View {
         VStack(spacing: 8) {
-            if part != .menu { row }
-            if part != .row { menu }
+            if part == .column { column } else if part == .scope { scopeChip } else if part != .menu { row }
+            if part == .menu || part == .both { menu }
         }
     }
 
@@ -117,8 +118,21 @@ struct ExposureControls: View {
             }
     }
 
-    /// Shutter and ISO, each opening its values.
+    /// Shutter, ISO and Mode at one width, filling the column.
+    private var column: some View {
+        HStack(spacing: 8) {
+            hand
+            seriesChip
+        }
+    }
+
     @ViewBuilder private var own: some View {
+        hand
+        scopeChip
+    }
+
+    /// Shutter and ISO, each opening its values.
+    @ViewBuilder private var hand: some View {
         stacked("Shutter", seconds.map { HandExposure.label(seconds: $0) } ?? "auto", on: open == .shutter || seconds != nil) {
             open = open == .shutter ? nil : .shutter
         }
@@ -127,6 +141,9 @@ struct ExposureControls: View {
             open = open == .iso ? nil : .iso
         }
         .identified("photo.iso")
+    }
+
+    private var scopeChip: some View {
         Button { open = open == .scope ? nil : .scope } label: {
             Image(systemName: "waveform.path.ecg.rectangle").padding(.horizontal, 6)
         }
@@ -191,9 +208,10 @@ struct ExposureControls: View {
                 Text(title).font(.caption2).foregroundStyle(Color.fg2)
                 Text(value).font(.subheadline.weight(.medium).monospacedDigit())
             }
-            .lineLimit(1).fixedSize().frame(minWidth: 52).padding(.horizontal, 6)
+            .lineLimit(1).fixedSize(horizontal: part != .column, vertical: true).minimumScaleFactor(0.7)
+            .frame(minWidth: 52, maxWidth: part == .column ? .infinity : nil).padding(.horizontal, part == .column ? 0 : 6)
         }
-        .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: true))
+        .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: part != .column))
         .accessibilityLabel(title + " " + value)
         .accessibilityAddTraits(on ? .isSelected : [])
     }

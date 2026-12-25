@@ -8,6 +8,10 @@
 import XCTest
 
 final class CameraScreensCrawl: XCTestCase {
+    // A test that fails while the phone lies on its side leaves the next one an upright phone (a `defer` does not run then).
+    override func setUp() async throws { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+    override func tearDown() async throws { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+
     @MainActor
     func testBackFromTheEditorIsTheCameraAsItWasLeft() throws {
         continueAfterFailure = false
@@ -83,6 +87,75 @@ final class CameraScreensCrawl: XCTestCase {
         XCTAssertTrue(app.buttons["Back to Tonalité"].waitForExistence(timeout: 30), "a photo of the library goes back to the camera")
     }
 
+    /// Held sideways, the picture lies down with the phone and is what the screen is for; the controls beside it, at the hand's
+    /// edge, none off the screen (the owner, 2026-12-25: it was no larger than a stamp).
+    @MainActor
+    func testPhotoModeSideways() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.threeCameras", "NO", "-photo.series", ""]
+        app.launch()
+        let camera = app.buttons["camera.open"], shutter = app.buttons["camera.shutter"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        for (side, turn) in [("left", UIDeviceOrientation.landscapeLeft), ("right", .landscapeRight)] {
+            XCUIDevice.shared.orientation = turn
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            let screen = app.frame
+            XCTAssertGreaterThan(screen.width, screen.height, "the phone did not turn")
+            let picture = app.otherElements["photo.picture"].firstMatch.frame
+            XCTAssertGreaterThan(picture.height, screen.height * 0.9, "the picture is \(picture.size) of \(screen.size)")
+            XCTAssertGreaterThan(picture.width, picture.height * 1.3, "the picture stands upright in a screen that lies")
+            for id in ["photo.panorama", "photo.threeCameras", "photo.depth", "photo.shutterSpeed", "photo.iso", "photo.scopes", "photo.series", "camera.shutter",
+                       "camera.mode.video", "camera.close"] {
+                let f = app.buttons[id].frame
+                XCTAssertTrue(app.buttons[id].isHittable && screen.contains(f), "\(id) is not to be reached at \(f)")
+                XCTAssertFalse(f.intersects(picture.insetBy(dx: 2, dy: 2)), "\(id) is over the picture")
+            }
+            // The lenses stand beside the shutter, on the picture's side of it: where the thumb that presses it is.
+            for lens in ["ultraWide", "main", "telephoto"] {
+                let b = app.buttons["photo.lens.\(lens)"], f = b.frame, s = shutter.frame
+                XCTAssertTrue(b.isHittable && screen.contains(f), "\(lens) is not to be reached at \(f)")
+                XCTAssertFalse(f.intersects(picture.insetBy(dx: 2, dy: 2)), "\(lens) is over the picture")
+                XCTAssertLessThan(hypot(f.midX - s.midX, f.midY - s.midY), 130, "\(lens) is far from the shutter")
+            }
+            // Beside the edge with no island, no strip is left empty.
+            if turn == .landscapeLeft {
+                let edge = ["photo.scopes", "photo.series"].map { app.buttons[$0].frame.maxX }.max() ?? 0
+                XCTAssertGreaterThan(edge, screen.width - 40, "an empty strip at the right")
+            }
+            keep(app, "photo mode, turned \(side)")
+        }
+        app.buttons["photo.series"].tap()
+        XCTAssertTrue(app.buttons["photo.hdr"].waitForExistence(timeout: 3) && app.buttons["photo.hdr"].isHittable, "Mode's menu is out of reach")
+        keep(app, "photo mode sideways, Mode open")
+        app.buttons["photo.single"].tap()
+        app.buttons["photo.lens.telephoto"].tap()
+        XCTAssertTrue(app.buttons["photo.lens.telephoto"].isSelected, "the lens by the shutter is not chosen")
+        app.buttons["photo.lens.main"].tap()
+        shutter.tap()
+        XCTAssertTrue(app.buttons["photo.last"].waitForExistence(timeout: 30), "no photo came")
+        keep(app, "photo mode sideways, a photo taken")
+        app.buttons["photo.panorama"].tap()
+        XCTAssertTrue(app.buttons["photo.panorama.options"].waitForExistence(timeout: 5), "no Options")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        for id in ["panorama.lens.main", "photo.panorama", "photo.panorama.options", "camera.shutter", "panorama.survey", "camera.close"] {
+            XCTAssertTrue(app.buttons[id].isHittable && app.frame.contains(app.buttons[id].frame), "a panorama's \(id) is not to be reached")
+        }
+        keep(app, "a panorama sideways")
+        app.buttons["photo.panorama.options"].tap()
+        XCTAssertTrue(app.buttons["photo.panorama.hold"].waitForExistence(timeout: 3), "the options did not open")
+        keep(app, "a panorama sideways, its options")
+        app.buttons["photo.panorama.options"].tap()
+        shutter.tap()
+        XCTAssertTrue(app.buttons["panorama.done"].waitForExistence(timeout: 30), "no frame came")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, "a panorama sideways, a frame taken")
+        app.buttons["panorama.done"].tap()
+        app.buttons["photo.panorama"].tap()
+    }
+
     /// Three cameras with Depth, merged: the merge has the Depth tool, as each of its photos does.
     @MainActor
     func testThreeCamerasMergedKeepTheirDepth() throws {
@@ -149,6 +222,7 @@ final class CameraScreensCrawl: XCTestCase {
         app.buttons["camera.monitor"].tap()
         XCUIDevice.shared.orientation = .landscapeLeft
         RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertGreaterThan(app.buttons["Record"].frame.maxX, app.frame.width - 60, "an empty strip at the right")
         keep(app, "video mode, sideways")
         app.buttons["camera.monitor"].tap()
         RunLoop.current.run(until: Date().addingTimeInterval(1))

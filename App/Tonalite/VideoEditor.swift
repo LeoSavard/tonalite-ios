@@ -413,6 +413,12 @@ final class VideoModel {
 
     func waiting(_ id: UUID) -> Waiting? { waiting.first { $0.id == id } }
 
+    /// A piece just placed is chosen, but not while others wait and nothing was: its tools would open and the timeline move from
+    /// under the finger that brings the next one (seen by ScreensCrawl, 2026-12-25: let go in the same place, it went elsewhere).
+    private func choosePlaced(_ placed: Selection) {
+        if waiting.isEmpty || selection != nil { selection = placed }
+    }
+
     /// A waiting clip put into the storyline at `index`, whole; it leaves the waiting area, chosen. A picture can't be
     /// a storyline clip: it goes over the storyline there instead.
     func placeInStoryline(_ id: UUID, at index: Int) {
@@ -423,7 +429,7 @@ final class VideoModel {
             project.addPicture(key: w.key, at: i)
             project.items[i].from = Self.source(of: w.key)
             unwait(id)
-            selection = .item(i)
+            choosePlaced(.item(i))
             committed()
             return
         }
@@ -437,7 +443,7 @@ final class VideoModel {
         project.add(key: w.key, duration: d, at: i)
         project.items[i].from = Self.source(of: w.key)
         unwait(id)
-        selection = .item(i)
+        choosePlaced(.item(i))
         committed()
     }
 
@@ -468,7 +474,7 @@ final class VideoModel {
         let overlayID = project.overlays[k].id
         project.overlays[k].from = Self.source(of: w.key)
         unwait(id)
-        if let n = project.overlays.firstIndex(where: { $0.id == overlayID }) { selection = .overlay(n) }
+        if let n = project.overlays.firstIndex(where: { $0.id == overlayID }) { choosePlaced(.overlay(n)) }
         committed()
     }
 
