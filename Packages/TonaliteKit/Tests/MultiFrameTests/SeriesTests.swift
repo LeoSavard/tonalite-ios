@@ -42,9 +42,9 @@ private func sensels(_ planes: [[Float]], light: Float, rng: inout Rng) -> [UInt
 }
 
 /// The series in a folder of its own, each frame `lights` times the first's light.
-private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], orientation: UInt16 = 1, in dir: URL,
+private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], orientation: UInt16 = 1, depth: DepthMap? = nil, in dir: URL,
                     change: (Int, inout [[Float]]) -> Void = { _, _ in }) throws -> [[Float]] {
-    var writer = try ShotWriter.Series(kind, into: dir, date: Date(), orientation: orientation), rng = Rng(s: 77), truth: [[Float]] = []
+    var writer = try ShotWriter.Series(kind, into: dir, date: Date(), orientation: orientation, depthToCome: depth != nil), rng = Rng(s: 77), truth: [[Float]] = []
     for (k, light) in lights.enumerated() {
         var planes = scene.map { frame(of: $0, fine: fine, w: w, h: h, view: view(k)) }
         if k == 0 { truth = planes }
@@ -55,7 +55,7 @@ private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], or
                                         bytesPerRow: w * 3 / 2, pattern: [2, 1, 1, 0], black: black, white: 4095,
                                         cameraToXYZ: LinearDNGWriter.rec2020ToXYZ, gain: 1))
     }
-    _ = try writer.finish()
+    _ = try writer.finish(depth: depth.map { ShotWriter.Depth(map: $0, time: 1) })
     return truth
 }
 
@@ -210,6 +210,31 @@ private func off(_ url: URL, _ truth: [[Float]], from o: Int, where at: (Float) 
     } }
     beside.sort()
     #expect(beside.count > 5000 && abs(beside[beside.count / 2] - 1) < 0.01 && beside[beside.count / 10] > 0.9, "\(beside[beside.count / 2])")
+}
+
+/// A series taken with depth: the merge carries the map, upright as it is, and is the picture it is without.
+@Test func aSeriesDepthGoesIntoItsMerge() throws {
+    let dir = try scratch("series-depth"), plain = try scratch("series-no-depth")
+    defer { for d in [dir, plain] { try? FileManager.default.removeItem(at: d) } }
+    // Farther along the sensor's rows and, less, down them, with a hole.
+    let (dw, dh) = (w / 8, h / 8)
+    var metres = (0..<(dw * dh)).map { 1 + Float($0 % dw) / 10 + Float($0 / dw) / 100 }
+    metres[3 * dw + 5] = 0
+    _ = try series(.burst, scene(3), lights: [1, 1, 1], orientation: 6, depth: DepthMap(width: dw, height: dh, metres: metres), in: dir)
+    _ = try series(.burst, scene(3), lights: [1, 1, 1], orientation: 6, in: plain)
+    let url = dir.appendingPathComponent("merged.dng"), without = plain.appendingPathComponent("merged.dng")
+    let merged = try Bracket.series(dir, to: url, white: 1), other = try Bracket.series(plain, to: without, white: 1)
+    #expect(merged.reference == other.reference)
+    let map = try #require(DNGDepth(Data(contentsOf: url)))
+    #expect(map.width == dh && map.height == dw)
+    for y in 0..<map.height { for x in 0..<map.width {
+        // A quarter turn clockwise, as the picture's.
+        let (sx, sy) = (y, dh - 1 - x)
+        #expect(abs(map.metres[y * map.width + x] - (1 + Float(sx) / 10 + Float(sy) / 100)) < 0.06, "\(x), \(y)")
+    } }
+    #expect(try DNGDepth(Data(contentsOf: without)) == nil)
+    let (a, b) = (try readLinearDNG(url), try readLinearDNG(without))
+    #expect(a.w == b.w && a.baselineExposure == b.baselineExposure && a.rgb == b.rgb)
 }
 
 /// The sensor's noise is found from the frames alone, whatever is in them, and goes with the ISO.

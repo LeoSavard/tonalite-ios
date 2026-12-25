@@ -11,8 +11,9 @@ extension Bracket {
     /// Merges the bracket or burst in `folder` (Shot.swift's `series`) into a linear DNG at `url`, from the frames' own
     /// sensels. The reference is the shot's own frame, or the sharpest of those of its exposure that follow it at once;
     /// the merge is upright and opens as bright as it. `white`: what the editor's decode makes of a frame's white.
-    /// `ingest`: the demosaic to use (the app's, on the GPU). `make`, `model` and `dateTime` are the DNG's. Throws `MosaicDNG.Failure` for a frame that is not one of
-    /// the phone's own mosaics, before anything is written.
+    /// A series taken with depth gives its map to the merge.
+    /// `ingest`: the demosaic to use (the app's, on the GPU). `make`, `model` and `dateTime` are the DNG's. Throws
+    /// `MosaicDNG.Failure` for a frame that is not one of the phone's own mosaics, before anything is written.
     public static func series(_ folder: URL, to url: URL, white: Float, budget: Int = 120_000_000,
                               make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil,
                               progress: (String, Double) -> Void = { _, _ in }, ingest: Photo.Ingester? = nil) throws -> Merged {
@@ -35,8 +36,12 @@ extension Bracket {
         let raw = RawMosaic(width: like.width, height: like.height, data: [], black: [0, 0, 0, 0], white: like.white,
                             pattern: RawMosaic.bayerPattern(like.pattern), period: 2)
         let phase = try? Ingest.phase(width: raw.width, height: raw.height, pattern: raw.pattern, period: 2)
+        // The map is of the first frame's view. The reference, where it is another, is a tenth of a second on at most,
+        // and what is written begins a sensel or two in: both well under one of the map's own samples, 13 pixels wide.
+        let depth = shot.depth.flatMap { try? Data(contentsOf: folder.appendingPathComponent($0.file), options: .mappedIfSafe) }
+            .flatMap { DNGDepth($0) }.map { DepthMap(width: $0.width, height: $0.height, metres: $0.metres) }
         let finish = Finish(name: kind == .bracket ? "HDR" : "Burst", toRec2020: MosaicDNG.multiply(MosaicDNG.inverse(LinearDNGWriter.rec2020ToXYZ), like.cameraToXYZ),
-                            orientation: like.orientation, white: white, shown: phase.map { ($0.x, $0.y, $0.width, $0.height) })
+                            orientation: like.orientation, white: white, shown: phase.map { ($0.x, $0.y, $0.width, $0.height) }, depth: depth)
         return try merge(photos, to: url, budget: budget, finish: finish, make: make, model: model, dateTime: dateTime, progress: progress)
     }
 }

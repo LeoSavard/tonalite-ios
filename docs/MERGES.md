@@ -221,6 +221,8 @@ reason: the editor opens it through Core Image, which would take the top tenth o
 
 As the panorama's (`Still/LinearDNG.swift`): linear Rec. 2020, half floats in Deflate tiles, upright, the camera
 named where every photo came from one, the reference's time, the notes in its ImageDescription.
+A bracket or a burst of photo mode's taken with depth: the depth map too, as the camera's own DNGs carry it
+(docs/PHOTO-MODE.md, "The depth of a series").
 
 **As bright as its reference in the editor** (the owner's rule for merges, 2026-12-13). The merge's values are in
 the reference's units, its white at 1. The file holds them over a headroom (1 while the merge's brightest value is

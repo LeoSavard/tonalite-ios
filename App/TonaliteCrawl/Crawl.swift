@@ -376,20 +376,21 @@ final class Crawler {
                     tapIfThere(app.buttons["camera.close"])
                 }
                 guard chip.waitForExistence(timeout: 5) else { return problem(at, "missing", "no “photo.series” chip in photo mode") }
+                let withDepth = app.buttons["photo.depth"].isSelected
                 guard tap("photo.series", at: at) else { return }
                 look(at + ", its menu")
                 guard app.buttons[value].waitForExistence(timeout: 3) else { return problem(at, "missing", "the menu has no “\(value)”") }
                 if !app.buttons[value].isSelected, !tap(value, at: at) { return }
-                // Lit, the chip says which; the menu is closed; Three cameras and Depth are there, unlit.
+                // Lit, the chip says which; the menu is closed; Three cameras is there, unlit; Depth is as it was.
                 if !waitUntil(3, { chip.isSelected && chip.label.hasPrefix("The shutter takes ") && !app.buttons[value].exists }) {
                     problem(at, "chip", "“\(title)” chosen: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit")"
                             + (app.buttons[value].exists ? ", its menu still open" : ""))
                 }
-                if !app.buttons["photo.threeCameras"].exists || app.buttons["photo.threeCameras"].isSelected || app.buttons["photo.depth"].isSelected {
-                    problem(at, "chips", "beside a \(what), Three cameras is away, or it or Depth is lit")
+                if !app.buttons["photo.threeCameras"].exists || app.buttons["photo.threeCameras"].isSelected || app.buttons["photo.depth"].isSelected != withDepth {
+                    problem(at, "chips", "beside a \(what), Three cameras is away or lit, or Depth is not as it was")
                 }
-                // The camera is opened again as the main one alone: the stand-in's line names neither.
-                if !app.staticTexts["Stand-in camera: a made-up chart"].waitForExistence(timeout: 3) {
+                // The camera is opened again as the main one alone: the stand-in's line does not name three.
+                if !app.staticTexts["Stand-in camera: a made-up chart" + (withDepth ? ", with depth" : "")].waitForExistence(timeout: 3) {
                     problem(at, "camera", "with a \(what) lit, the camera is not the main one alone")
                 }
                 look(at)

@@ -108,14 +108,16 @@ public enum TestChart {
     /// A bracket or a burst of the chart, as the camera takes one: each frame a DNG, and `shot.json`. Its frames are
     /// those `Bracketing.Plan` asks for, within a made-up camera's limits; a burst's are each a pixel or two off the
     /// first.
-    /// `progress` has the frames taken and written so far, and how many there will be.
+    /// `progress` has the frames taken and written so far, and how many there will be. `depth`: the chart's depth, after
+    /// the last frame.
     @discardableResult
-    public static func series(_ kind: Shot.Series, into folder: URL, date: Date, width: Int = 1024, height: Int = 768,
+    public static func series(_ kind: Shot.Series, into folder: URL, date: Date, depth: Bool = false, width: Int = 1024, height: Int = 768,
                               timeZone: TimeZone = .current,
                               progress: (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
         let limits = Bracketing.Limits(iso: 25...6400, shortest: 1.0 / 8000, longest: 1.0 / 15)
         let moves: [(x: Double, y: Double)] = [(0, 0), (1.3, -0.6), (-0.8, 1.7), (2.1, 0.9), (-1.6, -1.2), (0.4, 2.2), (-2.3, 0.3), (1.1, -1.9)]
-        var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: 1, model: "Simulator", timeZone: timeZone)
+        var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: 1, model: "Simulator", timeZone: timeZone,
+                                           depthToCome: depth)
         func taken(_ k: Int, seconds: Double, iso: Double) -> ShotWriter.Frame {
             // What that exposure lets in, against the chart's own.
             var f = frame(camera: "main", width: width, height: height, zoom: 1, time: Double(k) / 30,
@@ -145,7 +147,7 @@ public enum TestChart {
                 try add(f, step: ask.stops)
             }
         }
-        return try writer.finish(notes: ["a made-up \(kind.rawValue): no camera here"])
+        return try writer.finish(depth: depth ? Self.depth(time: Double(k) / 30 + 0.6) : nil, notes: ["a made-up \(kind.rawValue): no camera here"])
     }
 
     /// A whole shot: the main camera's frame, the depth, and with `threeCameras` the ultra wide's and telephoto's.

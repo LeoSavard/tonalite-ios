@@ -154,8 +154,9 @@ final class PhotoModel {
         return url
     }
 
-    /// Opens the camera: with `panoramaLens`, that lens alone for a panorama.
-    func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, panoramaLens: CaptureCamera? = nil) {
+    /// Opens the camera: with `panoramaLens`, that lens alone for a panorama; with `series`, for brackets and bursts; else a
+    /// photo's, with `lens`.
+    func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Bool = false, panoramaLens: CaptureCamera? = nil) {
         state = .starting
         notes = []
         lost = nil
@@ -171,7 +172,7 @@ final class PhotoModel {
         #else
         // Not a closure made here: it would be the main actor's, and the camera calls it from its own queue.
         let options = panoramaLens.map { StillCamera.Options(threeCameras: false, depth: false, lens: $0) }
-            ?? .init(threeCameras: threeCameras, depth: depth, lens: lens)
+            ?? .init(threeCameras: threeCameras, depth: depth, lens: lens, series: series)
         let cam = StillCamera(options: options, say: PhotoModel.log)
         cam.onLost = Self.lostHandler(self, cam)
         Task {
@@ -293,7 +294,7 @@ final class PhotoModel {
             return
         }
         if let series {
-            takeSeries(series)
+            takeSeries(series, depth: depth)
             return
         }
         guard state == .ready else { return }
@@ -331,8 +332,9 @@ final class PhotoModel {
     // MARK: Brackets and bursts
 
     /// A bracket or a burst (Still's Bracketing): the main camera's frames into one folder, then their merge beside
-    /// them, which the thumbnail opens. Should the merge fail, the frames stay, to be merged again.
-    private func takeSeries(_ kind: Shot.Series) {
+    /// them, which the thumbnail opens. Should the merge fail, the frames stay, to be merged again. `depth`: the
+    /// simulator's stand-in gives it too (the camera was opened with it, or without).
+    private func takeSeries(_ kind: Shot.Series, depth: Bool) {
         guard state == .ready, merging == nil else { return }
         state = .taking
         problem = nil
@@ -341,7 +343,7 @@ final class PhotoModel {
         let folder = Self.newFolder(date, kind: kind.rawValue)
         let progress = Self.seriesProgress(self)
         #if targetEnvironment(simulator)
-        let work: @Sendable () throws -> Shot = { try TestChart.series(kind, into: folder, date: date, progress: progress) }
+        let work: @Sendable () throws -> Shot = { try TestChart.series(kind, into: folder, date: date, depth: depth, progress: progress) }
         #else
         guard let cam = camera else {
             (state, seriesOf) = (.ready, 0)
@@ -355,12 +357,15 @@ final class PhotoModel {
                 let shot = try await Task.detached(priority: .userInitiated, operation: work).value
                 taken = LastShot(folder: folder, shot: shot)
                 last = taken
-                Takes.shared.say("\(kind.rawValue): \(folder.lastPathComponent), \(shot.frames?.count ?? 0) frames"
+                Takes.shared.say("\(kind.rawValue): \(folder.lastPathComponent), \(shot.frames?.count ?? 0) frames" + (shot.depth == nil ? "" : ", depth")
                                  + (shot.notes.isEmpty ? "" : "; " + shot.notes.joined(separator: "; ")))
             } catch {
                 problem = (error as NSError).localizedDescription
                 try? FileManager.default.removeItem(at: folder)
             }
+            #if !targetEnvironment(simulator)
+            if let why = cam.lost { lost = why }
+            #endif
             seriesOf = 0
             state = .ready
             guard let taken else { return }
@@ -629,10 +634,10 @@ struct PhotoModeView: View {
     }
 
     /// What the camera is opened with: it is opened again when this changes. A panorama's lens alone; for a bracket
-    /// or a burst the main camera alone, without depth (its frames at their full size and rate, whichever way this
-    /// phone gives depth); else as Three cameras and Depth say.
+    /// or a burst the main camera alone (its frames at their full size and rate, whichever way this phone gives depth),
+    /// and the depth after them if Depth is lit; else as Three cameras and Depth say.
     private var opened: String {
-        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series" : "\(threeCameras) \(depth) \(lens.rawValue)"
+        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(depth)" : "\(threeCameras) \(depth) \(lens.rawValue)"
     }
 
     @AppStorage(PhotoOptions.lensKey) private var photoLens = CaptureCamera.main.rawValue
@@ -821,7 +826,7 @@ struct PhotoModeView: View {
 
     private func start() {
         focused = nil
-        model.start(threeCameras: series == nil && threeCameras, depth: series == nil && depth && lens == .main, lens: lens,
+        model.start(threeCameras: series == nil && threeCameras, depth: depth && lens == .main, lens: lens, series: series != nil,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
 
@@ -870,18 +875,17 @@ struct PhotoModeView: View {
             .accessibilityValue(optionsLit)
             .accessibilityIdentifier("photo.panorama.options")
         } else {
-            // A bracket or a burst is the main camera's alone: these two are unlit while one is, and one of them tapped
-            // is a single photo again with it. They were away then, and the owner could not find them (2026-12-24).
+            // A bracket or a burst is the main camera's alone: Three cameras is unlit while one is, and tapped is a
+            // single photo again with it. It was away then, and the owner could not find it (2026-12-24). Depth goes
+            // with either (the owner, 2026-12-24).
             modeChip("Three cameras", symbol: "square.3.layers.3d", on: threeCameras && series == nil, words: words) {
                 threeCameras = series != nil || !threeCameras
                 seriesChoice = ""
             }
                 .accessibilityIdentifier("photo.threeCameras")
-            modeChip("Depth", symbol: "cube.transparent", on: depth && series == nil && lens == .main, words: words) {
+            modeChip("Depth", symbol: "cube.transparent", on: depth && lens == .main, words: words) {
                 // The LiDAR's depth is the main camera's: with another lens it is out, and lit again brings that one back.
-                depth = series != nil || lens != .main || !depth
-                photoLens = CaptureCamera.main.rawValue
-                seriesChoice = ""
+                if lens != .main { (depth, photoLens) = (true, CaptureCamera.main.rawValue) } else { depth.toggle() }
             }
                 .accessibilityIdentifier("photo.depth")
         }
