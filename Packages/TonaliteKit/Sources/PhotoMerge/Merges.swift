@@ -51,7 +51,7 @@ extension PhotoMerge {
         let url = folder.appendingPathComponent(Shot.mergedName(in: folder))
         let taken = ImageDecoder.taken(sources[0].url)
         do {
-            let merged = try Bracket.series(folder, to: url, white: Float(pow(2, ImageDecoder.baselineExposure(sources[0].url))), budget: budget,
+            let merged = try Bracket.series(folder, to: url, budget: budget,
                                             make: taken.make, model: taken.model ?? "Tonalite merge",
                                             dateTime: taken.date.map { Shot.exifDate($0, timeZone: .current) }, progress: progress, ingest: ingest)
             return Merge.Outcome(url: url, result: Stitcher.Result(width: merged.width, height: merged.height, projection: .flat,

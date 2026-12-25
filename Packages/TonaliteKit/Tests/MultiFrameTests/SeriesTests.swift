@@ -211,6 +211,9 @@ private func off(_ url: URL, _ truth: [[Float]], from o: Int, where at: (Float) 
     #expect(merged.width == h - 2 && merged.height == w - 2)
     let file = try readLinearDNG(url), unit = pow(2, file.baselineExposure)
     #expect(file.w == h - 2 && abs(merged.baselineExposure - 1) < 0.3)
+    // Not told how bright, it opens at the gain its reference states, as that frame does by itself.
+    let own = try Bracket.series(dir, to: dir.appendingPathComponent("own.dng")), stated = try MosaicDNG.read(dir.appendingPathComponent(Shot.read(dir).frames![own.reference].file)).baselineExposure
+    #expect(own.reference == merged.reference && abs((merged.baselineExposure - own.baselineExposure) - (1 - stated)) < 1e-4)
     let seen = merged.reference == 0 ? truth : scene(3).map { frame(of: $0, fine: fine, w: w, h: h, view: view(merged.reference)) }
     var beside: [Double] = []
     for y in stride(from: 20, to: w - 20, by: 5) { for x in stride(from: 20, to: h - 20, by: 5) {

@@ -14,6 +14,7 @@ import CoreImage.CIFilterBuiltins
 import Develop
 import Metal
 import ImageIO
+import RawDecode
 import Render
 import UniformTypeIdentifiers
 
@@ -272,8 +273,13 @@ public final class ImageDecoder: @unchecked Sendable {
     public static let standInBaselineEV = 1.15
 
     /// The stops the decode brightens a RAW's values by: the BaselineExposure it states when it is a linear DNG the
-    /// server decodes itself (ProRAW, a merge), the stand-in for any other. A RAW's white decodes to 2 to this.
-    public static func baselineExposure(_ url: URL) -> Double { LinearDNG.baselineExposure(url) ?? standInBaselineEV }
+    /// server decodes itself (ProRAW, a merge) or a photo of Tonalité's own camera, which opens as its preview showed it;
+    /// the stand-in for any other. A RAW's white decodes to 2 to this.
+    public static func baselineExposure(_ url: URL) -> Double {
+        if let stated = LinearDNG.baselineExposure(url) { return stated }
+        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe) else { return standInBaselineEV }
+        return DNGFile.ownExposure(file) ?? standInBaselineEV
+    }
 
     /// The BaselineExposure a DNG states, whether the decode takes it or not: what its values still want of gain, which
     /// a camera may give each frame of a bracket another of.

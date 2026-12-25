@@ -32,6 +32,9 @@ public struct RawFacts: Sendable {
     public var asShotMul: [Double]?
     /// The file's own colour, where it has one (a DNG's).
     public var calibrations: [CameraColor.Calibration]?
+    /// The stops the file wants over its values, for a photo of Tonalité's own camera (`DNGFile.ownExposure`); nil for any
+    /// other, whatever it states: those have the server's stand-in.
+    public var baselineExposure: Double?
     /// Whether the image stated above is the one to develop: a DNG's is, by its own rules. A maker's own file
     /// states its raw image and not which part of it the picture is made of: that is then an entry's to say
     /// (`CameraEntry.Frame`), and a file without one is refused.
@@ -114,7 +117,7 @@ public enum RawFile {
             period: facts.period, flip: facts.flip, crop: facts.crop)
         if let why = mosaic.unusable { throw UnpackFailure.damaged(why) }
         return UnpackedRaw(
-            mosaic: mosaic, camera: CameraColor(asShotMul: r.asShotMul, calibrations: r.calibrations), make: facts.make, model: facts.model,
+            mosaic: mosaic, camera: CameraColor(asShotMul: r.asShotMul, calibrations: r.calibrations, baselineExposure: facts.baselineExposure), make: facts.make, model: facts.model,
             origins: origins)
     }
 
