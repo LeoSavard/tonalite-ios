@@ -34,7 +34,7 @@ struct ChannelsPanel: View {
                     .chip()
                     .disabled(channels.isAtRest)
                     .accessibilityLabel("Reset channels")
-                    .accessibilityIdentifier("channels.reset")
+                    .identified("channels.reset")
             }
             .padding(.vertical, 4)
             if model.knowsPhotosites {

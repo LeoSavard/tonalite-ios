@@ -187,6 +187,7 @@ final class PhotoModel {
         state = .starting
         notes = []
         lost = nil
+        handLens = nil
         #if targetEnvironment(simulator)
         if let lens = panoramaLens {
             summary = "Stand-in camera: a made-up world all around, the \(lens.label) lens"
@@ -367,6 +368,8 @@ final class PhotoModel {
             #if !targetEnvironment(simulator)
             if let why = cam.lost { lost = why }
             // The flash's photo format leaves the camera to expose by itself: a hand's is set again.
+            // And the depth's or the flash's format, its focus.
+            if handLens != nil { Task.detached { cam.refocus() } }
             if flash != .off, hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
             #endif
             state = .ready
@@ -612,9 +615,25 @@ final class PhotoModel {
         // On the black above or below the picture: no place of the frame.
         guard (0...1).contains(point.x), (0...1).contains(point.y) else { return false }
         let exposing = panorama.plan == nil
+        (focusedAt, handLens) = (point, nil)
         Task.detached { cam.focus(at: point, exposing: exposing) }
         return true
     }
+
+    /// The lens where a hand put it; nil, the camera's own focus. The slider beside the picture (Capture's FocusSlider).
+    private(set) var handLens: Float?
+    private(set) var lensNow: (position: Float, nearest: Int?) = (0.5, nil)
+    @ObservationIgnored private var focusedAt = CGPoint(x: 0.5, y: 0.5)
+
+    func focus(lens: Float?) {
+        handLens = lens
+        guard let cam = camera else { return }
+        let point = focusedAt
+        Task.detached { if let lens { cam.focus(lens: lens) } else { cam.focus(at: point, exposing: false) } }
+    }
+
+    /// Where the camera's own focus has the lens, while the slider shows it.
+    func readLens() { if let now = camera?.lensNow { lensNow = now } }
 }
 
 /// The merge's develop of each frame on the GPU, as the editor's (RawIngest's MosaicIngest); the same on the processor
@@ -667,6 +686,9 @@ struct PhotoModeView: View {
     @State private var notesOpen = false
     /// Where a tap focused, on the picture, until its mark goes.
     @State private var focused: FocusMark.Place?
+    /// The focus slider beside the picture since the last tap, and how many there have been.
+    @State private var focusing = false
+    @State private var focusTaps = 0
     @State private var model = PhotoModel()
     private var seconds: Double? { session.seconds }
     private var iso: Float? { session.iso }
@@ -900,6 +922,7 @@ struct PhotoModeView: View {
         }
         if flash != .off { all.append(("Flash", flash == .auto ? "Fires when it is dark." : "Fires with every photo.")) }
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
+        if model.handLens != nil { all.append(("Focus", "Held where the slider is. Tap the picture, or Auto, to let the camera focus.")) }
         if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }
         return all
     }
@@ -1018,7 +1041,7 @@ struct PhotoModeView: View {
     }
 
     private func start() {
-        focused = nil
+        (focused, focusing) = (nil, false)
         model.start(threeCameras: series == nil && threeCameras, depth: depth && lidarSees, lens: lens, series: series != nil,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
@@ -1392,21 +1415,29 @@ struct PhotoModeView: View {
                 PhotoPreview(layer: layer, colour: model.colour, turned: model.turned) { p in
                     // With a menu open the tap closes it, and focuses nothing.
                     if closeMenus() { return }
-                    if model.focus(atLayerPoint: p) { focused = .init(point: p) }
+                    if model.focus(atLayerPoint: p) {
+                        focused = .init(point: p)
+                        (focusing, focusTaps) = (true, focusTaps + 1)
+                    }
                 }
                 if let focused { FocusMark(place: focused) { self.focused = nil }.id(focused.id) }
             }
             #if targetEnvironment(simulator)
+            // No lens to move: the slider all the same.
+            Color.clear.contentShape(Rectangle()).onTapGesture { if !closeMenus() { (focusing, focusTaps) = (true, focusTaps + 1) } }
             if let thumb = model.thumbnail {
-                Image(uiImage: thumb).resizable().scaledToFit().opacity(0.6)
+                Image(uiImage: thumb).resizable().scaledToFit().opacity(0.6).allowsHitTesting(false)
                     .accessibilityLabel("The last shot")
             } else {
                 Text(panoramaOn ? "This simulator has no camera: the shutter takes a made-up world, turning a step each frame."
                      : "This simulator has no camera: the shutter takes a made-up chart.")
                     .font(.subheadline).foregroundStyle(Color.fg2).multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.6).padding(16)
+                    .minimumScaleFactor(0.6).padding(16).allowsHitTesting(false)
             }
             #endif
+            if focusing, exposureMenu == nil, !panoramaOptions, model.panorama.frames.isEmpty {
+                focusSlider.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: AppSettings.shared.hand == .left ? .leading : .trailing)
+            }
             switch model.state {
             case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
             case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).multilineTextAlignment(.center).padding(16)
@@ -1442,6 +1473,19 @@ struct PhotoModeView: View {
             }
             aim
         }
+    }
+
+    /// At the thumb's edge of the picture, after a tap that focused.
+    private var focusSlider: some View {
+        FocusSlider(lens: model.handLens ?? model.lensNow.position, byHand: model.handLens != nil, nearest: model.lensNow.nearest, tap: focusTaps,
+                    set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, gone: { focusing = false })
+            .padding(8)
+            .task {
+                while !Task.isCancelled {
+                    model.readLens()
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
     }
 
     @ViewBuilder private var shutter: some View {

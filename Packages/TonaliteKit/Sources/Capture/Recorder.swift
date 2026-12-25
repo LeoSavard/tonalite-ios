@@ -911,6 +911,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         public var held = false
         /// The light: the camera has one, the phone allows it now, how bright it is.
         public var hasLight = false, lightAllowed = false, light: Float = 0
+        /// The nearest the lens focuses, in centimetres; 0 unknown.
+        public var nearest = 0
         /// The monitor's figures for the last frame it showed, while it shows, and where middle grey falls as the
         /// develop will show it, in stops under the sensor's clip.
         public var exposure: SensorMonitor.Figures?
@@ -934,6 +936,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             (s.kelvin, s.tint, s.lensPosition) = (r.kelvin, r.tint, r.lensPosition)
             (s.whiteBalanceLocked, s.held, s.exposureHeld) = (r.whiteBalanceHeld, r.focusHeld, r.exposureHeld)
             (s.hasLight, s.lightAllowed, s.light) = (r.hasLight, r.lightAllowed, r.light)
+            s.nearest = r.nearest
         }
         return s
     }

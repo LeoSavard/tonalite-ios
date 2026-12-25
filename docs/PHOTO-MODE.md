@@ -236,6 +236,20 @@ that leaves open is at the end ("Not tried on the phone").
 
 ### The screen
 
+**With the video camera's** (the owner, 2026-12-25). Both screens go to the display's edges. The way back is in one place, beside
+the Dynamic Island (`Capture/CameraEdges.swift`); each has the other's button at the end of the shutter's row, whose controls share
+the shutter's middle. Video's level of sound stands in the middle of the grey over the picture, "Standby" and the take's time at the
+foot of the picture, the monitoring view behind a glyph beside the light's. **Mode** is Single, HDR or Burst, one always lit, and is
+not there with Three cameras. What is set by hand (the shutter, the ISO, the histogram, video's compensation, waveform and monitoring
+view) and the last shot are kept while the app runs (`PhotoSession`, `CameraMemory`). **Back from the editor**, for a photo opened
+from the camera, is the camera (`HomeNavigation.backToCamera`). The info glyph says what is on, its name and then what it does; what
+iOS says as the camera opens is in the app's log and in `shot.json`. `CameraScreensCrawl` holds it to this; `-TonaliteVideoScreen` shows
+the video camera's real screen in the simulator, with no camera behind it.
+
+**The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
+top, near at the foot with the nearest the lens goes. It leaves after 4 s; moved, the focus is by hand until Auto or another tap.
+In video another tap only moves where the camera exposes, as before, while the focus is by hand.
+
 The exposure row has a third chip, at its far end, which says what the shutter takes: **Single**, unlit, until one of
 its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and **Burst**, with a line saying what
 each is. The lit one tapped again is a single photo as before. Lit, the chip reads HDR or Burst.

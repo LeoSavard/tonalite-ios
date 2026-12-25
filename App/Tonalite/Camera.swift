@@ -115,7 +115,13 @@ struct CameraCover: View {
         switch mode {
         case .video:
             #if targetEnvironment(simulator)
-            StandInCamera(onPhoto: { mode = .photo })
+            if ProcessInfo.processInfo.arguments.contains("-TonaliteVideoScreen") {
+                // The real screen, with no camera behind it: its layout, for a test.
+                CameraView(lab: Takes.shared, controlsOnLeft: AppSettings.shared.hand == .left, onPhoto: { mode = .photo }, settingsSheet: { AnyView(CameraSettingsView(inCamera: true)) })
+                    .environmentObject(CameraSettings.store)
+            } else {
+                StandInCamera(onPhoto: { mode = .photo })
+            }
             #else
             CameraView(lab: Takes.shared, controlsOnLeft: AppSettings.shared.hand == .left, onPhoto: { mode = .photo }, settingsSheet: { AnyView(CameraSettingsView(inCamera: true)) })
                 .environmentObject(CameraSettings.store)

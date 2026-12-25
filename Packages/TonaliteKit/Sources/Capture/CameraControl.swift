@@ -178,6 +178,8 @@ public final class CameraControl {
         public var hasLight = false
         public var lightAllowed = false
         public var light: Float = 0
+        /// The nearest the lens focuses, in centimetres; 0 where iOS does not say.
+        public var nearest = 0
     }
 
     private let cam: AVCaptureDevice
@@ -485,6 +487,7 @@ public final class CameraControl {
         let t = whiteNow()
         (r.kelvin, r.tint, r.lensPosition) = (t.temperature, t.tint, cam.lensPosition)
         (r.hasLight, r.light) = (cam.hasTorch, cam.hasTorch && cam.torchMode != .off ? cam.torchLevel : 0)
+        r.nearest = max(0, Int((Double(cam.minimumFocusDistance) / 10).rounded()))
         r.lightAllowed = r.hasLight && cam.isTorchAvailable
         let c = current
         lock.withLock {

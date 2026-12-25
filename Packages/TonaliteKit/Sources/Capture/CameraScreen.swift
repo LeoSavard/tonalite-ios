@@ -279,7 +279,9 @@ public final class CameraModel: ObservableObject {
                 }
             } catch {
                 lab.say("camera FAILED: \(error)")
-                DispatchQueue.main.async { self.state = .failed("\(error)") }
+                // In plain words; what iOS said is in the log.
+                let why = (error as NSError).localizedDescription
+                DispatchQueue.main.async { self.state = .failed(why.contains("frames a second") ? why : "The camera didn't start. Leave it and open it again.") }
             }
         }
     }
@@ -469,11 +471,25 @@ public final class CameraModel: ObservableObject {
 
     public func focus(at point: CGPoint, shownAt where_: CGPoint, hold: Bool) {
         record?.focus(at: point, hold: hold)
+        (focusedAt, focusTaps, focusing) = (point, focusTaps + 1, true)
         mark = (where_, hold)
         let current = where_
         DispatchQueue.main.asyncAfter(deadline: .now() + (hold ? 3 : 1.5)) { [self] in
             if mark?.point == current { mark = nil }
         }
+    }
+
+    /// The focus slider beside the picture (FocusSlider.swift), since the last tap.
+    @Published public var focusing = false
+    public private(set) var focusTaps = 0
+    private var focusedAt = CGPoint(x: 0.5, y: 0.5)
+
+    /// The lens by hand, or by itself again where it was last tapped.
+    public func focus(lens: Float?) {
+        var c = controls
+        if let lens { (c.focus, c.lensPosition) = (.manual, lens) } else { c.focus = .auto }
+        setControls(c)
+        if lens == nil { record?.focus(at: focusedAt) }
     }
 
     /// The controls changed on the screen: the camera follows at once, and the next take is turned and plays as they
@@ -761,8 +777,8 @@ public struct CameraView: View {
                             monitoring(full, wide: false)
                         } else {
                             preview
-                            Spacer(minLength: 8)
-                            VStack(spacing: 8) { controls }.padding(.horizontal, 16)
+                            Spacer(minLength: 4)
+                            VStack(spacing: 6) { controls }.padding(.horizontal, 16)
                         }
                     }
                     .padding(.bottom, CameraEdges.bottom)
@@ -833,6 +849,15 @@ public struct CameraView: View {
                         .frame(width: 72, height: 72)
                         .position(m.point)
                         .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: controlsOnLeft ? .leading : .trailing) {
+                if model.focusing, open == nil {
+                    let byHand = model.controls.focus == .manual
+                    FocusSlider(lens: byHand ? model.controls.lensPosition : model.status.lensPosition, byHand: byHand,
+                                nearest: model.status.nearest > 0 ? model.status.nearest : nil, tap: model.focusTaps,
+                                set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, gone: { model.focusing = false })
+                        .padding(8)
                 }
             }
             .overlay(alignment: .topTrailing) {

@@ -566,6 +566,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Focus and expose the main camera at `point` (0 to 1 across and down the frame as the sensor reads it).
     /// `exposing`: the exposure chosen there too; false leaves it as it is held.
     public func focus(at point: CGPoint, exposing: Bool = true) {
+        lock.withLock { handLens = nil }
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         if dev.isFocusPointOfInterestSupported, dev.isFocusModeSupported(.continuousAutoFocus) {
             dev.focusPointOfInterest = point
@@ -576,6 +577,28 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             dev.exposureMode = .continuousAutoExposure
         }
         dev.unlockForConfiguration()
+    }
+
+    /// The lens where a hand put it, until a tap focuses again. Under `lock`.
+    private var handLens: Float?
+
+    /// The lens moved by hand, 0 the nearest it focuses, 1 the farthest, and held there.
+    public func focus(lens: Float) {
+        lock.withLock { handLens = lens }
+        refocus()
+    }
+
+    /// The hand's focus set again: a format given back to a camera, after the depth or the flash, takes it away.
+    public func refocus() {
+        guard let lens = lock.withLock({ handLens }), let dev = devices[.main], dev.isLockingFocusWithCustomLensPositionSupported,
+              (try? dev.lockForConfiguration()) != nil else { return }
+        dev.setFocusModeLocked(lensPosition: min(max(lens, 0), 1))
+        dev.unlockForConfiguration()
+    }
+
+    /// Where the lens is now, and the nearest it focuses in centimetres, where iOS says it.
+    public var lensNow: (position: Float, nearest: Int?)? {
+        devices[.main].map { ($0.lensPosition, $0.minimumFocusDistance > 0 ? Int((Double($0.minimumFocusDistance) / 10).rounded()) : nil) }
     }
 
     /// Holds the focus where the autofocus has it, once the lens has stopped moving (or after `timeout`): what the
@@ -1679,6 +1702,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let taken = Result { () throws -> FlashPhoto.Taken in
             guard fits, ![.appleLog, .appleLog2].contains(camera.activeColorSpace) else { throw err("The camera refuses a photo with the flash") }
             try flash.prepare()
+            refocus()
             // The camera meters and focuses again in its photo format: what the flash is weighed against.
             Thread.sleep(forTimeInterval: 0.2)
             while clock() - began < 1.2, camera.isAdjustingExposure || camera.isAdjustingFocus { Thread.sleep(forTimeInterval: 0.02) }

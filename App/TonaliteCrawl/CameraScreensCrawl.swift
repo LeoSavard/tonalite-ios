@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The two cameras' screens (the owner, 2026-12-25): Back from the editor is the camera, as it was left; Mode is Single, HDR
+// or Burst, and away with Three cameras; the way back is in one place in photo and in video, and each has the other's
+// button; the row of the record button has one middle.
+//   TONALITE_CRAWL_ONLY=CameraScreensCrawl dev/crawl
+
+import XCTest
+
+final class CameraScreensCrawl: XCTestCase {
+    @MainActor
+    func testBackFromTheEditorIsTheCameraAsItWasLeft() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"], mode = app.buttons["photo.series"], three = app.buttons["photo.threeCameras"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 15), "no shutter")
+        // Three cameras: nothing else to choose. Off, Mode is there.
+        if !three.isSelected { three.tap() }
+        XCTAssertTrue(gone(mode), "Mode is offered beside Three cameras")
+        app.buttons["photo.info"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["photo.explained"].firstMatch.waitForExistence(timeout: 3), "the glyph explains nothing")
+        keep(app, "Three cameras, explained")
+        app.buttons["photo.info"].tap()
+        three.tap()
+        XCTAssertTrue(mode.waitForExistence(timeout: 5), "no Mode")
+        for (id, name) in [("photo.burst", "Burst"), ("photo.burst", "Burst"), ("photo.single", "Single"), ("photo.single", "Single")] {
+            mode.tap()
+            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 3), "the menu has no \(name)")
+            if name == "Burst" { keep(app, "Mode, open") }
+            app.buttons[id].tap()
+            XCTAssertEqual(mode.label, "Mode \(name)", "chosen, or chosen again, \(name) is not what stands")
+        }
+        app.buttons["photo.iso"].tap()
+        app.buttons["photo.iso.400"].tap()
+        app.buttons["photo.info"].tap()
+        keep(app, "Single, explained")
+        app.buttons["photo.info"].tap()
+        // A tap on the picture brings the focus slider at the thumb's edge; moved, it stays, with Auto; let be, it goes.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35)).tap()
+        let slider = app.descendants(matching: .any)["focus.slider"].firstMatch, auto = app.buttons["focus.auto"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 3), "a tap brought no focus slider")
+        XCTAssertGreaterThan(slider.frame.midX, app.frame.width * 0.8, "it is not at the edge")
+        let knob = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        knob.press(forDuration: 0.05, thenDragTo: knob.withOffset(CGVector(dx: 0, dy: 60)))
+        XCTAssertTrue(auto.waitForExistence(timeout: 3), "moved, the focus is not by hand")
+        XCTAssertTrue((slider.value as? String ?? "").hasSuffix("by hand"), "\(slider.value ?? "")")
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        XCTAssertTrue(slider.exists, "by hand, it left")
+        keep(app, "the focus slider")
+        auto.tap()
+        let until = Date().addingTimeInterval(8)
+        while Date() < until, slider.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertFalse(slider.exists, "let be, it stays")
+        app.buttons["camera.shutter"].tap()
+        let last = app.buttons["photo.last"]
+        XCTAssertTrue(last.waitForExistence(timeout: 30), "no photo came")
+        last.tap()
+        let back = app.buttons["Back to the camera"]
+        XCTAssertTrue(back.waitForExistence(timeout: 30), "the editor does not go back to the camera")
+        back.tap()
+        XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 10), "Back is not the camera")
+        XCTAssertEqual(app.buttons["photo.iso"].label, "ISO 400", "the ISO was forgotten")
+        XCTAssertTrue(last.waitForExistence(timeout: 3), "the last photo was forgotten")
+        keep(app, "photo mode, back from the editor")
+        // Closed and opened again.
+        app.buttons["camera.close"].tap()
+        XCTAssertTrue(camera.waitForExistence(timeout: 10), "closing the camera is not Home")
+        camera.tap()
+        XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["photo.iso"].label, "ISO 400", "the ISO was forgotten once the camera was closed")
+        app.buttons["photo.iso"].tap()
+        app.buttons["photo.iso.auto"].tap()
+        app.buttons["camera.close"].tap()
+        // A photo opened from the library goes back there.
+        app.buttons["home.photos"].tap()
+        let shot = app.buttons.matching(identifier: "library.shot").firstMatch
+        XCTAssertTrue(shot.waitForExistence(timeout: 15), "the library lists nothing")
+        shot.tap()
+        XCTAssertTrue(app.buttons["Back to Tonalité"].waitForExistence(timeout: 30), "a photo of the library goes back to the camera")
+    }
+
+    @MainActor
+    func testPhotoAndVideoAreOneButtonApartAndLinedUp() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // The mode is not among the arguments: it could not be changed then.
+        app.launchArguments = ["-TonaliteVideoScreen"]
+        app.launch()
+        let camera = app.buttons["camera.open"], close = app.buttons["camera.close"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["camera.mode.photo"].waitForExistence(timeout: 5), "the camera button's menu has no Photo")
+        app.buttons["camera.mode.photo"].tap()
+        let shutter = app.buttons["camera.shutter"], video = app.buttons["camera.mode.video"], photo = app.buttons["camera.mode.photo"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        let place = close.frame, row = shutter.frame.midY
+        XCTAssertEqual(video.frame.midY, row, accuracy: 1, "video's button is not level with the shutter")
+        video.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 15), "video has no way to photo mode")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, "video mode")
+        XCTAssertEqual(close.frame.midX, place.midX, accuracy: 1, "the way back moves")
+        XCTAssertEqual(close.frame.midY, place.midY, accuracy: 1, "the way back moves")
+        let record = app.buttons["Record"].frame
+        XCTAssertEqual(record.midX, app.frame.midX, accuracy: 1, "the record button is not in the middle")
+        XCTAssertEqual(record.midY, row, accuracy: 1, "the record button is not where the shutter is")
+        for id in ["camera.light", "camera.monitor", "camera.mode.photo"] {
+            XCTAssertEqual(app.buttons[id].frame.midY, record.midY, accuracy: 1, "\(id) is not level with the record button")
+        }
+        app.buttons["camera.monitor"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, "video mode, monitoring")
+        app.buttons["camera.monitor"].tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        keep(app, "video mode, sideways")
+        app.buttons["camera.monitor"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, "video mode, monitoring sideways")
+        app.buttons["camera.monitor"].tap()
+        XCUIDevice.shared.orientation = .portrait
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        photo.tap()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "photo mode did not come")
+        app.buttons["photo.panorama"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, "a panorama")
+        app.buttons["photo.panorama"].tap()
+    }
+
+    @MainActor private func gone(_ e: XCUIElement) -> Bool {
+        let until = Date().addingTimeInterval(3)
+        while Date() < until { if !e.exists { return true }; RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        return !e.exists
+    }
+
+    @MainActor private func keep(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}
