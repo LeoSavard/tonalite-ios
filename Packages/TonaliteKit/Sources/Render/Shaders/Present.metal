@@ -20,7 +20,8 @@ struct PresentParams {
     float nearest;     // 1: each image pixel a sharp square when enlarged (the loupe); 0: bilinear
     float4 background; // linear display RGB outside the image
     float4 clip;       // show at white (0/1), show at black (0/1), the at-white and at-black levels
-    float4 span;       // the destination's columns this pass writes: x from, x to (exclusive)
+    float4 span;       // the destination's columns this pass writes: x from, x to (exclusive); z 1 when the picture's alpha
+                       // is its opacity, and the board shows through it; unused
     float4 mask;       // show a mask (0/1), inverted (0/1), its slice
     float4 maskPlace;  // the mask's uv from the source's: offset xy, scale zw (a loupe's tile is part of the frame)
     float4 peak;       // focus peaking: the peaking colour (linear, the display's), and the threshold (0: off)
@@ -76,7 +77,7 @@ kernel void present_linear(
             colour = float3(0.0f, 0.0f, 1.0f);
         } else if (p.peak.w > 0.0f && focus.sample(bilinear, uv).r >= p.peak.w) {
             colour = p.peak.rgb;
-        } else if (picture.a < 1.0f) {
+        } else if (p.span.z > 0.5f && picture.a < 1.0f) {
             colour = overBoard(colour, max(picture.a, 0.0f), gid);
         }
     }

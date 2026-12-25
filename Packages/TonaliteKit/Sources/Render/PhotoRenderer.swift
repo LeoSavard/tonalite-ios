@@ -471,14 +471,16 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
                     into: commands, source: other, destination: target, placement: placement, geometry: map,
-                    background: background, clip: clip, nearest: pixelated, columns: 0..<line, focus: peaking)
+                    background: background, clip: clip, nearest: pixelated, columns: 0..<line, focus: peaking,
+                    transparent: split.recipe.channels?.isTransparent == true)
                 columns = line..<Float(target.width)
             }
             present.encode(
                 into: commands, source: developed, destination: target, placement: placement, geometry: map,
                 background: background, clip: clip, nearest: pixelated, columns: columns,
                 mask: develops ? maskShown(headroom: headroom, size: SIMD2(developed.width, developed.height), commands: commands) : nil,
-                focus: peaking.map { focusThroughLens($0, for: recipe, commands: commands) })
+                focus: peaking.map { focusThroughLens($0, for: recipe, commands: commands) },
+                transparent: develops && recipe.channels?.isTransparent == true)
             if develops, histogramDue { countTones(developed, headroom: headroom, into: commands) }
             if Self.diary {
                 commands.addCompletedHandler { b in

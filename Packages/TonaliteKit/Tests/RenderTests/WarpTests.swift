@@ -84,5 +84,29 @@ struct WarpTests {
         #expect(at(9, 0) == [10, 0])
         #expect(at(0, 19) == [29, 9])
     }
+
+    @Test("The board shows through a picture's opacity only when the pass is told the picture has one")
+    func presentShowsTheBoard() throws {
+        let gpu = try GPU()
+        let present = try PresentKernel(gpu: gpu)
+        // The ramp's alpha is 0.5 everywhere.
+        let src = try Self.ramp(gpu, 40, 20)
+        func shown(transparent: Bool) throws -> [Float] {
+            let dst = try Self.texture(gpu, 40, 20)
+            let out = try Self.read(gpu, dst) {
+                present.encode(
+                    into: $0, source: src, destination: dst, placement: CGRect(x: 0, y: 0, width: 40, height: 20),
+                    displaySpace: .rec2020, nearest: true, transparent: transparent)
+            }
+            // Texel (1, 0), red 1, on the board's first square; and (17, 0), red 17, on its second.
+            return [out[4], out[17 * 4]]
+        }
+        let plain = try shown(transparent: false)
+        #expect(abs(plain[0] - 1) < 0.001 && abs(plain[1] - 17) < 0.01, "\(plain)")
+        // Halfway, encoded, between the picture and the board's 0.45 and 0.6.
+        let halfway = { (c: Double, board: Double) in Float(SRGB.decode((SRGB.encode(c) + board) / 2)) }
+        let got = try shown(transparent: true)
+        #expect(abs(got[0] - halfway(1, 0.45)) < 0.001 && abs(got[1] - halfway(17, 0.6)) < 0.01, "\(got)")
+    }
 }
 #endif
