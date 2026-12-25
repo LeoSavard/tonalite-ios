@@ -47,4 +47,22 @@ private func found(_ pattern: String, but allowed: (String, String) -> Bool = { 
         let others = found(#"pickerStyle\(\.segmented\)"#) + found(#"\? Color\.fg : Color\.raised"#)
         #expect(others.isEmpty, "\(others.joined(separator: "\n"))")
     }
+
+    @Test("An explanation on the screen is 15 words or fewer; the rest is behind an ⓘ") func words() {
+        let long = lines.compactMap { line -> String? in
+            guard let start = line.text.range(of: #"(Caption\(text: |Hint\()""#, options: .regularExpression) else { return nil }
+            // To the string's closing quote; what is interpolated counts as a word.
+            var words = "", depth = 0, escaped = false
+            for c in line.text[start.upperBound...] {
+                if escaped { escaped = false; if c == "(" { depth += 1; words += "x" }; continue }
+                if c == "\\" { escaped = true; continue }
+                if depth > 0 { if c == "(" { depth += 1 } else if c == ")" { depth -= 1 }; continue }
+                if c == "\"" { break }
+                words.append(c)
+            }
+            let n = words.split(whereSeparator: \.isWhitespace).count
+            return n > 15 ? "\(line.file):\(line.at): \(n) words: \(words)" : nil
+        }
+        #expect(long.isEmpty, "\(long.joined(separator: "\n"))")
+    }
 }

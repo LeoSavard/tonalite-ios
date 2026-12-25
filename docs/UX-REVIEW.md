@@ -109,7 +109,20 @@ the photo). **Develop** on the Videos page itself, when takes wait, would save t
 
 ## Words
 
-@@WORDS@@
+The web's rule since 2026-12-17: an explanation always on the screen is 15 words or fewer, and the rest is behind an ⓘ. The phone had
+222 longer strings; some 80 were errors, questions before something is lost, logs and file formats, which stay whole. Of the rest, 140
+were cut to the web's short words where the web has the same line, or moved:
+
+- **What a term means** is the glossary's, behind the ⓘ beside the control or the caption.
+- **What no entry says**, but someone may want, is behind the glyph of a `Hint`: a short line, and the rest opens under it.
+- **The camera's settings** explain only what is chosen, not every choice there is; the video camera's Tools only the aid that is lit. The
+  longest footer had 150 words.
+- **Said whole all the same**: what leaves the phone and what is recorded (a server's masks, pairing, Usage recording), errors, and
+  what is asked before something is deleted.
+
+**Retouch** keeps its fuller words, a tap away: the owner had found one line too vague (2026-11-19). `StyleTests` holds captions and
+hints to 15 words. The web's own Retouch text is long again on its main, with no reason given; its session has been told.
+
 
 ## Style
 

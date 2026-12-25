@@ -436,7 +436,7 @@ struct MasksPanel: View {
             case .linear:
                 Caption(text: "Full effect at the larger handle, none at the smaller. Drag the ends or line.")
             case .radial:
-                Caption(text: "Full effect inside, none at the outline. Invert puts it outside.")
+                Caption(text: "Full effect inside, none at the outline. Drag the centre or the handles.")
                 let axes = (g.axes.first ?? 0.25, g.axes.count > 1 ? g.axes[1] : 0.18)
                 ToneSlider(
                     label: "Size", accessibilityName: "Gradient size",

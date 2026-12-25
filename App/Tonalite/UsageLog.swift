@@ -274,8 +274,9 @@ struct UsageSection: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Usage recording").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
             Group {
-                Text("Records your touches and each step of an edit, to study the app.")
-                Text("Kept on this iPhone until you share it. May name files, never what you type.")
+                // Said whole: what is written down is for the person to know before the switch, not behind a glyph.
+                Text("Writes down where your fingers go, the controls they touch and each edit.")
+                Text("It stays on this iPhone until you share it. It may name files, never what you type.")
             }
             .font(.subheadline).foregroundStyle(Color.fg2)
             Toggle("Record how I use the app", isOn: $usage.on)

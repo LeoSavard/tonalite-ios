@@ -154,7 +154,7 @@ struct CameraSettingsView: View {
                 case .full:
                     Hint("These settings make Develop’s movies in Takes, and those recorded developed.", more: Self.framesAtOnce)
                 case .half:
-                    Hint("Half: one pixel for each 2 × 2 block of the sensor; several times less work.",
+                    Hint("Half: one pixel for each 2 × 2 of the sensor; several times less work.",
                          more: "Reconstruct highlights works as at full size; off, a clipped highlight is white. " + Self.framesAtOnce)
                 case .grey:
                     Hint("Grey: each point of the sensor a grey pixel; its pattern shows in colours.", more: Self.framesAtOnce)

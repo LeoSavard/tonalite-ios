@@ -88,15 +88,20 @@ struct RetouchPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             switch tool {
             case nil:
-                Caption(text: "Removes dust, blemishes or red eye. Choose a tool, then tap the spot.")
+                // The rest a tap away, not gone: a line alone was too vague (the owner, 2026-11-19).
+                Hint("Removes dust, blemishes or red eye. Choose a tool, then tap the spot.",
+                     more: "Heal covers the spot with texture from nearby and matches its light and colour, so it blends in. Clone copies nearby pixels exactly, for a hard edge or a pattern. Red eye turns a red pupil dark. Each tap adds a spot.")
             case .redEye:
                 Caption(text: "Tap the middle of each red pupil.")
                 Caption(text: "Set Size to about the pupil before tapping; for the selected spot, Size changes it.")
             case .heal, .clone:
-                Caption(text: "Tap what to remove. The dashed circle shows where the patch comes from.")
-                Caption(text: "Drag either circle to adjust. Tap the tool again when done.")
+                Hint("Tap what to remove. The dashed circle shows where the patch comes from.",
+                     more: "It is chosen for you, where the surroundings look most alike. Drag the dashed circle to take from somewhere else, the solid one to move the spot. "
+                        + (tool == .heal ? "The texture is taken from there, its light and colour matched to the edge." : "The pixels are copied from there as they are, light and colour included."))
+                Caption(text: "Tap the tool again when done.")
             }
-            Caption(text: "Size, feather and opacity set the next or selected spot\(spots.isEmpty ? "." : "; × removes one.")")
+            Hint("Size, feather and opacity set the next or selected spot\(spots.isEmpty ? "." : "; × removes one.")",
+                 more: "Size is the circle, as a share of the photo's long side. Feather is how gradually the fix fades out at its edge. Opacity is how much of it shows.")
         }
         .padding(.bottom, 4)
         let shown = model.shownSpotSettings
