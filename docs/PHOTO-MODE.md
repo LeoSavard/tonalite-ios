@@ -284,7 +284,7 @@ after the frame anyway, and iOS says where each lens sits against the main one (
 space onto the other lens's view (`Still/DepthRegister.swift`).
 
 - **Telephoto**: the LiDAR sees all of its picture, with some 75 × 55 of its samples. Depth is lit with it as with the main
-  lens, for a single photo, and for a series once the screen offers one.
+  lens, for a single photo and for a series.
 - **Ultra wide**: the LiDAR sees the middle quarter of its picture; the rest would be guessed. No LiDAR depth: Depth goes out
   with it, and lit again brings the main lens back.
 
