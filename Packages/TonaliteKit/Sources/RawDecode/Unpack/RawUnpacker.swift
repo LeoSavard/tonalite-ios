@@ -118,6 +118,14 @@ public enum RawFile {
             origins: origins)
     }
 
+    /// The camera's colour as the file states it, or an entry of `cameras` completes it: any DNG's, a mosaic's or linear,
+    /// and a maker's file this unpacks. Nil where it isn't known. No sample is read.
+    public static func camera(_ file: Data, cameras: CameraLibrary = .shipped) -> CameraColor? {
+        if DNGFile.isDNG(file) { return DNGFile.camera(file) }
+        guard let facts = try? unpacker(for: file)?.facts(file), let r = try? cameras.resolve(facts) else { return nil }
+        return CameraColor(asShotMul: r.asShotMul, calibrations: r.calibrations)
+    }
+
     /// The size of the raw image `unpack` would read, or nil for a file it would refuse, as far as the directories
     /// and the cameras' entries tell (no sample is read).
     public static func mosaicSize(_ file: Data, cameras: CameraLibrary = .shipped) -> (width: Int, height: Int)? {

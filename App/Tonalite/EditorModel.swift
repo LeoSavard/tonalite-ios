@@ -100,6 +100,8 @@ final class EditorModel {
     private(set) var savedRecipe = EditRecipe()
     /// The camera's white, as temperature and tint: what the white balance controls show until moved.
     private(set) var asShot = WhiteBalance(WhitePoint.d65)
+    /// Whether the photo is a RAW whose camera is known, so that the channels' tool can reach its photosites.
+    private(set) var knowsPhotosites = false
 
     /// A developed file (JPEG, HEIC…), not a RAW: the tone pad doesn't apply, exposure has less room.
     var isDeveloped: Bool { !(info?.isRAW ?? true) }
@@ -1655,6 +1657,7 @@ final class EditorModel {
         loupeRenderer?.noise = nil
         loupeRenderer?.isRAW = isRAW
         loupeRenderer?.asShot = asShot
+        loupeRenderer?.sensor = renderer?.sensor
         loupeRenderer?.recipe = recipe
         loupeSource = source
         refreshLoupe()
@@ -2514,6 +2517,8 @@ final class EditorModel {
         toneMap: Bool, loupe: PhotoSource? = nil, crop: Crop? = nil, around: FileSurround? = nil
     ) {
         renderer?.asShot = decoded.asShot
+        renderer?.sensor = decoded.camera
+        knowsPhotosites = decoded.isRAW && decoded.camera != nil
         renderer?.isRAW = decoded.isRAW
         viewport = .fit
         renderer?.image = decoded.texture

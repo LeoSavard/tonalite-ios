@@ -152,7 +152,7 @@ public final class Exporter: @unchecked Sendable {
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
         let image = try developed(
             decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut),
-            stock: stock, slide: slide, distance: distance(depth, airlight, recipe, decoded))
+            stock: stock, slide: slide, distance: distance(depth, airlight, recipe, decoded), opaque: settings.format != .tiff)
             .settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
@@ -197,7 +197,7 @@ public final class Exporter: @unchecked Sendable {
     private func developed(
         _ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil, models: [String: MTLTexture] = [:],
         look: (lut: LookLut, table: LookTable)? = nil, stock: StockModel? = nil, slide: SlideStock? = nil,
-        distance: (map: MTLTexture, airlight: SIMD3<Double>)? = nil
+        distance: (map: MTLTexture, airlight: SIMD3<Double>)? = nil, opaque: Bool = true
     ) throws -> CIImage {
         var source = decoded.texture
         let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -229,7 +229,8 @@ public final class Exporter: @unchecked Sendable {
             }
         }
         let parameters = DevelopParameters(
-            recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, stock: stock, slide: slide)
+            recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, stock: stock, slide: slide,
+            sensor: decoded.camera, opaque: opaque)
         // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
         // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
         // is not needed again), so a 48 MP export needs no third picture in memory. A mask layer's own sharpness and
@@ -319,7 +320,9 @@ public final class Exporter: @unchecked Sendable {
             throw ExportError.noTexture
         }
         // Metal's rows run top to bottom, Core Image's bottom to top.
-        return image.oriented(.downMirrored)
+        let upright = image.oriented(.downMirrored)
+        // The kernel's colour is not multiplied by its opacity, which Core Image takes a picture's to be.
+        return !opaque && recipe.channels?.isTransparent == true ? upright.premultiplyingAlpha() : upright
     }
 
     /// The original's metadata that still describes the edit: capture details (Exif, GPS, IPTC, TIFF), but not its

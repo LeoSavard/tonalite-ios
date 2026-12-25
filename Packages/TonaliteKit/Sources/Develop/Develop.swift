@@ -19,6 +19,9 @@
 //  6. the output: Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped, limited to the
 //     screen's headroom.
 //
+// The channels' tool (Channels.swift) changes a RAW's photosites' places after step 1 (`sites`), or the finished
+// picture's channels after all of this and the LUT (`finish`), which also lays the background.
+//
 // Highlights below zero reads its ramp from the pixel's surroundings (LocalMap): `apply` takes the pixel's detail,
 // and the maps' models at the pixel for Texture, Clarity and Dehaze.
 //
@@ -141,6 +144,9 @@ public struct DevelopParameters: Sendable {
     public var negative = SIMD4<Double>(repeating: 0)
     public var toDisplay: Matrix3
     public var fromDisplay: Matrix3
+    /// The channels' tool on the photosites, and on the finished picture with its background; nil where it is at rest.
+    public var sites: ChannelSites?
+    public var finish: ChannelFinish?
 
     /// - Parameters:
     ///   - asShot: the white the decoder made neutral (CIRAWFilter's neutral chromaticity; D65 for other files).
@@ -156,9 +162,14 @@ public struct DevelopParameters: Sendable {
     ///   - slide: the colour stock the edit's film names (`Film.stock`), from the server's model and profile; one of
     ///     another id is not used. Without it the film renders with its per-channel curves, as the server packs a
     ///     stock it can't render; callers hold such an edit back instead (`ServerEdit.missing`).
+    ///   - sensor: the photo's camera, where it is known (`DecodedImage.camera`): what the channels' tool needs to reach
+    ///     the photosites. Without it that swap is made on the finished picture, as on a developed file; the panel offers
+    ///     it only with it.
+    ///   - opaque: what is rendered holds no transparency: the channels' tool with no fill is over black.
     public init(
         _ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil,
-        camera: CameraProfileSource? = nil, slide: SlideStock? = nil
+        camera: CameraProfileSource? = nil, slide: SlideStock? = nil,
+        sensor: CameraColor? = nil, opaque: Bool = true
     ) {
         self.isRAW = isRAW
         let target = r.whiteBalance?.chromaticity ?? asShot
@@ -276,6 +287,17 @@ public struct DevelopParameters: Sendable {
 
         toDisplay = RGBColorSpace.rec2020.conversion(to: .displayP3)
         fromDisplay = RGBColorSpace.displayP3.conversion(to: .rec2020)
+
+        if let c = r.channels, !c.isIdentity {
+            let known = isRAW ? sensor ?? camera?.camera : nil
+            let stage: ChannelStage = known == nil ? .picture : c.stage
+            if let known, stage == .photosites {
+                // White-balanced camera RGB to the working colour, through the working image the decoder made of it.
+                let balanced = Matrix3(diagonal: RGB(repeating: 1) / known.resolved(white: target).mul)
+                sites = ChannelSites(c, toWork: primaries * whiteBalance * known.proxyMatrix(developed: true) * balanced)
+            }
+            finish = ChannelFinish(c, stage: stage, opaque: opaque)
+        }
     }
 
     /// Whether the photo is rendered in black and white.
@@ -328,6 +350,16 @@ public enum Develop {
         wide: SIMD2<Double> = .zero, haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
         masks: MaskMix? = nil
     ) -> RGB {
+        develop(input, global, detail: detail, local: local, wide: wide, haze: haze, at: place, around: around, masks: masks).colour
+    }
+
+    /// `apply`, with the opacity the photosites feeding alpha gave (`ChannelSites`); 1 everywhere else. The finished
+    /// picture's channels and the background come after the LUT: `DevelopParameters.finish`.
+    public static func develop(
+        _ input: RGB, _ global: DevelopParameters, detail: Double = 0, local: SIMD4<Double>? = nil,
+        wide: SIMD2<Double> = .zero, haze: (model: SIMD2<Double>, air: RGB)? = nil, at place: FramePlace = .none, around: Double? = nil,
+        masks: MaskMix? = nil
+    ) -> (colour: RGB, opacity: Double) {
         // The camera profile's pass first, on the image as decoded (the server's order: the pass, then the develop).
         // A negative is inverted before anything else of the develop, as the web's develop reads its source.
         let plain = invert(input, global.negative)
@@ -355,6 +387,12 @@ public enum Develop {
         }
         if p.dehaze != 0, let haze {
             c = HazeMap.apply(c, air: haze.air * p.gain, t: HazeMap.transmission(plain, model: haze.model), amount: p.dehaze)
+        }
+        // The photosites' channels changed places: every tool after this one works on what they became.
+        var opacity = 1.0
+        if let sites = global.sites {
+            opacity = sites.opacity(c)
+            c = sites.colour(c)
         }
         c = light(c, p, detail: detail)
         // Black and white: the film's exposure in place of the colour, before the tone map, as film is exposed; then
@@ -430,7 +468,7 @@ public enum Develop {
         if p.gradeOn { c = ColourSteps.grade(c, p.grade, mid: p.gradeMid, exponent: p.gradeExponent) }
         if let masks { c = MaskMix.uniformity(c, masks.pulls) }
         if let process = p.process { c = process.apply(c) }
-        return output(c, p)
+        return (output(c, p), opacity)
     }
 
     /// Halation (Tonalité's `film_halation`, shaders/develop/film.wgsl): the red layer's exposure around this place

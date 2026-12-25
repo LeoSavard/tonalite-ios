@@ -61,6 +61,7 @@ public struct DensityMap: Sendable {
     /// layer's exposure (linear), after the scene's look as the develop step has it there.
     static func mapValue(_ input: RGB, _ p: DevelopParameters) -> Double {
         var c = p.primaries * (p.whiteBalance * input) * p.gain
+        if let sites = p.sites { c = sites.colour(c) }
         c = Develop.light(c, p, detail: 0)
         guard p.mono else {
             if p.isRAW, (p.mixerOn && p.mixerScene) || p.vibrance != 0 {

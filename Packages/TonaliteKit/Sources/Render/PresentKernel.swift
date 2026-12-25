@@ -64,12 +64,14 @@ public final class PresentKernel {
     /// with a `pane`, to the pane's, which goes on from there (`Pane.Map`);
     /// `stops` is an exposure gain; `columns`, the destination's columns written (all by default); `focus`, the focus
     /// mask over the source (one channel, 0…1) for focus peaking: where it is `FocusMeasure.inFocus` or above the
-    /// peaking colour is drawn, unless a clipping mark is.
+    /// peaking colour is drawn, unless a clipping mark is; `transparent`, the source's alpha is its opacity (the channels'
+    /// tool with no fill) and a board shows through it: any other source's alpha says nothing, and is not read.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
         geometry: Matrix3 = .identity, pane: Pane.Map? = nil, stops: Float = 0, displaySpace: RGBColorSpace = .displayP3,
         background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02), clip: Clipping = Clipping(), nearest: Bool = false,
-        columns: Range<Float>? = nil, mask: ShownMask? = nil, focus: MTLTexture? = nil
+        columns: Range<Float>? = nil, mask: ShownMask? = nil, focus: MTLTexture? = nil,
+        transparent: Bool = false
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
         var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
@@ -80,7 +82,7 @@ public final class PresentKernel {
             size: SIMD2(Float(placement.width), Float(placement.height)),
             gain: Float(exp2(Double(stops))), nearest: nearest ? 1 : 0, background: SIMD4(background, 1),
             clip: SIMD4(clip.high ? 1 : 0, clip.low ? 1 : 0, clip.highLevel, clip.lowLevel),
-            span: SIMD4(columns?.lowerBound ?? 0, columns?.upperBound ?? Float(destination.width), 0, 0),
+            span: SIMD4(columns?.lowerBound ?? 0, columns?.upperBound ?? Float(destination.width), transparent ? 1 : 0, 0),
             mask: mask.map { SIMD4(1, $0.invert ? 1 : 0, Float($0.slice), 0) } ?? .zero,
             maskPlace: mask?.place ?? SIMD4(0, 0, 1, 1),
             peak: SIMD4(Self.peakColour, focus != nil ? Float(FocusMeasure.inFocus) : 0))

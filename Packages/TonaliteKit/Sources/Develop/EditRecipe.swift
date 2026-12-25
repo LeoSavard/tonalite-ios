@@ -109,6 +109,9 @@ public struct EditRecipe: Codable, Sendable, Hashable {
     public var monochrome: Monochrome?
     /// Grain, in colour or black and white (Tonalité's `Grain`): `nil` is none.
     public var grain: Grain?
+    /// Each channel fed by another or turned off, over a background colour (Tonalité's `channels`, Channels.swift): `nil`
+    /// is the picture's own channels.
+    public var channels: Channels?
 
     /// 2 (2026-12-08): white balance in Tonalité's units, as the server reads them (`WhiteBalance`), held on green as
     /// the server balances. A process 1 recipe's white is read in its own units and kept: `init(from:)` converts it.
@@ -200,6 +203,7 @@ public struct EditRecipe: Codable, Sendable, Hashable {
         film = try c.decodeIfPresent(Film.self, forKey: .film)
         monochrome = try c.decodeIfPresent(Monochrome.self, forKey: .monochrome)
         grain = try c.decodeIfPresent(Grain.self, forKey: .grain)
+        channels = try c.decodeIfPresent(Channels.self, forKey: .channels)
     }
 }
 

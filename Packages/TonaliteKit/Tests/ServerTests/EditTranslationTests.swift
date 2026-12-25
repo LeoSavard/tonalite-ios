@@ -617,3 +617,23 @@ private let serversEdit = """
     cleared.presence = nil
     #expect(ServerEdit(cleared, over: old12).processVersionRead == 14)
 }
+
+@Test("The channels go to the server and back, are left out at rest, and a field the phone doesn't know stays")
+func channelsTranslate() throws {
+    var r = EditRecipe()
+    var c = Channels()
+    c.trade(.red, .blue)
+    c.toggle(.green)
+    c.stage = .photosites
+    c.background = Backdrop(hue: 200, saturation: 60, luminance: 45)
+    c.fill = false
+    r.channels = c
+    let edit = ServerEdit(r)
+    #expect(edit.recipe.channels == c)
+    #expect(edit.tree["channels"]?["red"]?.string == "blue" && edit.tree["channels"]?["fill"]?.bool == false)
+    #expect(edit.missing.isEmpty)
+    r.channels = nil
+    #expect(ServerEdit(r, over: edit).tree["channels"] == nil)
+    let newer = try ServerEdit.decoded(Data(#"{"channels":{"red":"blue","blue":"red","later":1}}"#.utf8))
+    #expect(ServerEdit(newer.recipe, over: newer).tree["channels"]?["later"]?.number == 1)
+}
