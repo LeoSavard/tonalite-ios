@@ -19,6 +19,7 @@
 #if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only (the package also builds for the Mac, for opengate-develop)
 import AVFoundation
+import AVKit
 import Metal
 import Video
 import QuartzCore
@@ -238,6 +239,14 @@ public final class CameraModel: ObservableObject {
                 r.screenStats = { [weak self] in self?.screen.stats() ?? [:] }
                 let heard = SoundMonitor(say: lab.say)
                 r.soundMonitor = heard
+                r.onBias = { [weak self] v in DispatchQueue.main.async { self?.bias = v } }
+                r.onLens = { [weak self] v in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        (self.focusing, self.focusTaps) = (true, self.focusTaps + 1)
+                        self.focus(lens: v)
+                    }
+                }
                 r.onSilence = { [weak self] silent in DispatchQueue.main.async { self?.externalSilent(silent) } }
                 try r.open()
                 let range = r.biasRange
@@ -572,6 +581,8 @@ public final class PreviewSurface: UIView {
     /// A point of the frame (0 to 1, as the sensor reads it), where it was tapped in this view, and whether to hold.
     public var onFocus: ((CGPoint, CGPoint, Bool) -> Void)?
     public var onReset: (() -> Void)?
+    /// Camera Control's press, or a volume button's, records; not while the sound is heard in headphones, whose volume they are.
+    public var shutter: AVCaptureEventInteraction?
     private var turn = -1
 
     public override init(frame: CGRect) {
@@ -646,11 +657,13 @@ public struct PreviewView: UIViewRepresentable {
         v.onTurn = { [weak model] t in model?.turn = t }
         v.onFocus = { [weak model] f, p, hold in model?.focus(at: f, shownAt: p, hold: hold) }
         v.onReset = { [weak model] in model?.resetFocus() }
+        v.shutter = v.shutterButtons { [weak model] in model?.toggleRecording() }
         return v
     }
 
     public func updateUIView(_ v: PreviewSurface, context: Context) {
         if v.layerToShow !== shown { v.layerToShow = shown }
+        v.shutter?.isEnabled = !(model.listening && model.headphones != nil)
         v.setNeedsLayout()
     }
 }
@@ -744,8 +757,8 @@ public struct CameraView: View {
     public var body: some View {
         // To the screen's edges (the owner, 2026-12-25), the way back beside the island, in photo mode's place (CameraEdges).
         GeometryReader { g in
-            let wide = g.size.width > g.size.height, edges = g.safeAreaInsets
-            let full = CGSize(width: g.size.width + edges.leading + edges.trailing, height: g.size.height + edges.top + edges.bottom)
+            let wide = g.size.width > g.size.height, safe = g.safeAreaInsets, edges = CameraEdges.used(safe)
+            let full = CGSize(width: g.size.width + safe.leading + safe.trailing, height: g.size.height + safe.top + safe.bottom)
             ZStack(alignment: .topLeading) {
                 // A mid-grey around the picture, as around the photo in the editors: black makes it look brighter
                 // and more contrasty than it is.
@@ -754,7 +767,7 @@ public struct CameraView: View {
                 if wide, monitorView {
                     VStack(spacing: 4) {
                         levelMeter
-                        monitoring(CGSize(width: g.size.width, height: full.height - 14), wide: true)
+                        monitoring(CGSize(width: full.width - edges.leading - edges.trailing, height: full.height - 14), wide: true)
                     }
                     .padding(.vertical, 8)
                 } else if wide {
