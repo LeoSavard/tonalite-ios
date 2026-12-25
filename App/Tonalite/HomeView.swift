@@ -28,6 +28,9 @@ final class HomeNavigation {
     static let shared = HomeNavigation()
     var path: [HomePage] = []
     var camera = false
+    /// The photo open in the editor was opened from the camera, where Back returns (the owner, 2026-12-25: "pressing back
+    /// brings me to the main screen instead of the camera").
+    var backToCamera = false
 }
 
 struct HomeView: View {
@@ -82,6 +85,7 @@ struct HomeView: View {
             CameraCover(mode: $cameraMode, edit: { url in
                 navigation.camera = false
                 openFile(url)
+                navigation.backToCamera = true
             })
         }
     }

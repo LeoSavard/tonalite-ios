@@ -49,8 +49,8 @@ final class FlashPhoto: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Send
         let flashes = output.supportedFlashModes
         found = "flash modes \(flashes.map(\.rawValue)), RAW formats " + (raws.isEmpty ? "none" : raws.map(Self.name).joined(separator: ", "))
             + (raw.map { ", taken as " + Self.name($0) } ?? "")
-        guard flashes.contains(.on) else { throw Self.err("No flash with this lens now (\(found))") }
-        guard raw != nil else { throw Self.err("iOS offers no RAW photo with the flash (\(found))") }
+        guard flashes.contains(.on) else { throw Self.err("The flash isn't available with this lens right now") }
+        guard raw != nil else { throw Self.err("The flash can't be used for a RAW photo with this lens") }
     }
 
     /// What the output offered, for the shot's notes.

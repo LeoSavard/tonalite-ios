@@ -115,9 +115,9 @@ struct CameraCover: View {
         switch mode {
         case .video:
             #if targetEnvironment(simulator)
-            StandInCamera()
+            StandInCamera(onPhoto: { mode = .photo })
             #else
-            CameraView(lab: Takes.shared, controlsOnLeft: AppSettings.shared.hand == .left, settingsSheet: { AnyView(CameraSettingsView(inCamera: true)) })
+            CameraView(lab: Takes.shared, controlsOnLeft: AppSettings.shared.hand == .left, onPhoto: { mode = .photo }, settingsSheet: { AnyView(CameraSettingsView(inCamera: true)) })
                 .environmentObject(CameraSettings.store)
             #endif
         case .photo:
@@ -160,6 +160,7 @@ struct CameraButton: View {
 /// tone for its sound: `mosaic-take --sound`). The copy is the whole folder, its movie's sound with it, as the
 /// camera's take has the microphone's: the develop keeps it in the clip (the timeline's meter, the clip's waveform).
 private struct StandInCamera: View {
+    let onPhoto: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
     @State private var run: URL?
@@ -195,10 +196,7 @@ private struct StandInCamera: View {
             }
             Spacer()
             HStack {
-                Button { close() } label: {
-                    Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
-                        .font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44)
-                }
+                Color.clear.frame(width: 44, height: 44)
                 Spacer()
                 Button { record() } label: {
                     Circle().fill(Color.danger).frame(width: 64, height: 64)
@@ -208,11 +206,26 @@ private struct StandInCamera: View {
                 .identified("camera.record")
                 .disabled(source == nil)
                 Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                Button {
+                    Takes.shared.endSession(log: run, from: mark)
+                    onPhoto()
+                } label: {
+                    Label("Photo", systemImage: "camera").labelStyle(.iconOnly).font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Photo mode")
+                .identified("camera.mode.photo")
             }
         }
         .padding(16)
+        .padding(.top, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topLeading) {
+            Button { close() } label: {
+                Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
+                    .font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44)
+            }
+            .padding(.leading, 16)
+        }
         .background(Color.ground)
         .foregroundStyle(Color.fg)
         .onAppear {

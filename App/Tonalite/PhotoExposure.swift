@@ -4,8 +4,9 @@
 // ISO, each opening its row of values, as Final Cut Camera's two-tap menus do; a value tapped again is the camera's
 // own again, and so is Auto, the first of each row (the owner, 2026-12-24: "it's not as obvious in this context"). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
 // shutter. A shutter longer than one frame may be is a long exposure: its frames are added while the picture shows the
-// sum growing brighter, and the shutter button stops it short. A third chip, at the row's far end, says what the
-// shutter takes, a single photo unless one of its two values is lit: HDR, a bracket, or Burst ("Brackets and bursts").
+// sum growing brighter, and the shutter button stops it short. A chip at the row's far end, Mode, says what the shutter
+// takes: a single photo, HDR (a bracket) or a burst ("Brackets and bursts"). One of the three always is, so none is
+// tapped again to leave it (the owner, 2026-12-25).
 
 import Still
 import SwiftUI
@@ -27,8 +28,8 @@ enum HandExposure {
 struct ExposureControls: View {
     @Binding var seconds: Double?
     @Binding var iso: Float?
-    /// What the shutter takes in a photo's place, a bracket or a burst. Nil where neither is offered (a panorama):
-    /// the chip is then not shown.
+    /// What the shutter takes in a photo's place, a bracket or a burst. Nil where neither is offered (a panorama, Three
+    /// cameras): the chip is then not shown.
     var series: Binding<Shot.Series?>?
     /// The longest one frame may be: longer shutters are long exposures (marked so).
     let longestFrame: Double
@@ -94,13 +95,12 @@ struct ExposureControls: View {
                 }
             case .series:
                 if let series {
-                    // The lit one tapped again: a single photo as before.
-                    values([Shot.Series.bracket, .burst], chosen: series.wrappedValue, label: Self.title,
-                           id: { $0 == .bracket ? "photo.hdr" : "photo.burst" }, name: Self.name) { kind in
-                        series.wrappedValue = series.wrappedValue == kind ? nil : kind
+                    // One is always lit: what is chosen is itself an optional, nil for a single photo.
+                    values(Self.modes, chosen: .some(series.wrappedValue), label: Self.title, id: Self.id(mode:), name: Self.name) { kind in
+                        series.wrappedValue = kind
                         open = nil
                     }
-                    Text("HDR: a few photos, some brighter and some darker, merged into one. "
+                    Text("Single: one photo. HDR: a few photos, some brighter and some darker, merged into one. "
                          + "Burst: \(Bracketing.burstFrames) photos merged for less grain. One lens at a time.")
                         .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -136,23 +136,32 @@ struct ExposureControls: View {
         .identified("photo.scopes")
     }
 
-    /// What the shutter takes: "Single", or the series lit. It opens HDR and Burst.
+    /// What the shutter takes, over its name: it opens the three.
     @ViewBuilder private var seriesChip: some View {
         if let series {
             let lit = series.wrappedValue
-            chip(lit.map(Self.title) ?? "Single", on: open == .series || lit != nil) {
+            stacked("Mode", Self.title(lit), on: open == .series || lit != nil) {
                 open = open == .series ? nil : .series
             }
-            .accessibilityLabel("The shutter takes " + (lit.map(Self.name) ?? "a single photo"))
             .identified("photo.series")
         }
     }
 
-    static func title(_ series: Shot.Series) -> String { series == .bracket ? "HDR" : "Burst" }
+    private static let modes: [Shot.Series?] = [nil, .bracket, .burst]
+
+    private static func id(mode: Shot.Series?) -> String {
+        switch mode {
+        case .bracket: "photo.hdr"
+        case .burst: "photo.burst"
+        case nil: "photo.single"
+        }
+    }
+
+    static func title(_ series: Shot.Series?) -> String { series == nil ? "Single" : series == .bracket ? "HDR" : "Burst" }
 
     /// A series as VoiceOver says it.
-    static func name(_ series: Shot.Series) -> String {
-        series == .bracket ? "HDR, a few photos brighter and darker" : "a burst of \(Bracketing.burstFrames) photos"
+    static func name(_ series: Shot.Series?) -> String {
+        series == nil ? "Single, one photo" : series == .bracket ? "HDR, a few photos brighter and darker" : "a burst of \(Bracketing.burstFrames) photos"
     }
 
     private func values<V: Equatable & Hashable>(_ all: [V], chosen: V?, label: @escaping (V) -> String, id: @escaping (V) -> String,

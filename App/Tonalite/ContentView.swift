@@ -33,6 +33,7 @@ import Render
 import SwiftUI
 
 struct ContentView: View {
+    @State private var navigation = HomeNavigation.shared
     @State private var model = EditorModel()
     @Bindable private var inbox = SharedInbox.shared
     @Bindable private var settings = AppSettings.shared
@@ -117,10 +118,10 @@ struct ContentView: View {
                 if model.phase == .empty {
                     HomeView(
                         choose: { choosing = true },
-                        open: { model.openRecent($0, longEdge: longEdge, list: RecentStore.shared.entries.map(\.key)) },
-                        openFile: { model.forgetList(); model.receive($0, longEdge: longEdge) },
-                        grade: { model.forgetList(); model.receive($0, longEdge: longEdge, recent: false) },
-                        openServer: { model.forgetList(); model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
+                        open: { navigation.backToCamera = false; model.openRecent($0, longEdge: longEdge, list: RecentStore.shared.entries.map(\.key)) },
+                        openFile: { navigation.backToCamera = false; model.forgetList(); model.receive($0, longEdge: longEdge) },
+                        grade: { navigation.backToCamera = false; model.forgetList(); model.receive($0, longEdge: longEdge, recent: false) },
+                        openServer: { navigation.backToCamera = false; model.forgetList(); model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
                 } else {
                     editor(geometry)
                 }
@@ -131,6 +132,7 @@ struct ContentView: View {
             .onChange(of: selection) { _, item in
                 guard let item else { return }
                 selection = nil
+                navigation.backToCamera = false
                 model.forgetList()
                 model.open(item, longEdge: longEdge)
             }
@@ -161,6 +163,7 @@ struct ContentView: View {
         inbox.pending = nil
         // A look's `.cube` file: into the LUTs, the photo left open.
         if url.pathExtension.lowercased() == "cube" { return model.receiveLut(url) }
+        navigation.backToCamera = false
         exporting = false
         viewing = false
         setClean(false)
@@ -235,7 +238,13 @@ struct ContentView: View {
 
     private var topBar: some View {
         HStack(spacing: 4) {
-            Button("Back to Tonalité", systemImage: "chevron.backward") { model.closePhoto() }
+            Button(navigation.backToCamera ? "Back to the camera" : "Back to Tonalité", systemImage: "chevron.backward") {
+                let camera = navigation.backToCamera
+                navigation.backToCamera = false
+                // The camera is over Home when Home is back.
+                if camera { navigation.camera = true }
+                model.closePhoto()
+            }
                 .controlButton(.quiet)
             // The previous and next photo of the list it was opened from (the web's 5980102).
             if !model.openedFrom.isEmpty {

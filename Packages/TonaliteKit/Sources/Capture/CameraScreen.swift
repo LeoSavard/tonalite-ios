@@ -150,6 +150,14 @@ public final class ScreenDriver: NSObject {
     }
 }
 
+/// What was set on the video camera's screen and is in no settings, kept while the app runs: the camera left and opened again
+/// is as it was (the owner, 2026-12-25). Its light is not: it is out each time.
+@MainActor enum CameraMemory {
+    static var bias: Float = 0
+    static var waveform = LivePreview.WaveformMode.rgb
+    static var monitorView = false
+}
+
 /// The camera screen's state, and the recorder behind it.
 public final class CameraModel: ObservableObject {
     public enum State: Equatable { case starting, standby, recording, busy, failed(String) }
@@ -259,6 +267,8 @@ public final class CameraModel: ObservableObject {
                         screen.attach(r.preview, fps: settings.fps)
                     }
                     monitoring = r.monitor != nil
+                    // Opened again, for a new rate or after the photo camera: at the compensation the screen shows.
+                    if bias != 0 { setBias(min(max(bias, range.lowerBound), range.upperBound)) }
                     if settings.movie.audio != .none { startSound(heard) }
                     state = .standby
                     timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refresh() }
@@ -686,6 +696,8 @@ public struct CameraView: View {
     public let lab: CameraHost
     /// The settings sheet's contents (the app's Settings, without what the screen itself sets).
     public let settingsSheet: () -> AnyView
+    /// Photo mode in this one's place; nil where there is none (OpenGateLab, a plan).
+    public let onPhoto: (() -> Void)?
     @EnvironmentObject var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -709,21 +721,26 @@ public struct CameraView: View {
     /// editor's tools are.
     public var controlsOnLeft: Bool
 
-    public init(lab: CameraHost, script: CameraScript? = nil, controlsOnLeft: Bool = false, settingsSheet: @escaping () -> AnyView) {
-        (self.lab, self.script, self.controlsOnLeft, self.settingsSheet) = (lab, script, controlsOnLeft, settingsSheet)
+    public init(lab: CameraHost, script: CameraScript? = nil, controlsOnLeft: Bool = false, onPhoto: (() -> Void)? = nil, settingsSheet: @escaping () -> AnyView) {
+        (self.lab, self.script, self.controlsOnLeft, self.onPhoto, self.settingsSheet) = (lab, script, controlsOnLeft, onPhoto, settingsSheet)
     }
 
     public var body: some View {
+        // To the screen's edges (the owner, 2026-12-25), the way back beside the island, in photo mode's place (CameraEdges).
         GeometryReader { g in
-            let wide = g.size.width > g.size.height
-            ZStack {
+            let wide = g.size.width > g.size.height, edges = g.safeAreaInsets
+            let full = CGSize(width: g.size.width + edges.leading + edges.trailing, height: g.size.height + edges.top + edges.bottom)
+            ZStack(alignment: .topLeading) {
                 // A mid-grey around the picture, as around the photo in the editors: black makes it look brighter
                 // and more contrasty than it is.
-                Color.ground.ignoresSafeArea().onTapGesture(perform: closePanel)
-                VStack(spacing: 4) {
-                if !wide || monitorView { levelMeter }
-                if monitorView {
-                    monitoring(CGSize(width: g.size.width, height: g.size.height - 14), wide: wide)
+                Color.ground.onTapGesture(perform: closePanel)
+                Group {
+                if wide, monitorView {
+                    VStack(spacing: 4) {
+                        levelMeter
+                        monitoring(CGSize(width: g.size.width, height: full.height - 14), wide: true)
+                    }
+                    .padding(.vertical, 8)
                 } else if wide {
                     // Sideways (the owner, 2026-12-23: "make the side controls of the video camera stick to the side of
                     // the screen using less space"): the controls in a narrow column against the hand's edge, the
@@ -735,16 +752,28 @@ public struct CameraView: View {
                         if !controlsOnLeft { levelMeterStanding; sideControls }
                     }
                 } else {
-                    VStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        preview
-                        Spacer(minLength: 0)
-                        controls
+                    // The sound's level in the middle of the grey between the island and the picture; the picture from wall
+                    // to wall; the rest under it.
+                    let foot = CameraEdges.islandFoot(edges)
+                    VStack(spacing: 0) {
+                        levelMeter.frame(maxWidth: .infinity, minHeight: 0).frame(height: CameraEdges.top(edges) + 20 - foot).padding(.top, foot)
+                        if monitorView {
+                            monitoring(full, wide: false)
+                        } else {
+                            preview
+                            Spacer(minLength: 8)
+                            VStack(spacing: 8) { controls }.padding(.horizontal, 16)
+                        }
                     }
+                    .padding(.bottom, CameraEdges.bottom)
                 }
                 }
+                .padding(.leading, edges.leading).padding(.trailing, edges.trailing)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                closeOrStop.padding(.leading, CameraEdges.backLeading).padding(.top, CameraEdges.backTop)
             }
-            .padding(8)
+            .frame(width: full.width, height: full.height)
+            .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
         .statusBarHidden()
@@ -755,7 +784,10 @@ public struct CameraView: View {
                 model.onWaveforms = { [weak settings] on in settings?.record.waveforms = on }
             }
             // The light is out when the camera opens, however it was left.
-            if script == nil { settings.record.controls.light = 0 }
+            if script == nil {
+                settings.record.controls.light = 0
+                (model.bias, model.waveform, monitorView) = (CameraMemory.bias, CameraMemory.waveform, CameraMemory.monitorView)
+            }
             model.start(lab: lab, settings: script?.settings ?? settings.record)
         }
         .onChange(of: model.state) {
@@ -765,7 +797,10 @@ public struct CameraView: View {
             }
         }
         // However the screen goes (a timed-out script, the system), the camera and the session's log are closed.
-        .onDisappear { model.close {} }
+        .onDisappear {
+            if script == nil { (CameraMemory.bias, CameraMemory.waveform, CameraMemory.monitorView) = (model.bias, model.waveform, monitorView) }
+            model.close {}
+        }
         .onChange(of: scenePhase) {
             if scenePhase == .background { model.backgrounded() }
         }
@@ -800,34 +835,20 @@ public struct CameraView: View {
                         .allowsHitTesting(false)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                // One chip on the picture: whether it records, and for how long; what is held; what clips.
-                if !monitorView {
-                    HStack(spacing: 6) {
-                        if model.state == .recording { Circle().fill(Color.danger).frame(width: 10, height: 10) }
-                        Text(recordLabel).font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Color.fg)
-                        if model.status.held { Text("AE/AF held").font(.footnote).foregroundStyle(Color.pick) }
-                        if model.monitoring, let e = model.status.exposure {
-                            // The sensor's own: the share of the frame clipped, in amber once it is more than a trace.
-                            Text(clipText(e.clipped)).font(.footnote.monospacedDigit())
-                                .foregroundStyle(e.clipped >= 0.0001 ? Color.warning : Color.fg2)
-                        }
-                    }
-                    .overPicture()
-                    .padding(8)
-                    .allowsHitTesting(false)
-                }
-            }
             .overlay(alignment: .topTrailing) {
                 // The waveform, small, over the picture's corner, in the full view; beside it in the monitoring view.
                 if showsWaveform && !monitorView { waveOverlay.padding(8) }
             }
-            .overlay(alignment: .bottomLeading) {
-                if showsKey && open == nil && !monitorView { falseColourKey(stacked: false).padding(8).allowsHitTesting(false) }
-            }
             .overlay(alignment: .bottom) {
-                // A control's choices, over the bottom of the picture: the picture keeps its size.
-                if let open { panel(open).padding(8).transition(.opacity) }
+                VStack(spacing: 8) {
+                    if showsKey && open == nil && !monitorView { falseColourKey(stacked: false).allowsHitTesting(false) }
+                    // One chip, in the middle (the owner, 2026-12-25): whether it records, and for how long; what is held;
+                    // what clips. An open menu is under it.
+                    if !monitorView { standing.allowsHitTesting(false) }
+                    // A control's choices, over the bottom of the picture: the picture keeps its size.
+                    if let open { panel(open).transition(.opacity) }
+                }
+                .padding(8)
             }
             .overlay {
                 switch model.state {
@@ -836,6 +857,20 @@ public struct CameraView: View {
                 default: EmptyView()
                 }
             }
+    }
+
+    private var standing: some View {
+        HStack(spacing: 6) {
+            if model.state == .recording { Circle().fill(Color.danger).frame(width: 10, height: 10) }
+            Text(recordLabel).font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Color.fg)
+            if model.status.held { Text("AE/AF held").font(.footnote).foregroundStyle(Color.pick) }
+            if model.monitoring, let e = model.status.exposure {
+                // The sensor's own: the share of the frame clipped, in amber once it is more than a trace.
+                Text(clipText(e.clipped)).font(.footnote.monospacedDigit())
+                    .foregroundStyle(e.clipped >= 0.0001 ? Color.warning : Color.fg2)
+            }
+        }
+        .overPicture()
     }
 
     /// The monitoring view. Held sideways: the picture in the middle; on its left the way back and the record button,
@@ -847,13 +882,12 @@ public struct CameraView: View {
             let side = max(110, (size.width - 16 - (size.height - 16) * shape) / 2 - 8)
             HStack(spacing: 8) {
                 VStack(spacing: 10) {
-                    backToControls
-                    toolsButton
                     Spacer(minLength: 0)
                     recordButton
                     Text(takeTime).font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2)
                     Spacer(minLength: 0)
-                    Color.clear.frame(height: Metrics.control)
+                    HStack(spacing: 8) { lightButton; monitorButton }
+                    HStack(spacing: 8) { toolsButton; photoButton }
                 }
                 .frame(width: side)
                 preview.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -867,20 +901,13 @@ public struct CameraView: View {
             }
         } else {
             VStack(spacing: 8) {
-                readings(stacked: false)
-                Spacer(minLength: 0)
+                readings(stacked: false).padding(.horizontal, 16)
                 preview
                 Spacer(minLength: 0)
                 if showsWaveform {
-                    HStack { Spacer(); shortWaveform.frame(width: 140, height: 64) }
+                    HStack { Spacer(); shortWaveform.frame(width: 140, height: 64) }.padding(.horizontal, 16)
                 }
-                HStack {
-                    backToControls.frame(width: 110, alignment: .leading)
-                    Spacer(minLength: 0)
-                    recordButton
-                    Spacer(minLength: 0)
-                    toolsButton.frame(width: 110, alignment: .trailing)
-                }
+                recordRow.padding(.horizontal, 16)
             }
         }
     }
@@ -960,12 +987,13 @@ public struct CameraView: View {
             HStack(spacing: 8) {
                 if controlsOnLeft { recordButton }
                 VStack(spacing: 8) {
-                    HStack(spacing: 8) { closeOrStop; lightButton }.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
-                    monitorButton.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
+                    HStack(spacing: 8) { lightButton; monitorButton }.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
+                    photoButton.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
                 }
                 if !controlsOnLeft { recordButton }
             }
         }
+        .padding(.top, 12).padding(.bottom, CameraEdges.bottom)
         .frame(width: Self.sideWidth)
     }
 
@@ -979,17 +1007,23 @@ public struct CameraView: View {
         } else {
             Button { model.close { dismiss() } } label: {
                 Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.fg).frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .controlButton()
+            .buttonStyle(.plain)
             .disabled(model.state == .busy)
+            .identified("camera.close")
         }
     }
 
     private var monitorButton: some View {
-        Button("Monitor") { withAnimation(.easeOut(duration: 0.15)) { open = nil; monitorView = true } }
-            .chip()
-            .accessibilityHint("The picture in the middle, with the shutter, what clips and a short waveform beside it")
+        Button { withAnimation(.easeOut(duration: 0.15)) { open = nil; monitorView.toggle() } } label: {
+            Image(systemName: "display").font(.system(size: 17))
+        }
+        .controlButton(pressed: monitorView)
+        .accessibilityLabel("Monitor")
+        .accessibilityAddTraits(monitorView ? .isSelected : [])
+        .accessibilityHint("The picture in the middle, with the shutter, what clips and a short waveform beside it")
+        .identified("camera.monitor")
     }
 
     /// The phone's light: tapped, lit as it last was, with how bright over the picture; tapped again, out.
@@ -1017,15 +1051,43 @@ public struct CameraView: View {
     }
 
     private var toolsButton: some View {
-        Button("Tools") { withAnimation(.easeOut(duration: 0.15)) { open = open == .tools ? nil : .tools } }
-            .chip(pressed: open == .tools)
-            .accessibilityHint("The waveform, zebras, false colour and the look")
+        Button { withAnimation(.easeOut(duration: 0.15)) { open = open == .tools ? nil : .tools } } label: {
+            Image(systemName: "slider.horizontal.3").font(.system(size: 17))
+        }
+        .controlButton(pressed: open == .tools)
+        .accessibilityLabel("Tools")
+        .accessibilityHint("The waveform, zebras, false colour and the look")
+        .identified("camera.tools")
     }
 
-    private var backToControls: some View {
-        Button("Controls") { withAnimation(.easeOut(duration: 0.15)) { open = nil; monitorView = false } }
-            .chip()
-            .accessibilityHint("Back to the camera's controls and tools")
+    /// Photo mode in this one's place, where photo mode has video's: between takes.
+    @ViewBuilder private var photoButton: some View {
+        if let onPhoto, script == nil {
+            Button { model.close(onPhoto) } label: {
+                Label("Photo", systemImage: "camera").labelStyle(.iconOnly).font(.system(size: 20, weight: .medium)).foregroundStyle(Color.fg)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Photo mode")
+            .disabled(model.state == .recording || model.state == .busy)
+            .opacity(model.state == .recording || model.state == .busy ? 0.4 : 1)
+            .identified("camera.mode.photo")
+        }
+    }
+
+    /// Under the picture, one line through the middle of the record button: the light and the monitoring view at its left,
+    /// the monitoring view's tools and photo mode at its right.
+    private var recordRow: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 12) { lightButton; monitorButton }.frame(maxWidth: .infinity, alignment: .leading)
+            recordButton
+            HStack(spacing: 12) {
+                if monitorView { toolsButton }
+                photoButton
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(height: 76)
     }
 
     /// One reading of the monitoring view: its text, in a colour, and "A" after it in grey when the camera sets it.
@@ -1151,13 +1213,7 @@ public struct CameraView: View {
         CameraControlsGrid(model: model, open: $open, onSettings: script == nil ? { openSettings() } : nil)
         Text(details ? hud : summary).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
-        HStack {
-            HStack(spacing: 8) { closeOrStop; lightButton }.frame(width: 110, alignment: .leading)
-            Spacer(minLength: 0)
-            recordButton
-            Spacer(minLength: 0)
-            monitorButton.frame(width: 110, alignment: .trailing)
-        }
+        recordRow
     }
 
     /// The open control's choices: the camera's (CameraControlsView.swift), or the screen's tools.

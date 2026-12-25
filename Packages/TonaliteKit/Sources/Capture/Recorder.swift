@@ -267,7 +267,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         let raw = cam.formats.filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == btp2 }
             .filter { f in f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(fps) && $0.minFrameRate <= Double(fps) } }
-        guard !raw.isEmpty else { throw err("no 'btp2' format of the \(settings.camera.label) camera at \(fps) fps") }
+        guard !raw.isEmpty else { throw err("The \(settings.camera.label) lens doesn't record at \(fps) frames a second. Choose another rate in the camera's settings.") }
         // Depth beside the frames: the LiDAR scanner's camera in the same session, if the phone lets the two run
         // together; if not, the take is recorded without it and the log says why.
         var lidar: LidarPlan?
@@ -283,7 +283,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         let multi = lidar != nil
         guard let format = (multi ? raw.filter(\.isMultiCamSupported) : raw).max(by: { area($0) < area($1) }) else {
-            throw err("no 'btp2' format at \(fps) fps")
+            throw err("This lens doesn't record at \(fps) frames a second. Choose another rate in the camera's settings.")
         }
         captureSize = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
         say("\(settings.camera.label) camera: \(captureSize.width)×\(captureSize.height) 'btp2' at \(fps) fps")

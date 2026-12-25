@@ -437,6 +437,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         videoOutputs = []
     }
 
+    /// How the three cameras asked for are taken: at one moment, one after another, or not at all (the main one alone).
+    public enum Lenses: Sendable { case together, inTurn, mainAlone }
+    public var lenses: Lenses { triple != nil || !lensesAfter.isEmpty ? .inTurn : cameras.count > 1 ? .together : .mainAlone }
+
     /// The flash (FlashPhoto.swift), for `take` with one lens and no depth. Under `lock`.
     private var flash = FlashChoice.off
     public func setFlash(_ choice: FlashChoice) { lock.withLock { flash = choice } }

@@ -31,6 +31,20 @@ enum PhotoOptions {
     static let flashKey = "photo.flash"
 }
 
+/// What was set on photo mode's screen, and its last shot, while the app runs: the camera left (for the editor, for video,
+/// for Home) and opened again is as it was (the owner, 2026-12-25: "they should be remembered at least for that capture
+/// session"). The rest of the choices are kept in the app's defaults (`PhotoOptions`).
+@MainActor
+@Observable
+final class PhotoSession {
+    static let shared = PhotoSession()
+    var seconds: Double?
+    var iso: Float?
+    var scope: ScopeTool?
+    @ObservationIgnored fileprivate var last: PhotoModel.LastShot?
+    @ObservationIgnored fileprivate var thumbnail: UIImage?
+}
+
 @MainActor
 @Observable
 final class PhotoModel {
@@ -71,8 +85,19 @@ final class PhotoModel {
     var summary = ""
     /// What the camera could not do, and why.
     var notes: [String] = []
-    var last: LastShot?
-    var thumbnail: UIImage?
+    var last: LastShot? { didSet { PhotoSession.shared.last = last } }
+    var thumbnail: UIImage? { didSet { PhotoSession.shared.thumbnail = thumbnail } }
+    /// How the three cameras are taken, and whether the photo has a depth map: what the screen says of them.
+    private(set) var lenses = StillCamera.Lenses.inTurn
+    private(set) var measuresDepth = true
+
+    /// The last shot of the time before, if it is still there.
+    func remember() {
+        guard last == nil, let kept = PhotoSession.shared.last, FileManager.default.fileExists(atPath: kept.edit.path) else { return }
+        let picture = PhotoSession.shared.thumbnail
+        last = kept
+        thumbnail = picture
+    }
     var problem: String?
     /// The camera stopped and could not be brought back (after the depth, an error): why, in plain words, with a
     /// way back beside it (Start the camera again).
@@ -202,6 +227,8 @@ final class PhotoModel {
                 let names = cam.cameras.map(\.label).joined(separator: ", ")
                 summary = names + (cam.depthWay == .none ? "" : ", depth " + Self.depthLabel(cam.depthWay))
                 notes = cam.notes
+                cam.notes.forEach { PhotoModel.log("photo: " + $0) }
+                (lenses, measuresDepth) = (cam.lenses, cam.depthWay != .none)
                 longestFrame = cam.longestFrame
                 isoRange = cam.isoRange
                 if let lens = panoramaLens {
@@ -223,7 +250,11 @@ final class PhotoModel {
                     Self.draw(cam, on: m, stillScope)
                 }
             } catch {
-                state = .failed((error as NSError).localizedDescription)
+                // Why, in the log: what iOS refuses means nothing to a person holding a camera.
+                let why = (error as NSError).localizedDescription
+                PhotoModel.log("photo: the camera did not start: " + why)
+                state = .failed(why.contains("access") ? "Tonalité isn't allowed to use the camera. Allow it in Settings, under Privacy."
+                                : "The camera didn't start. Leave it and open it again.")
             }
         }
         #endif
@@ -629,15 +660,16 @@ struct PhotoModeView: View {
     @State private var panoramaOptions = false
     /// The exposure row's menu, if one is open.
     @State private var exposureMenu: ExposureControls.Menu?
-    /// The histogram or the waveform over the picture; neither each time the camera opens.
-    @State private var scope: ScopeTool?
+    /// What was set here, kept while the app runs.
+    @State private var session = PhotoSession.shared
+    private var scope: ScopeTool? { session.scope }
     /// What the camera runs, open over the picture.
     @State private var notesOpen = false
     /// Where a tap focused, on the picture, until its mark goes.
     @State private var focused: FocusMark.Place?
     @State private var model = PhotoModel()
-    @State private var seconds: Double?
-    @State private var iso: Float?
+    private var seconds: Double? { session.seconds }
+    private var iso: Float? { session.iso }
 
     /// A shutter longer than one frame may be: a long exposure, which is neither a bracket nor a burst.
     private var long: Bool { seconds.map { $0 > model.longestFrame * 1.01 } == true }
@@ -651,7 +683,7 @@ struct PhotoModeView: View {
     /// out: `body`'s `onChange(of: long)`).
     private var seriesChosen: Binding<Shot.Series?> {
         Binding(get: { Shot.Series(rawValue: seriesChoice) }, set: { new in
-            if new != nil, long { seconds = nil }
+            if new != nil, long { session.seconds = nil }
             seriesChoice = new?.rawValue ?? ""
         })
     }
@@ -675,15 +707,28 @@ struct PhotoModeView: View {
     private var lens: CaptureCamera { series != nil || !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
 
     var body: some View {
-        ZStack {
-            if panoramaOn { panoramaScreen } else { photoScreen }
+        // To the screen's edges (the owner, 2026-12-25: "being mindful of the Dynamic Island and the screen's curved
+        // corners"): the way back beside the island, the same place as in video (Capture's CameraEdges), the rest under it.
+        GeometryReader { g in
+            let edges = g.safeAreaInsets
+            ZStack(alignment: .topLeading) {
+                Color.ground.onTapGesture { closeMenus() }  // a tap outside an open menu closes it (the owner, 2026-12-24)
+                Group {
+                    if panoramaOn { panoramaScreen(edges) } else { photoScreen(edges) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                closeButton.padding(.leading, CameraEdges.backLeading).padding(.top, CameraEdges.backTop)
+            }
+            .frame(width: g.size.width + edges.leading + edges.trailing, height: g.size.height + edges.top + edges.bottom)
+            .ignoresSafeArea()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // A tap outside an open menu closes it (the owner, 2026-12-24).
-        .background(Color.ground.onTapGesture { closeMenus() })
+        .statusBarHidden()
         .foregroundStyle(Color.fg)
         .onAppear {
+            model.remember()
             model.setFlash(flash)
+            model.expose(seconds: seconds, iso: iso)
+            model.watch(scope != nil)
             start()
         }
         .onDisappear {
@@ -751,11 +796,11 @@ struct PhotoModeView: View {
     /// 2026-12-24: "The preview […] is very small and getting smaller as features get added. There is too much text that
     /// could be a glyph in the corner or an optional overlay"). Nothing stands under it but the shutter's row: an open menu,
     /// what the camera runs (behind its glyph), the lenses and what went wrong are over it, a merge on the last shot's picture.
-    private var photoScreen: some View {
+    private func photoScreen(_ edges: EdgeInsets) -> some View {
         VStack(spacing: 8) {
             top
-            ExposureControls(seconds: $seconds, iso: $iso, series: seriesChosen, longestFrame: model.longestFrame, isoRange: model.isoRange,
-                             open: $exposureMenu, scope: $scope, part: .row)
+            ExposureControls(seconds: $session.seconds, iso: $session.iso, series: threeCameras ? nil : seriesChosen, longestFrame: model.longestFrame,
+                             isoRange: model.isoRange, open: $exposureMenu, scope: $session.scope, part: .row)
                 .disabled(model.state == .exposing || model.state == .taking)
             picture
                 .aspectRatio(3024 / 4224, contentMode: .fit)
@@ -766,14 +811,15 @@ struct PhotoModeView: View {
             Spacer(minLength: 0)
             bottomRow
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.leading, edges.leading + 16).padding(.trailing, edges.trailing + 16)
+        .padding(.top, CameraEdges.top(edges)).padding(.bottom, CameraEdges.bottom)
     }
 
     @ViewBuilder private var overTop: some View {
         VStack(alignment: .leading, spacing: 8) {
             if exposureMenu != nil {
-                ExposureControls(seconds: $seconds, iso: $iso, series: seriesChosen, longestFrame: model.longestFrame, isoRange: model.isoRange,
-                                 open: $exposureMenu, scope: $scope, part: .menu)
+                ExposureControls(seconds: $session.seconds, iso: $session.iso, series: threeCameras ? nil : seriesChosen, longestFrame: model.longestFrame,
+                                 isoRange: model.isoRange, open: $exposureMenu, scope: $session.scope, part: .menu)
                     .padding(10)
                     .background(Color.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
             }
@@ -793,9 +839,12 @@ struct PhotoModeView: View {
             }
             if notesOpen {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(model.summary).font(.footnote).foregroundStyle(Color.fg)
-                    ForEach(model.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.fg2) }
+                    ForEach(explained, id: \.name) { e in
+                        (Text(e.name + ": ").fontWeight(.semibold).foregroundStyle(Color.fg) + Text(e.words).foregroundStyle(Color.fg2)).font(.footnote)
+                    }
                 }
+                .accessibilityElement(children: .combine)
+                .identified("photo.explained")
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
@@ -827,6 +876,32 @@ struct PhotoModeView: View {
         .accessibilityLabel("Flash")
         .accessibilityValue(flash == .off ? "Off" : flash == .auto ? "Auto" : "On")
         .identified("photo.flash")
+    }
+
+    /// What is on, in a line each, its name and then what it does (the owner, 2026-12-25): the mode, then the options lit.
+    /// What iOS said as the camera opened is in the app's log.
+    private var explained: [(name: String, words: String)] {
+        var all: [(String, String)] = []
+        if long, let seconds {
+            all.append(("Long exposure", "Frames added up for \(HandExposure.label(seconds: seconds)). Hold the phone still. The shutter button stops it early."))
+        } else if series == .bracket {
+            all.append(("HDR", "A few photos, some brighter and some darker, merged into one."))
+        } else if series == .burst {
+            all.append(("Burst", "\(Bracketing.burstFrames) photos merged into one, for less grain."))
+        } else if threeCameras {
+            all.append(("Three cameras", model.lenses == .mainAlone ? "This iPhone can't run all three now, so the main lens takes the photo alone."
+                        : "One photo with each lens, \(model.lenses == .together ? "at the same moment" : "one right after another"). Merged, they are one photo with more detail in the middle."))
+        } else {
+            all.append(("Single", "One photo with the \(lens.label) lens."))
+        }
+        if depth, lidarSees {
+            all.append(("Depth", model.measuresDepth ? "The LiDAR scanner measures how far things are, for blur and haze in the editor."
+                        : "This iPhone can't measure depth now, so the photo has none."))
+        }
+        if flash != .off { all.append(("Flash", flash == .auto ? "Fires when it is dark." : "Fires with every photo.")) }
+        if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
+        if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }
+        return all
     }
 
     @ViewBuilder private var overFoot: some View {
@@ -862,10 +937,10 @@ struct PhotoModeView: View {
     /// A panorama's screen: the camera's picture from wall to wall and all of it ("the preview should be shown
     /// entirely", the owner, 2026-12-24), on black; the frames taken floating where they were taken, over the picture
     /// and past its top and bottom (PhotoPanorama.swift); the controls above and below it, a word or two each.
-    private var panoramaScreen: some View {
+    private func panoramaScreen(_ edges: EdgeInsets) -> some View {
         ZStack {
             // A little above the middle: what is under the picture is taller than what is over it.
-            picture.padding(.bottom, 24).background(Color.black).ignoresSafeArea()
+            picture.padding(.bottom, 24).background(Color.black)
             VStack(spacing: 12) {
                 top
                 if panoramaOptions { optionsPanel }
@@ -880,7 +955,8 @@ struct PhotoModeView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .padding(16)
+            .padding(.leading, edges.leading + 16).padding(.trailing, edges.trailing + 16)
+            .padding(.top, CameraEdges.top(edges)).padding(.bottom, CameraEdges.bottom)
         }
         // A direction taken is felt: the eyes are on the next point.
         .sensoryFeedback(trigger: model.panorama.frames.count) { before, now in now > before ? SensoryFeedback.impact : nil }
@@ -931,6 +1007,7 @@ struct PhotoModeView: View {
                 .identified("camera.mode.video")
             }
         }
+        .frame(height: 76)
     }
 
     /// Closes the menus open; true if one was.
@@ -963,12 +1040,9 @@ struct PhotoModeView: View {
     /// Which chips of the top row show their word under the symbol: all, the lit ones, or none.
     enum Words { case all, lit, none }
 
-    /// The top row: close, a panorama's lenses, Panorama, and the chips that go with it.
+    /// The top row, under the way back: a panorama's lenses, Panorama, and the chips that go with it.
     private func topRow(words: Words) -> some View {
         HStack(spacing: 8) {
-            // Close at the left, the chips at the right: the room between them is close's own, not a spacer's, so
-            // that no spacing goes to a spacer when the row is full.
-            closeButton.frame(maxWidth: .infinity, alignment: .leading)
             if panoramaOn { lenses }
             panoramaChip(words: words)
             modeChips(words: words)
@@ -1048,8 +1122,8 @@ struct PhotoModeView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .identified("panorama.varies")
             }
-            ExposureControls(seconds: $seconds, iso: $iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange,
-                             open: $exposureMenu, scope: $scope)
+            ExposureControls(seconds: $session.seconds, iso: $session.iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange,
+                             open: $exposureMenu, scope: $session.scope)
                 .disabled(model.state == .exposing || model.state == .taking)
             if let plan = panoramaPlan {
                 Text(plan).font(.caption).foregroundStyle(Color.fg2)
