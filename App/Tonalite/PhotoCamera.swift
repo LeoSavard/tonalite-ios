@@ -788,7 +788,11 @@ struct PhotoModeView: View {
                 HStack {
                     if let last = model.last, last.mergeable, !MergeQueue.shared.has(last.folder), model.panorama.isEmpty {
                         Button { mergeBehind(last) } label: {
-                            Label("Merge", systemImage: "square.2.layers.3d").padding(.horizontal, 6)
+                            HStack(spacing: 6) {
+                                Image(systemName: "square.2.layers.3d").accessibilityHidden(true)
+                                Text("Merge")
+                            }
+                            .font(.subheadline.weight(.medium)).padding(.horizontal, 8)
                         }
                         .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: false, chip: true))
                         .accessibilityLabel(Self.mergeTitle(last.kind))
