@@ -21,6 +21,8 @@ Tonalité):
   camera (`fromMain`, `AVCaptureDevice.extrinsicMatrix`: rotation, then translation in millimetres); the depth's size,
   time, its camera's intrinsics and their reference size; and notes: what the phone could not do, and why, and its
   thermal state.
+- `<yyyyMMdd-HHmmss>-lidar.f16`, with depth: the LiDAR's own reading, 320 × 240 half floats (150 KB), metres, 0 where
+  nothing came back ("The depth's edges").
 
 A bracket or a burst is a folder of its own kind, `bracket-…` or `burst-…`, with a DNG for each frame: "Brackets and
 bursts".
@@ -43,8 +45,9 @@ Tonalité's own linear DNG writer (tonality-editor's `crates/raw/src/dng_write.r
   what the mosaic sees, pixel for pixel once scaled, and has no holes (`Still/DepthRegister.swift`): the LiDAR's
   320 × 240 map, 4:3, is resampled through both cameras' intrinsics onto the mosaic's 4224 × 3024 view (335 × 240:
   the mosaic sees a little more on each side than the depth camera), and what was not measured, there and at those
-  edges, is estimated from the measurements around it. `shot.json` keeps the depth as measured: its size and
-  intrinsics.
+  edges, is estimated from the measurements around it. A single photo's (and the main frame's of three cameras) then has
+  its edges put to the picture's, at 1056 × 756 ("The depth's edges"). `shot.json` keeps the depth as measured: its size and
+  intrinsics, and in `depth.reading` the file beside it with the LiDAR's own reading.
 
 Core Image's `CIRAWFilter` reads it (the tests decode a neutral grey and check it stays neutral), so it opens in the
 editor as any RAW does.
@@ -293,7 +296,7 @@ A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
 files under its own name, with depth for the telephoto ("Depth with the telephoto"). Their sensors begin on red where the main camera's begins on blue: a
 made-up burst and bracket of each come out equally near the scene (`aSeriesOfTheOtherLensesIsAsNearTheScene`). The
 telephoto's longer focal length allows a shorter shutter against a hand's shake, so its bursts are more often eight
-frames of the shot's own exposure. Not tried on the phone with either lens.
+frames of the shot's own exposure. No real series of either lens has been looked at yet.
 
 ### The depth of a series
 
@@ -325,8 +328,26 @@ in the 0.6 s is two of the LiDAR's samples. Core Motion says it (`StillCamera.tu
 meanwhile is not known: a few millimetres, which matter only for what is very near. What moved by itself has the depth
 of where it was then.
 
-Not tried on the phone: which way round `extrinsicMatrix` reads. The wrong way, the map lies beside a subject half a metre
-from the telephoto by most of a tenth of the picture, and there is nothing to see at five metres.
+**Checked on the owner's first eight** (2026-12-25: six of the telephoto's with depth, two of three cameras). The map's
+steps lie 8 to 32 of the photo's pixels from the picture's edges, and one of the LiDAR's samples is 55 wide there. Read the
+other way round, `extrinsicMatrix` would put them 260 to 390 off; not used at all, 130 to 200; the phone's turn left in, up to
+187. So the matrix is read the right way, and the turn is undone the right way.
+
+### The depth's edges
+
+One of the LiDAR's samples is 13 of the main lens's pixels wide and 55 of the telephoto's, so the map's steps were stairs
+beside the picture's edges, plain to see in the telephoto's. As a photo is written its map is now joined with the photo
+(`PhotoDepth.refined`, which the app hands to `StillCamera`; docs/MERGES.md, "The depth of a series", steps 4 and after: what
+a series gets, without its shake): surfaces keep the LiDAR's distances, and break where the picture has an edge. On five of
+the owner's photos the stairs are gone and the steps lie on the picture's edges. 0.6 to 0.8 s on twelve cores of the Linux
+machine; the notes say how long it took on the phone. Without the intrinsics that place the map, it stays the LiDAR's. A
+series' first frame keeps the LiDAR's too: its merge makes a better one of all the frames.
+
+**Where nothing came back** (the sky, what is too far, what shines) the map is still a guess from what was measured
+around it: a soft ramp, too near for a far background. The DNG's map can't say so, as DNG allows no holes, so the phone now
+keeps the LiDAR's own reading beside the photo (`depth.reading`). Taking every such place for far was tried on maps where
+they were guessed: it puts a background behind with a clean step, but would do the same to something near that shines. To be
+settled on photos that have the reading.
 
 ### What is taken, and why
 

@@ -52,13 +52,9 @@ extension Bracket {
         // The map is of the first frame's view. The reference, where it is another, is a tenth of a second on at most, and
         // what is written begins a sensel or two in: both well under one of the LiDAR's own samples, 13 pixels wide.
         var map = DepthMap(width: stored.width, height: stored.height, metres: stored.metres), note = "depth from the LiDAR"
-        if let k = frames[reference].intrinsics, k.count == 9, let l = d.intrinsics, l.count == 9, let rw = d.referenceWidth, let rh = d.referenceHeight,
-           rw > 0, rh > 0, k[0] > 0, l[0] > 0 {
-            let (w, h) = (Double(first.width), Double(first.height))
-            func across(_ u: Double) -> Double { ((u - l[2]) / l[0] * k[0] + k[2]) / w }
-            func down(_ v: Double) -> Double { ((v - l[5]) / l[4] * k[4] + k[5]) / h }
-            let lidar = DepthFusion.Lidar(map: map, cell: k[0] / (l[0] * Double(d.width) / Double(rw)),
-                                          seen: (across(0), down(0), across(Double(rw)), down(Double(rh))))
+        if let k = frames[reference].intrinsics,
+           let lidar = DepthFusion.Lidar(map: map, frame: (first.width, first.height), intrinsics: k, lidar: d.intrinsics,
+                                         reference: d.referenceWidth.flatMap { w in d.referenceHeight.map { (w, $0) } }, columns: d.width) {
             if let made = try? DepthFusion.fuse(count: frames.count, reference: reference, focal: k[0], cx: k[2], cy: k[5], lidar: lidar,
                                                 progress: { progress("Measuring depth", $0) }, frame: { try MosaicDNG.read(folder.appendingPathComponent(frames[$0].file)) }) {
                 (map, note) = (made.map, made.note)

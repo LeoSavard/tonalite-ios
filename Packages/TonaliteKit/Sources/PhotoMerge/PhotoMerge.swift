@@ -9,10 +9,15 @@
 import Decode
 import Foundation
 import ImageIO
+import MultiFrame
 import Still
 import Stitch
 
 public enum PhotoMerge {
+    /// A single photo's depth map with its edges put to the picture's (MultiFrame's `PhotoDepth`), for the camera to call as
+    /// it writes one.
+    public static let refinedDepth: ShotWriter.Refine = { PhotoDepth.refined($0, $1, $2, $3) }
+
     public struct Source: Sendable, Equatable {
         public var url: URL
         /// What the person knows it by: its file name.
