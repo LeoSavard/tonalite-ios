@@ -23,7 +23,7 @@ struct IncompleteEdit: View {
             Color.ground
             VStack(alignment: .leading, spacing: 10) {
                 Text("This edit can’t be shown here").font(.headline)
-                Caption(text: "It was made with something the phone doesn’t have, and a photo is never shown as something it isn’t. Load what is missing, or go on editing without it.")
+                Caption(text: "Made with something this iPhone lacks. Load it, or edit without it.")
                 ForEach(missing, id: \.self) { need in
                     VStack(alignment: .leading, spacing: 6) {
                         switch need {
@@ -75,7 +75,7 @@ struct IncompleteEdit: View {
                 Button(missing.count == 1 ? "Edit without it" : "Edit without them") { model.editWithout() }
                     .chip(.primary)
                     .identified("incomplete.without")
-                Caption(text: "Takes those parts out and keeps the rest of the edit, as a new version: the one with them stays in History.")
+                Caption(text: "Removes the missing parts as a new version; the old one stays in History.")
             }
             .padding(14)
             .background(Color.panel, in: RoundedRectangle(cornerRadius: 8))
@@ -96,7 +96,7 @@ struct IncompleteEdit: View {
                     do {
                         let info = try await StockShelf.shared.add(fileAt: result.get())
                         if info.id != need {
-                            error = "That file is another stock (“\(info.name)”): this edit was made with “\(need)”. It is kept with your stocks."
+                            error = "That’s another stock (“\(info.name)”), now kept with your stocks; this edit uses “\(need)”."
                         } else {
                             await model.loadStock()
                         }
@@ -116,7 +116,7 @@ struct IncompleteEdit: View {
             do {
                 let info = try LutLibrary.shared.add(fileAt: result.get())
                 if info.id != need.id {
-                    error = "That file is another LUT (“\(info.name)”): this edit was made with “\(need.name)”. It is kept with your LUTs."
+                    error = "That’s another LUT (“\(info.name)”), now kept with your LUTs; this edit uses “\(need.name)”."
                 } else {
                     model.loadLookTable()
                 }

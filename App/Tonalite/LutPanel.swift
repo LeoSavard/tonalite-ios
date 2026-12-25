@@ -50,12 +50,12 @@ struct LutPanel: View {
             }
             if lut == nil {
                 Caption(text: library.luts.isEmpty
-                    ? "A LUT is a look kept in a .cube file, from a film emulation or a colourist. It applies after everything else, to the picture as displayed. Import one from Files: it stays on this iPhone, for any photo."
-                    : "A LUT is a look kept in a .cube file. It applies after everything else, to the picture as displayed. Choose one of those on this iPhone, or import another from Files.")
+                    ? "A look kept in a .cube file. Import one: it stays on this iPhone."
+                    : "A look kept in a .cube file. Choose one, or import another.", term: "lut", about: "a LUT")
             }
             if let lut {
                 if library.isMissing(lut.id) {
-                    Text("This iPhone doesn’t have “\(lut.name)”: the look isn’t shown until its .cube file is imported again, or the edit goes on without it.")
+                    Text("“\(lut.name)” isn’t on this iPhone: import its .cube file, or edit without it.")
                         .font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
                 }
                 ToneSlider(
@@ -76,7 +76,8 @@ struct LutPanel: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Built for")
-                Caption(text: "\(lut.space.note) A LUT applies after everything else, to the picture as displayed; pick the space it was built in, which the file doesn’t say.")
+                Caption(text: "Pick the space the LUT was built in; the file doesn’t say.")
+                Caption(text: lut.space.note)
                 if !library.isMissing(lut.id) {
                     let asked = removing == lut.id
                     Button(asked ? "Remove “\(lut.name)”? Edits that use it lose it" : "Remove from this iPhone") {

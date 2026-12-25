@@ -26,7 +26,8 @@ struct CameraProfileRow: View {
                 .accessibilityLabel("Camera profile")
                 .padding(.vertical, 6)
             } else {
-                Caption(text: "This file carries the camera profile “\(name)”. It renders for a photo on your server only: this iPhone’s RAW decoder doesn’t give the camera’s own colours the profile is read over.")
+                Hint("The file’s camera profile, “\(name)”, renders for photos on your server only.",
+                     more: "This iPhone’s RAW decoder doesn’t give the camera’s own colours, which the profile is read over.")
                     .identified("profile.unavailable")
                     .padding(.vertical, 6)
             }

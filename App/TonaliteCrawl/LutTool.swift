@@ -60,7 +60,7 @@ final class LutTool: XCTestCase {
         remove.tap()
         XCTAssertTrue(remove.label.hasPrefix("Remove “Crawl warm”?"), "Remove didn't ask first: \(remove.label)")
         remove.tap()
-        let gone = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'doesn’t have “Crawl warm”'")).firstMatch
+        let gone = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH '“Crawl warm” isn’t on this iPhone'")).firstMatch
         XCTAssertTrue(gone.waitForExistence(timeout: 5), "the removed LUT is not shown missing")
         XCTAssertFalse(remove.exists, "Remove stayed for a LUT this iPhone no longer has")
 
