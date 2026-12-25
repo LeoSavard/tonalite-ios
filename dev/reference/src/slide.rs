@@ -129,7 +129,7 @@ fn written(m: &SlideModel) -> Value {
 }
 
 /// A stock of formulas: the server's synthetic file, or one of two made here.
-fn synthetic(which: &str) -> Result<(String, String, Slide), String> {
+pub(crate) fn synthetic(which: &str) -> Result<(String, String, Slide), String> {
     if which == "synthetic" {
         let path = "../reference-server/crates/color/testdata/synthetic-colour-stock.json";
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);

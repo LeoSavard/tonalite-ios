@@ -1094,6 +1094,93 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         return (lum, w, h)
     }
 
+    // MARK: The generated develop against this one (docs/SHADER-COMPARISON.md, step 3)
+
+    /// The develop tonality-editor generates from its WGSL (`GeneratedDevelop`) against this renderer's own
+    /// (`DevelopKernel`, Shaders/Develop.metal), on the photo as the develop reads it under `recipe` at headroom 1:
+    /// each run `runs` times, its GPU time read from its command buffer, the two pictures compared in ΔE2000 over
+    /// up to a million pixels. Nothing shown changes. The LUT pass is left out of both (the server's look is a pass of
+    /// its own, not the develop's). Throws when the generated kernel cannot be built on this GPU (`KernelFailure`).
+    public func compareGeneratedDevelop(runs: Int = 20) throws -> GeneratedDevelopComparison {
+        guard let image else { throw RenderError.commandFailed("no photo is open") }
+        guard let setup = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("command buffer") }
+        setup.label = "generated develop: setup"
+        let source = developSource(for: recipe, commands: setup) ?? image
+        let parameters = DevelopParameters(
+            recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
+            slide: slideStock)
+        let region = parameters.needsLocalMap || parameters.needsHazeMap ? regionMap() : nil
+        let haze = parameters.needsHazeMap ? hazeMap(parameters) : nil
+        let density = parameters.needsDensityMap ? densityKernel.encode(into: setup, source: image, parameters: parameters) : nil
+        let size = SIMD2(source.width, source.height)
+        let masks = maskReading(recipe, parameters, headroom: 1, size: size, lensed: true, commands: setup)
+        setup.commit()
+        setup.waitUntilCompleted()
+        let generated = try GeneratedDevelop(gpu: gpu)
+        try generated.prepare()
+        func target(_ label: String) throws -> MTLTexture {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: size.x, height: size.y, mipmapped: false)
+            d.usage = [.shaderRead, .shaderWrite]
+            #if os(macOS)
+            d.storageMode = gpu.device.hasUnifiedMemory ? .shared : .managed
+            #else
+            d.storageMode = .shared
+            #endif
+            guard let t = gpu.device.makeTexture(descriptor: d) else { throw RenderError.commandFailed("texture \(label)") }
+            t.label = label
+            return t
+        }
+        let hand = try target("develop, hand-written"), gen = try target("develop, generated")
+        var handTimes: [Double] = [], genTimes: [Double] = []
+        for _ in 0..<max(1, runs) {
+            guard let a = gpu.queue.makeCommandBuffer(), let b = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("command buffer") }
+            developKernel.encode(
+                into: a, source: source, destination: hand, parameters: parameters, region: parameters.needsLocalMap ? region : nil,
+                haze: haze, density: density, masks: masks)
+            a.commit()
+            a.waitUntilCompleted()
+            handTimes.append((a.gpuEndTime - a.gpuStartTime) * 1000)
+            generated.encode(
+                into: b, source: source, destination: gen, parameters: parameters, recipe: recipe, region: region, haze: haze,
+                density: density, masks: masks?.textures, models: Set(modelMasks.keys))
+            b.commit()
+            b.waitUntilCompleted()
+            try generated.check()
+            genTimes.append((b.gpuEndTime - b.gpuStartTime) * 1000)
+        }
+        #if os(macOS)
+        if hand.storageMode == .managed, let sync = gpu.queue.makeCommandBuffer(), let blit = sync.makeBlitCommandEncoder() {
+            blit.synchronize(resource: hand)
+            blit.synchronize(resource: gen)
+            blit.endEncoding()
+            sync.commit()
+            sync.waitUntilCompleted()
+        }
+        #endif
+        let stride = max(1, size.x * size.y / 1_000_000)
+        let d = GeneratedDevelop.difference(hand, gen, stride: stride)
+        func quantile(_ v: [Double], _ q: Double) -> Double {
+            let s = v.sorted()
+            return s.isEmpty ? 0 : s[min(s.count - 1, Int((Double(s.count) * q).rounded(.up)) - 1)]
+        }
+        var notes = [
+            "the LUT pass is left out of both kernels",
+            "the generated kernel reads the phone's working image (white-balanced Rec. 2020, the baseline applied): wb_mul 1, cam_to_work the white balance and primaries",
+            "a layer's Temperature and Tint: the hand-written kernel's cone gains against the generated kernel's camera-space gains, left at 1 here",
+            "the density map and the maps are the phone's (the same grid as the server's), packed into the kernel's textures",
+        ]
+        if recipe.lut != nil { notes.append("the recipe's LUT was not applied") }
+        if !modelMasks.isEmpty { notes.append("model masks: \(modelMasks.keys.sorted().joined(separator: ", "))") }
+        let compile = generated.compileTime ?? (0, false)
+        return GeneratedDevelopComparison(
+            date: ISO8601DateFormatter().string(from: Date()), device: gpu.name, width: size.x, height: size.y, isRAW: isRAW,
+            recipe: (try? recipe.encoded()).map { String(decoding: $0, as: UTF8.self) } ?? "",
+            runs: max(1, runs), samples: d.samples, deltaEMean: d.mean, deltaEP99: d.p99, deltaEMax: d.max,
+            handWrittenMedianMS: quantile(handTimes, 0.5), handWrittenP95MS: quantile(handTimes, 0.95),
+            generatedMedianMS: quantile(genTimes, 0.5), generatedP95MS: quantile(genTimes, 0.95),
+            compileSeconds: compile.seconds, compiledFromArchive: compile.archived, notes: notes)
+    }
+
     /// once (on the same queue, so it is ready before any develop sent after it).
     public func regionMap() -> RegionMap? {
         if let partOf {
