@@ -4,6 +4,7 @@
 // exposed, a series' DNGs and its `shot.json`, and the simulator's made-up ones.
 
 import Foundation
+import RawDecode
 import Testing
 @testable import Still
 
@@ -153,6 +154,27 @@ import Testing
     short.packed.removeLast(30)
     #expect(throws: MosaicDNG.Failure.self) { try writer.add(short) }
     #expect(throws: MosaicDNG.Failure.self) { try ShotWriter.Series(.burst, into: dir, date: date, orientation: 1).finish() }
+
+    // With depth to come, the first frame waits for it and carries it, as its own view sees it; the others have none.
+    let deep = dir.appendingPathComponent("deep")
+    var waits = try ShotWriter.Series(.burst, into: deep, date: date, orientation: 6, timeZone: utc, depthToCome: true)
+    for k in 0..<3 { try waits.add(frame(k, seconds: 1.0 / 60, iso: 400)) }
+    let files = waits.frames.map { deep.appendingPathComponent($0.file) }
+    #expect(files.map { FileManager.default.fileExists(atPath: $0.path) } == [false, true, true])
+    var depth = ShotWriter.Depth(map: DepthMap(width: 4, height: 2, metres: [1, 2, 3, 4, 5, 6, 7, 8]), time: 100.7)
+    depth.confidence = [0.5, 0.25, 0.25]
+    let with = try waits.finish(depth: depth)
+    #expect(with.depth == depth.said(in: with.frames![0].file) && with.depth?.time == 100.7)
+    #expect(try Shot.read(deep) == with)
+    let map = try #require(DNGDepth(Data(contentsOf: files[0])))
+    #expect(map.width == 2 && map.height == 4 && zip(map.metres, [5, 1, 6, 2, 7, 3, 8, 4]).allSatisfy { abs($0 - $1) < 1e-3 })
+    #expect(try DNGDepth(Data(contentsOf: files[1])) == nil)
+    // None came: the first frame is written all the same. One nobody waited for is refused.
+    var none = try ShotWriter.Series(.burst, into: dir.appendingPathComponent("none"), date: date, orientation: 1, timeZone: utc, depthToCome: true)
+    try none.add(frame(0, seconds: 1, iso: 100))
+    let bare = try none.finish()
+    #expect(bare.depth == nil && FileManager.default.fileExists(atPath: dir.appendingPathComponent("none/" + bare.frames![0].file).path))
+    #expect(throws: MosaicDNG.Failure.self) { try writer.finish(depth: depth) }
 
     // A shot written before there were series reads as it did.
     let old = #"{"cameras":[{"file":"a-main.dng","height":8,"name":"main","time":1,"width":16}],"notes":[],"taken":"2026-12-13T10:28:50Z","together":"single","version":1}"#

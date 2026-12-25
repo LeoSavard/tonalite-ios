@@ -6,6 +6,7 @@
 // Exif IFD).
 
 import Foundation
+import RawDecode
 import Testing
 @testable import Still
 
@@ -158,4 +159,15 @@ private struct Walk {
     try cropped.finish(userCrop: (8, 4, 90, 36))
     #expect(Walk(try Data(contentsOf: url)).check() == [])
     #expect(LinearDNGWriter.userCrop(url) == UserCrop(left: 8.0 / 96, top: 0.1, right: 90.0 / 96, bottom: 0.9, width: 96, height: 40))
+
+    // And with a depth map (a bracket's or a burst's merge): its directory beside the preview's, EXIF's after both.
+    let deep = try LinearDNGWriter(url: url, width: w, height: h, baselineExposure: 0.5, dateTime: "2026:12:13 10:15:30", notes: "a merge",
+                                   previewEdge: 32, userCrop: true, depth: DepthMap(width: 5, height: 3, metres: (1...15).map(Float.init)))
+    try rows.withUnsafeBufferPointer { try deep.append($0, rows: h) }
+    try deep.finish(userCrop: (8, 4, 90, 36))
+    let data = try Data(contentsOf: url), both = Walk(data)
+    #expect(both.check() == [] && both.dirs.map(\.name).contains("IFD0.Exif"))
+    let map = try #require(DNGDepth(data))
+    #expect(map.width == 5 && map.height == 3 && zip(map.metres, 1...15).allSatisfy { abs($0 - Float($1)) < 1e-3 })
+    #expect(LinearDNGWriter.userCrop(url)?.width == 96)
 }

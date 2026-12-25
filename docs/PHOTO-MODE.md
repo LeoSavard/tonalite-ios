@@ -38,7 +38,7 @@ Tonalité's own linear DNG writer (tonality-editor's `crates/raw/src/dng_write.r
 - Sub-IFD 1: the mosaic, 16-bit, uncompressed, CFA BGGR (`ShotWriter.pattern`), `BlackLevel` and `WhiteLevel` as the
   frame says. No lens shading correction: 'btp2' is the sensor before it, and the ultra wide's corners are far darker
   than its centre (a vignette opcode, measured per lens, is for later).
-- Sub-IFD 2 (the main camera's only): the depth map, 16-bit, `NewSubfileType` 8, `PhotometricInterpretation` Depth,
+- Sub-IFD 2 (the main camera's only; of a bracket or a burst, the first frame's): the depth map, 16-bit, `NewSubfileType` 8, `PhotometricInterpretation` Depth,
   linear from `DepthNear` (0) to `DepthFar` (65535), metres, measured along the optical axis. As DNG asks, it sees
   what the mosaic sees, pixel for pixel once scaled, and has no holes (`Still/DepthRegister.swift`): the LiDAR's
   320 × 240 map, 4:3, is resampled through both cameras' intrinsics onto the mosaic's 4224 × 3024 view (335 × 240:
@@ -222,10 +222,12 @@ The exposure row has a third chip, at its far end, which says what the shutter t
 its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and **Burst**, with a line saying what
 each is. The lit one tapped again is a single photo as before. Lit, the chip reads HDR or Burst.
 
-- A series is the main camera's alone: while one is lit, Three cameras and Depth are there, unlit, and either one
-  tapped is a single photo again with it (they were away until 2026-12-24, and the owner could not find them). The camera is opened again for it, the main one by itself and without
-  depth, so that its frames are the full size and rate whichever way this phone gives depth; lighting HDR or Burst
-  with Depth lit (as it is at first) therefore costs the picture a moment, and so does putting it out.
+- A series is the main camera's alone: while one is lit, Three cameras is there, unlit, and tapped is a single photo
+  again with it (it was away until 2026-12-24, and the owner could not find it). The camera is opened again for a
+  series, the main one by itself, so that its frames are the full size and rate whichever way this phone gives depth;
+  lighting HDR or Burst therefore costs the picture a moment, and so does putting it out.
+- Depth goes with a series (the owner, 2026-12-24; it put the series out before), and stays as it was when one is lit:
+  "The depth of a series" below.
 - Not with a panorama: the chip is away then, and back as it was after.
 - Not with a long exposure (a shutter marked ⧗), which is neither: of the two, the one chosen last stands. HDR or
   Burst lit over a long shutter puts the shutter back to auto; a long shutter chosen puts the chip back to Single.
@@ -243,15 +245,28 @@ merge. Should the merge fail, the frames stay, with **Merge the bracket** (or **
 
 A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
 
-- `<yyyyMMdd-HHmmss>-main-1.dng`, `-2`, …: each frame in the order taken, the sensor's whole mosaic as any shot's,
-  without depth. 26 MB each from the iPhone 17 Pro's main camera: 130 to 260 MB a bracket, 207 MB a burst.
+- `<yyyyMMdd-HHmmss>-main-1.dng`, `-2`, …: each frame in the order taken, the sensor's whole mosaic as any shot's; the
+  first has the depth map inside it, if Depth was lit, as a single photo does. 26 MB each from the iPhone 17 Pro's main camera: 130 to 260 MB a bracket, 207 MB a burst.
 - `shot.json`: `series` (`bracket` or `burst`) and `frames`, each frame's file, time (the camera's clock, seconds),
   exposure time and ISO as its own metadata says, and `step`, the stops of time and ISO asked for (0 for a bracket's
   own; none for a burst's own). `cameras` has the one
   frame the shot is until it is merged: the first. The notes say how each frame came: what it got, how long after it
-  was asked, how many frames were let go meanwhile, what the camera's limits allowed.
+  was asked, how many frames were let go meanwhile, what the camera's limits allowed. `depth` as any shot's.
 - `merged_<the folder's name>.dng`: the merge. A linear DNG (Rec. 2020, half floats) as every merge here is, not a mosaic: the frames
   stay beside it.
+
+### The depth of a series
+
+The LiDAR's map is always taken after the last frame here (way 3 above), whatever this phone could do for a single
+photo. Before the frames would be no faster, for the swap to the LiDAR camera and back is the same (the owner asked,
+2026-12-24), and it would put the frames that much after the press. It is taken while the last frames are written, so
+part of its time is hidden; the first frame's DNG waits for it (`ShotWriter.Series`, `depthToCome`), and is written
+without one, with a note, should none come. The camera's exposure, white and focus are set again once it is back.
+
+The merge carries the map (`Still/DepthDNG.swift`), upright and of what the picture sees, so the editor's depth works on
+it as on a single photo. It is registered by the two lenses, not by the hand's move between the first frame and the
+map: a single photo's 0.6 s, and here the series' own length more, as `shot.json` says ("depth … ms from the first
+frame, … ms from the last"). What moved meanwhile has the depth of where it was then.
 
 ### What is taken, and why
 
@@ -352,6 +367,8 @@ shows of it is for the phone.
 - **How long a series takes now**: 0.35 s for the bracket of before, three frames and two changes of 0.13 s each; and whether
   the picture shows the exposures changing meanwhile.
 - **Frames exposed by the plan**: what an exposure set gives was seen on two brackets only; the notes say what each got.
+- **The depth after a series** (2026-12-24): that the camera comes back from it with its exposure, white and focus, how
+  much longer the series is for it, and how far the hand moves before it.
 - **The memory on the phone**, where Core Image decodes on the GPU: 504 MB is the Mac's.
 - **The time**: a frame written, and the merge.
 - **Core Image's own noise reduction** on these DNGs. On the made-up ones a decoded frame's grain is the sensor's

@@ -28,9 +28,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         /// The one lens to open in the main camera's place (a panorama's): the ultra wide or the telephoto alone,
         /// with neither depth nor the other cameras.
         public var lens: CaptureCamera
+        /// For brackets and bursts (`series`): the main camera alone at its full size and rate, whichever way this phone
+        /// gives depth, which is then taken after the last frame.
+        public var series: Bool
 
-        public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main) {
-            (self.threeCameras, self.depth, self.lens) = (lens == .main && threeCameras, lens == .main && depth, lens)
+        public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main, series: Bool = false) {
+            (self.threeCameras, self.depth) = (lens == .main && !series && threeCameras, lens == .main && depth)
+            (self.lens, self.series) = (lens, series)
         }
     }
 
@@ -208,7 +212,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var way = DepthWay.none
         if let lidar {
             let multi = !others.isEmpty
-            if !Self.rawFormats(lidar, multi: multi, depth: true).isEmpty, !multi || Self.runTogether([lidar] + others) {
+            if options.series {
+                way = .after
+            } else if !Self.rawFormats(lidar, multi: multi, depth: true).isEmpty, !multi || Self.runTogether([lidar] + others) {
                 way = .throughLidarCamera
                 found[.main] = lidar
             } else if AVCaptureMultiCamSession.isMultiCamSupported, Self.runTogether(wanted.compactMap { found[$0] } + [lidar]),
@@ -797,6 +803,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// bright for them. The first frame of an exposure asked for is taken only once its own metadata shows it
     /// (`Bracketing.shows`), and the frames are written as the camera goes on.
     ///
+    /// The camera opened with depth (`Options.series`), the LiDAR's map is taken after the last frame, while the frames
+    /// still to be written are, and goes into the first one's DNG. A map that does not come is a note, not an error.
+    ///
     /// `progress` has the frames taken and written so far and how many there will be, from the camera's queue and
     /// the caller's. Blocks for as long as it takes: call it off the main thread.
     public func series(_ kind: Shot.Series, into folder: URL, date: Date = Date(),
@@ -815,9 +824,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
         if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
         dev.unlockForConfiguration()
-        let restored = Once()
-        let restore: @Sendable () -> Void = {
-            guard restored.first(), (try? dev.lockForConfiguration()) != nil else { return }
+        let putBack: @Sendable () -> Void = {
+            guard (try? dev.lockForConfiguration()) != nil else { return }
             if dev.isWhiteBalanceModeSupported(before.white) { dev.whiteBalanceMode = before.white }
             if dev.isFocusModeSupported(before.focus) { dev.focusMode = before.focus }
             if before.exposure == .custom {
@@ -827,6 +835,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
             dev.unlockForConfiguration()
         }
+        let restored = Once()
+        let restore: @Sendable () -> Void = { if restored.first() { putBack() } }
         let run = SeriesRun()
         lock.withLock { seriesRun = run }
         defer {
@@ -834,7 +844,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             restore()
         }
 
-        var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: Self.tiffOrientation(rotation: angle), model: Self.model)
+        let wantsDepth = depthWay == .after
+        var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: Self.tiffOrientation(rotation: angle), model: Self.model,
+                                           depthToCome: wantsDepth)
         // The first frame as the camera has it: the moment the shutter was pressed, and what the others are exposed
         // from and held against. Those after it are asked for with it, so that none is missed while it is looked at.
         run.want(Bracketing.burstFrames, after: started)
@@ -906,12 +918,49 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
         // The camera is the screen's again while the files are written.
         restore()
-        try write(ready.count)
+        // The depth meanwhile, on a thread of its own: it changes only the session. Waited for whatever becomes of the
+        // files, for the camera is not back before it ends.
+        let after = DepthAfter()
+        if wantsDepth {
+            lock.withLock { seriesRun = nil }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let came = self.depthAloneAndBack()
+                // The camera's format set again puts its exposure, white and focus to the camera's own: a hand's is
+                // set again.
+                putBack()
+                after.end(came.depth, came.notes)
+            }
+        }
+        let files = Result { try write(ready.count) }
+        let depth: (depth: ShotWriter.Depth?, notes: [String]) = wantsDepth ? after.wait() : (nil, [])
+        try files.get()
         shotNotes.append("\(kind.rawValue): " + said.joined(separator: "; "))
         shotNotes.append(String(format: "%.0f ms from the shutter to the last frame", (last - started) * 1000))
+        shotNotes += depth.notes
+        if let d = depth.depth {
+            shotNotes.append(String(format: "depth %.0f ms from the first frame, %.0f ms from the last",
+                                    (d.time - first.frame.camera.time) * 1000, (d.time - last) * 1000))
+        }
         if run.failures.count > 0 { shotNotes += run.failures }
         shotNotes.append("thermal state: \(Phone.thermal)")
-        return try writer.finish(reference: 0, notes: shotNotes)
+        return try writer.finish(reference: 0, depth: depth.depth, notes: shotNotes)
+    }
+
+    /// The depth taken on another thread while a series' files are written.
+    private final class DepthAfter: @unchecked Sendable {
+        private let done = DispatchSemaphore(value: 0)
+        private var came: (depth: ShotWriter.Depth?, notes: [String]) = (nil, [])
+
+        func end(_ depth: ShotWriter.Depth?, _ notes: [String]) {
+            came = (depth, notes)
+            done.signal()
+        }
+
+        /// Once: `end` came before it returns.
+        func wait() -> (depth: ShotWriter.Depth?, notes: [String]) {
+            done.wait()
+            return came
+        }
     }
 
     /// A shutter as the screen writes it: `1/60 s`, `2.0 s`.

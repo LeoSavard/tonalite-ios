@@ -105,7 +105,7 @@ let package = Package(
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server", "RawDecode"]),
-        .testTarget(name: "StillTests", dependencies: ["Still"]),
+        .testTarget(name: "StillTests", dependencies: ["Still", "RawDecode"]),
         .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still", "RawIngest", "MetalKernels"], resources: [.copy("Fixtures")],
                     swiftSettings: optimised),
         // Optimised: the contract's pictures are loops over every pixel.
