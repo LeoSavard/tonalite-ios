@@ -3255,7 +3255,7 @@ final class EditorModel {
 
     // MARK: Export
 
-    /// Renders the edit into a file, as the Export sheet asks (Tonalité's Export: JPEG or 16-bit TIFF, a size, a
+    /// Renders the edit into a file, as the Export sheet asks (Tonalité's Export: JPEG, PNG or 16-bit TIFF, a size, a
     /// colour space). The file is in the temporary directory, named after the photo.
     func exportFile(_ settings: ExportSettings) async throws -> URL {
         if serverPhoto != nil { throw ExportError.onServer }

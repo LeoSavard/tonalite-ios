@@ -775,7 +775,7 @@ final class Crawler {
             tap("Export", at: name)
             look("\(name): Export")
             // Share, not Photos: the simulator's library is where the crawl's photos come from.
-            choicesTapped(["TIFF, 16-bit", "1024 px", "Display P3", "JPEG", "sRGB", "Full size", "Share"])
+            choicesTapped(["TIFF, 16-bit", "PNG", "1024 px", "Display P3", "JPEG", "sRGB", "Full size", "Share"])
             tap("export.start", at: name)
             if !app.buttons["Export another"].waitForExistence(timeout: 60) {
                 let error = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Couldn’t'")).firstMatch

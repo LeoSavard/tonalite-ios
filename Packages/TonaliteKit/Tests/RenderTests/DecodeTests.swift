@@ -160,6 +160,57 @@ extension RenderTests {
         let sdr = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false)
         let expected = Int((SRGB.encode(Develop.apply(SIMD3(repeating: SRGB.decode(118.0 / 255)), sdr).x) * 255).rounded())
         #expect(abs(Int(rgba[4 * (h / 2 * w + w / 2)]) - expected) <= 1, "grey: \(rgba[4 * (h / 2 * w + w / 2)]), expected \(expected)")
+
+        // A PNG: the same grey, 8 bits, its size and colour space as chosen.
+        let png = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: png) }
+        try exporter.render(
+            source: source, recipe: recipe, settings: ExportSettings(format: .png, longEdge: 32, colorSpace: .displayP3), to: png)
+        let p = try #require(CGImageSourceCreateWithURL(png as CFURL, nil))
+        #expect(CGImageSourceGetType(p) as String? == UTType.png.identifier)
+        let pImage = try #require(CGImageSourceCreateImageAtIndex(p, 0, nil))
+        #expect(pImage.width == 32 && pImage.height == 24 && pImage.bitsPerComponent == 8)
+        #expect(pImage.colorSpace?.name == CGColorSpace.displayP3)
+        let pixel = try Self.middle(pImage)
+        #expect(abs(Int(pixel[0]) - expected) <= 1 && pixel[3] == 255, "\(pixel), expected \(expected)")
+    }
+
+    @Test("A photo with a colour in Alpha and no fill: a PNG and a TIFF are as opaque as that colour is bright, a JPEG is over black")
+    func exportTransparency() throws {
+        let gpu = try GPU()
+        let (w, h) = (64, 48)
+        // Red 102 of 255 is an opacity of 0.4; red's own column then holds alpha, which is full.
+        let source = try writePNG((0..<(w * h)).flatMap { _ in [UInt8(102), 118, 200, 255] }, width: w, height: h)
+        defer { try? FileManager.default.removeItem(at: source) }
+        var recipe = EditRecipe()
+        var channels = Channels()
+        channels.trade(.alpha, .red)
+        channels.fill = false
+        recipe.channels = channels
+        let exporter = try Exporter(gpu: gpu)
+        for format in ExportSettings.Format.allCases {
+            let settings = ExportSettings(format: format)
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID()).\(settings.fileExtension)")
+            defer { try? FileManager.default.removeItem(at: out) }
+            try exporter.render(source: source, recipe: recipe, settings: settings, to: out)
+            let file = try #require(CGImageSourceCreateWithURL(out as CFURL, nil))
+            // Drawn premultiplied: red is full, so it reads as the opacity does.
+            let pixel = try Self.middle(try #require(CGImageSourceCreateImageAtIndex(file, 0, nil)))
+            #expect(abs(Int(pixel[3]) - (format.holdsTransparency ? 102 : 255)) <= 2, "\(format): \(pixel)")
+            #expect(abs(Int(pixel[0]) - 102) <= 4, "\(format): \(pixel)")
+        }
+    }
+
+    /// The middle pixel in sRGB, 8 bits, premultiplied.
+    static func middle(_ image: CGImage) throws -> [UInt8] {
+        let (w, h) = (image.width, image.height)
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = try #require(CGContext(
+            data: &rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let i = 4 * (h / 2 * w + w / 2)
+        return Array(rgba[i..<(i + 4)])
     }
 }
 

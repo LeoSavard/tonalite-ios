@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Export, as Tonalité's sheet (tonality-editor, web/src/lib/ui/ExportSheet.svelte): a file of the edit — JPEG or a
+// Export, as Tonalité's sheet (tonality-editor, web/src/lib/ui/ExportSheet.svelte): a file of the edit — JPEG, PNG or a
 // 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020 — handed over the moment it is made, in
 // one step, to where Save to says (the web's `ExportDestination`: Immich or this device; here Photos, as a photo of
 // its own, or the share sheet). Its choices are remembered, except the colour, which starts from Settings' output
@@ -97,7 +97,7 @@ struct ExportSheet: View {
 
     @ViewBuilder private var choices: some View {
         group("Format") {
-            row(ExportSettings.Format.allCases, label: { $0 == .jpeg ? "JPEG" : "TIFF, 16-bit" }, \.format)
+            row(ExportSettings.Format.allCases, label: \.label, \.format)
         }
         if settings.format == .jpeg {
             VStack(alignment: .leading, spacing: 4) {

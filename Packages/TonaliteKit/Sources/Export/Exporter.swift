@@ -32,7 +32,24 @@ public enum ExportError: Error, CustomStringConvertible {
 
 /// What an export makes: Tonalité's Export sheet's choices (tonality-editor, web/src/lib/ui/ExportSheet.svelte).
 public struct ExportSettings: Codable, Equatable, Sendable {
-    public enum Format: String, Codable, CaseIterable, Sendable { case jpeg, tiff }
+    public enum Format: String, Codable, CaseIterable, Sendable {
+        case jpeg
+        /// 8 bits a channel, compressed without loss, in one flat picture that may be transparent.
+        case png
+        case tiff
+
+        /// As the sheet names it, in the web's words.
+        public var label: String {
+            switch self {
+            case .jpeg: "JPEG"
+            case .png: "PNG"
+            case .tiff: "TIFF, 16-bit"
+            }
+        }
+
+        /// Whether the file can be transparent, where the channels' tool has no fill; a JPEG is black there.
+        public var holdsTransparency: Bool { self != .jpeg }
+    }
     public enum Space: String, Codable, CaseIterable, Sendable {
         case srgb, displayP3 = "display-p3", rec2020
 
@@ -59,7 +76,13 @@ public struct ExportSettings: Codable, Equatable, Sendable {
         self.colorSpace = colorSpace
     }
 
-    public var fileExtension: String { format == .jpeg ? "jpg" : "tif" }
+    public var fileExtension: String {
+        switch format {
+        case .jpeg: "jpg"
+        case .png: "png"
+        case .tiff: "tif"
+        }
+    }
 }
 
 /// Full-size rendering. Thread-safe as `ImageDecoder` is; meant to run off the main actor.
@@ -140,7 +163,7 @@ public final class Exporter: @unchecked Sendable {
     }
 
     /// Renders `recipe` applied to the photo at `source` into a file at `destination`, as Tonalité's Export sheet
-    /// makes one: JPEG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
+    /// makes one: JPEG, PNG or 16-bit TIFF, at full size or a long edge, in sRGB, Display P3 or Rec.2020, developed for
     /// an SDR screen, with the original's capture metadata. `models`, `lut`, `stock`, `slide`, `depth` and `airlight`: as
     /// `renderHEIC`'s.
     public func render(
@@ -152,7 +175,7 @@ public final class Exporter: @unchecked Sendable {
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
         let image = try developed(
             decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut),
-            stock: stock, slide: slide, distance: distance(depth, airlight, recipe, decoded), opaque: settings.format != .tiff)
+            stock: stock, slide: slide, distance: distance(depth, airlight, recipe, decoded), opaque: !settings.format.holdsTransparency)
             .settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
@@ -161,6 +184,8 @@ public final class Exporter: @unchecked Sendable {
             try context.writeJPEGRepresentation(
                 of: image, to: destination, colorSpace: space,
                 options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality])
+        case .png:
+            try context.writePNGRepresentation(of: image, to: destination, format: .RGBA8, colorSpace: space)
         case .tiff:
             try context.writeTIFFRepresentation(of: image, to: destination, format: .RGBA16, colorSpace: space)
         }

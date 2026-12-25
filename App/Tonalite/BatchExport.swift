@@ -20,7 +20,11 @@ import Server
 enum BatchExport {
     /// What the batch uses: Export's last settings, said in words.
     static func describe(_ s: ExportSettings) -> String {
-        let format = s.format == .jpeg ? "JPEG \(s.quality)" : "16-bit TIFF"
+        let format = switch s.format {
+        case .jpeg: "JPEG \(s.quality)"
+        case .png: "PNG"
+        case .tiff: "16-bit TIFF"
+        }
         let size = s.longEdge.map { "\($0) px" } ?? "full size"
         let space = switch s.colorSpace {
         case .srgb: "sRGB"

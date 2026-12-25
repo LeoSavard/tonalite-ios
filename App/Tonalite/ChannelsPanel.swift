@@ -65,7 +65,7 @@ struct ChannelsPanel: View {
                     range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
                 Caption(text: "Shows where Alpha makes the photo transparent.")
             } else {
-                Caption(text: "Transparent where Alpha is: kept in a TIFF, black in a JPEG and in Photos.")
+                Caption(text: "Transparent where Alpha is: kept in a PNG or TIFF export, black in a JPEG and where the edit is saved into Photos.")
                     .padding(.top, 4)
             }
         }
