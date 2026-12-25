@@ -2,9 +2,11 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The phone's flash (the owner, 2026-12-25: "the skin preserving multi tone flash in photo mode"). iOS fires it, mixing
 // its warm and cool lights for the scene, only for a photo of its own photo output: not for the 'btp2' frames photo mode
-// otherwise takes, and the torch, which an app may light, has one colour. So a photo with the flash goes by that output,
-// as the sensor's RAW (Bayer, 12 megapixels), written as iOS writes its DNG; its Software is made Tonalité's, so that it
-// opens at the gain it states like the camera's other photos (docs/DESIGN.md, "As the preview showed it").
+// otherwise takes, and the torch, which an app may light, has one colour. Beside those frames that output gives no RAW
+// (the owner's phone, 2026-12-25), so it takes their place for the one photo, the camera in its own photo format, and they
+// come back after (`StillCamera.takeLit`). The photo is the sensor's RAW, or ProRAW where there is none, written as iOS
+// writes its DNG; its Software is made Tonalité's, so that it opens at the gain it states like the camera's other photos
+// (docs/DESIGN.md, "As the preview showed it").
 
 #if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)
@@ -14,7 +16,7 @@ import ImageIO
 
 public enum FlashChoice: String, CaseIterable, Sendable { case off, auto, on }
 
-/// The photo output of a camera opened for the flash, and one photo at a time from it.
+/// A photo output, and one photo with the flash from it.
 final class FlashPhoto: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
     struct Taken {
         var dng: Data
@@ -36,36 +38,38 @@ final class FlashPhoto: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Send
 
     private static func err(_ s: String) -> NSError { NSError(domain: "Tonalite.FlashPhoto", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
 
-    /// Looks at what the output offers, once the camera's format is set and the session has the output. Why there is no
-    /// flash, in plain words; nil when there is. `say`: what was found, for the log.
-    func prepare(say: (String) -> Void) -> String? {
+    /// Looks at what the output offers, once the session has it and the camera's photo format is set.
+    func prepare() throws {
         let raws = output.availableRawPhotoPixelFormatTypes
         raw = raws.first { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
-        let flashes = output.supportedFlashModes
-        say("flash: modes \(flashes.map(\.rawValue)), raw formats " + raws.map(Self.name).joined(separator: ", "))
-        guard flashes.contains(.on) else { return "No flash with this lens" }
-        guard raw != nil else { return "No flash here: iOS gives no RAW photo beside the camera's own frames" }
-        if flashes.contains(.auto) {
-            let watched = AVCapturePhotoSettings()
-            watched.flashMode = .auto
-            output.photoSettingsForSceneMonitoring = watched
+        if raw == nil, output.isAppleProRAWSupported {
+            output.isAppleProRAWEnabled = true
+            raw = output.availableRawPhotoPixelFormatTypes.first { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
         }
-        return nil
+        let flashes = output.supportedFlashModes
+        found = "flash modes \(flashes.map(\.rawValue)), RAW formats " + (raws.isEmpty ? "none" : raws.map(Self.name).joined(separator: ", "))
+            + (raw.map { ", taken as " + Self.name($0) } ?? "")
+        guard flashes.contains(.on) else { throw Self.err("No flash with this lens now (\(found))") }
+        guard raw != nil else { throw Self.err("iOS offers no RAW photo with the flash (\(found))") }
     }
+
+    /// What the output offered, for the shot's notes.
+    private(set) var found = ""
 
     private static func name(_ f: OSType) -> String {
         String(decoding: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: f >> $0) }, as: UTF8.self)
     }
 
-    /// Whether Auto would fire now.
-    var dark: Bool { output.isFlashScene }
-
     /// Takes one with the flash. Blocks until iOS hands the file over, ten seconds at most (it may light twice, to meter).
     func take(angle: CGFloat) throws -> Taken {
         guard let raw else { throw Self.err("the flash is not ready") }
-        guard output.supportedFlashModes.contains(.on) else { throw Self.err("The phone keeps its flash off until it has cooled") }
-        if let c = output.connection(with: .video), c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
+        // iOS ends the app for a photo asked for against its rules (AVCapturePhotoOutput.h): a connection that runs, a flash
+        // offered now, and a sensor's RAW at the quality called speed (it is not processed at any).
+        guard let c = output.connection(with: .video), c.isActive, c.isEnabled else { throw Self.err("The camera was interrupted before the flash") }
+        guard output.supportedFlashModes.contains(.on) else { throw Self.err("The phone keeps its flash off for now: it may be too warm") }
+        if c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
         let settings = AVCapturePhotoSettings(rawPixelFormatType: raw)
+        settings.photoQualityPrioritization = AVCapturePhotoOutput.isBayerRAWPixelFormat(raw) ? .speed : .balanced
         settings.flashMode = .on
         let wait = DispatchSemaphore(value: 0)
         lock.withLock { (done, taken, failure, fired) = (wait, nil, nil, false) }

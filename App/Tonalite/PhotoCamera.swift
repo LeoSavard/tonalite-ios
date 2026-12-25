@@ -158,12 +158,10 @@ final class PhotoModel {
 
     /// Opens the camera: with `panoramaLens`, that lens alone for a panorama; with `series`, for brackets and bursts; else a
     /// photo's, with `lens`.
-    func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Bool = false, flash: FlashChoice = .off,
-               panoramaLens: CaptureCamera? = nil) {
+    func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Bool = false, panoramaLens: CaptureCamera? = nil) {
         state = .starting
         notes = []
         lost = nil
-        self.flash = flash
         #if targetEnvironment(simulator)
         if let lens = panoramaLens {
             summary = "Stand-in camera: a made-up world all around, the \(lens.label) lens"
@@ -176,14 +174,14 @@ final class PhotoModel {
         #else
         // Not a closure made here: it would be the main actor's, and the camera calls it from its own queue.
         let options = panoramaLens.map { StillCamera.Options(threeCameras: false, depth: false, lens: $0) }
-            ?? .init(threeCameras: threeCameras, depth: depth, lens: lens, series: series, flash: flash)
+            ?? .init(threeCameras: threeCameras, depth: depth, lens: lens, series: series)
         let cam = StillCamera(options: options, say: PhotoModel.log)
         cam.onLost = Self.lostHandler(self, cam)
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
                 camera = cam
-                cam.setFlash(self.flash)
+                cam.setFlash(flash)
                 let layer = cam.previewLayer()
                 // The whole frame, a panorama's too: as wide as the screen, nothing of it cut off.
                 layer.videoGravity = .resizeAspect
@@ -204,8 +202,6 @@ final class PhotoModel {
                 let names = cam.cameras.map(\.label).joined(separator: ", ")
                 summary = names + (cam.depthWay == .none ? "" : ", depth " + Self.depthLabel(cam.depthWay))
                 notes = cam.notes
-                // Asked for and not to be had: said at once, not after a photo in the dark.
-                if flash != .off, panoramaLens == nil, !cam.hasFlash { problem = cam.notes.first { $0.hasPrefix("No flash") } }
                 longestFrame = cam.longestFrame
                 isoRange = cam.isoRange
                 if let lens = panoramaLens {
@@ -339,6 +335,8 @@ final class PhotoModel {
             }
             #if !targetEnvironment(simulator)
             if let why = cam.lost { lost = why }
+            // The flash's photo format leaves the camera to expose by itself: a hand's is set again.
+            if flash != .off, hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
             #endif
             state = .ready
         }
@@ -662,7 +660,7 @@ struct PhotoModeView: View {
     /// or a burst the main camera alone (its frames at their full size and rate, whichever way this phone gives depth),
     /// and the depth after them if Depth is lit; else as Three cameras and Depth say.
     private var opened: String {
-        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(depth) \(lens.rawValue)" : "\(threeCameras) \(depth) \(lens.rawValue) \(flash != .off)"
+        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(depth) \(lens.rawValue)" : "\(threeCameras) \(depth) \(lens.rawValue)"
     }
 
     /// The flash, for a single photo of one lens; it is kept, and out, meanwhile.
@@ -684,7 +682,10 @@ struct PhotoModeView: View {
         // A tap outside an open menu closes it (the owner, 2026-12-24).
         .background(Color.ground.onTapGesture { closeMenus() })
         .foregroundStyle(Color.fg)
-        .onAppear { start() }
+        .onAppear {
+            model.setFlash(flash)
+            start()
+        }
         .onDisappear {
             model.stop()
             MergeGate.shared.capturing(false)
@@ -822,8 +823,7 @@ struct PhotoModeView: View {
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // From Auto to On the camera stays as it is; the others open it again.
-        .disabled(model.state != .ready && !(flash == .auto && model.state == .starting))
+        .disabled(model.state == .taking || model.state == .exposing)
         .accessibilityLabel("Flash")
         .accessibilityValue(flash == .off ? "Off" : flash == .auto ? "Auto" : "On")
         .identified("photo.flash")
@@ -942,7 +942,7 @@ struct PhotoModeView: View {
 
     private func start() {
         focused = nil
-        model.start(threeCameras: series == nil && threeCameras, depth: depth && lidarSees, lens: lens, series: series != nil, flash: flash,
+        model.start(threeCameras: series == nil && threeCameras, depth: depth && lidarSees, lens: lens, series: series != nil,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
 

@@ -192,13 +192,16 @@ falls short, by `exposureTargetOffset` stops; the hand's exposure makes that up.
 ## The flash
 
 A glyph on the picture (the owner, 2026-12-25: "the skin preserving multi tone flash in photo mode"): off, on when it is dark
-(`isFlashScene`), on. iOS fires the flash, and mixes its warm and cool lights for the scene, only for a photo of its own
+, on. iOS fires the flash, and mixes its warm and cool lights for the scene, only for a photo of its own
 `AVCapturePhotoOutput`; the 'btp2' frames photo mode takes otherwise have none, and the torch an app may light has one colour.
-So the camera is opened with a photo output beside its frames (`FlashPhoto.swift`), and a lit photo is that output's Bayer RAW,
-in iOS's own DNG, its `Software` made ours so that it opens at the gain it states. For a single photo of one lens; without
-depth, since the LiDAR's own session after a photo was not tried beside a photo output: the flash puts Depth out, and Depth the
-flash. Where iOS offers no flash or no Bayer RAW beside 'btp2', the screen says so. The shot's notes say whether it fired.
-**Not tried on the phone yet**: whether iOS gives the RAW beside 'btp2' at all, how it looks, what Auto waits for.
+Beside those frames iOS gives no RAW photo at all (the owner's phone, 2026-12-25), so for a lit photo the photo output takes
+their place in the running session, the camera in iOS's photo format, and the frames come back after it, as the LiDAR
+camera is swapped in for the depth (`StillCamera.flashSwappedIn`, `FlashPhoto.swift`). The photo is the sensor's Bayer RAW, or
+ProRAW where iOS offers no other, in iOS's own DNG, its `Software` made ours so that it opens at the gain it states. For a
+single photo of one lens, without depth: the flash puts Depth out, and Depth the flash. Auto fires where the camera wants more
+light than 1/15 s at ISO 1000: iOS's own judgement (`isFlashScene`) is the photo output's, which is not there to ask. The
+shot's notes say what iOS offered, whether it fired, and how long the frames were away; a photo that could not be taken says why
+on the screen. **Not tried on the phone yet.**
 
 The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
 phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.
