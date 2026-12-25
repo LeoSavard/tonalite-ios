@@ -109,8 +109,10 @@ final class PanoramaSender {
     private func continued() -> Bool {
         let id = "\(Bundle.main.bundleIdentifier ?? "com.leosavard.tonalite").send.\(UUID().uuidString.prefix(8))"
         // On the main queue: this closure is the main actor's (ShotMerge.swift says what `nil` did).
+        let turn = Turn()
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] task in
             guard let task = task as? BGContinuedProcessingTask else { return task.setTaskCompleted(success: false) }
+            guard turn.take() else { return task.setTaskCompleted(success: true) }
             let box = SendTask(task)
             task.progress.totalUnitCount = 1000
             task.expirationHandler = { Task { @MainActor in self?.interrupt() } }
@@ -124,6 +126,13 @@ final class PanoramaSender {
         request.strategy = .fail
         do {
             try BGTaskScheduler.shared.submit(request)
+            // One that never begins (ShotMerge.swift): sent while the app is open.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard turn.take() else { return }
+                Takes.shared.say("sending: the system did not begin its task in 4 s; sending while the app is open")
+                await self?.run(nil)
+            }
             return true
         } catch {
             Takes.shared.say("sending: no continued processing task (\(error)); sending while the app is open")

@@ -89,6 +89,10 @@ final class MergeQueue {
     private func end() {
         (current, merge) = (nil, nil)
         ended += 1
-        next()
+        // Once this one's task has been handed back to the system, which runs one at a time.
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            next()
+        }
     }
 }

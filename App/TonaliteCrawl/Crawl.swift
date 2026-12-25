@@ -390,7 +390,8 @@ final class Crawler {
                     problem(at, "chips", "beside a \(what), Three cameras is away or lit, or Depth is not as it was")
                 }
                 // The camera is opened again as the main one alone: the stand-in's line does not name three.
-                if !app.staticTexts["Stand-in camera: a made-up chart" + (withDepth ? ", with depth" : "")].waitForExistence(timeout: 3) {
+                let runs = "Stand-in camera: a made-up chart" + (withDepth ? ", with depth" : "")
+                if !waitUntil(3, { app.buttons["photo.info"].value as? String == runs }) {
                     problem(at, "camera", "with a \(what) lit, the camera is not the main one alone")
                 }
                 look(at)
