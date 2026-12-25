@@ -73,6 +73,8 @@ public struct CameraControls: Codable, Equatable {
     /// moves goes faster; more (overcranked): slower. The sound, at the speed it was recorded, stays in the mosaic and
     /// is left out of the movie.
     public var playbackFps = 0
+    /// The phone's light (its torch), from 0, off, to 1, as bright as it goes. Off each time the camera is opened.
+    public var light: Float = 0
 
     public init() {}
 
@@ -93,6 +95,7 @@ public struct CameraControls: Codable, Equatable {
         try get(.lensPosition, &lensPosition)
         try get(.orientation, &orientation)
         try get(.playbackFps, &playbackFps)
+        try get(.light, &light)
     }
 
     /// The shutter asked for, in seconds, at `fps` frames a second; nil when the camera chooses.
@@ -139,6 +142,7 @@ public struct CameraControls: Codable, Equatable {
 
     public var isoLabel: String { iso > 0 ? "\(iso)" : "auto" }
     public var whiteBalanceLabel: String { whiteBalance == .auto ? "auto" : "\(kelvin) K" + (tint == 0 ? "" : String(format: " %+d", tint)) }
+    public var lightLabel: String { light > 0 ? String(format: "%.0f %%", light * 100) : "off" }
     public var focusLabel: String { focus == .auto ? "auto" : String(format: "%.2f", lensPosition) }
 
     /// What differs from the camera's own choices, for the settings' summary.
@@ -150,6 +154,7 @@ public struct CameraControls: Codable, Equatable {
         if focus == .manual { parts.append("focus held at \(focusLabel)") }
         if orientation >= 0 { parts.append("turned \(orientation)°") }
         if playsAt(fps) != fps { parts.append("plays at \(playsAt(fps)) fps") }
+        if light > 0 { parts.append("light \(lightLabel)") }
         return parts
     }
 }
@@ -169,6 +174,10 @@ public final class CameraControl {
         public var whiteBalanceHeld = false
         public var exposureHeld = false
         public var focusHeld = false
+        /// The light: whether the camera has one, whether the phone allows it now (not when it is too hot), and how bright it is.
+        public var hasLight = false
+        public var lightAllowed = false
+        public var light: Float = 0
     }
 
     private let cam: AVCaptureDevice
@@ -188,6 +197,8 @@ public final class CameraControl {
     // On `queue`.
     private var meter: DispatchSourceTimer?
     private var drifts = 0
+    /// The light last asked of the camera.
+    private var lightAsked: Float = 0
     private var lastDriftNote = Date.distantPast
 
     public init(camera: AVCaptureDevice, fps: Int, controls: CameraControls, longestExposure: Int, log: @escaping (String, [String: Any]) -> Void) {
@@ -208,7 +219,32 @@ public final class CameraControl {
         queue.sync {
             meter?.cancel()
             meter = nil
+            if lightAsked > 0, (try? cam.lockForConfiguration()) != nil {
+                setLight(0)
+                cam.unlockForConfiguration()
+            }
         }
+    }
+
+    // MARK: The light
+
+    /// The light at `level`, the camera's configuration held: only when another is asked for, so that turning the ISO
+    /// does not touch it.
+    private func setLight(_ level: Float) {
+        guard cam.hasTorch, level != lightAsked else { return }
+        lightAsked = level
+        guard level > 0 else {
+            if cam.torchMode != .off { cam.torchMode = .off }
+            return log("control", ["light": 0])
+        }
+        guard cam.isTorchAvailable, cam.isTorchModeSupported(.on) else { return log("control", ["light": level, "error": "not allowed now"]) }
+        do {
+            try cam.setTorchModeOn(level: min(level, 1))
+        } catch {
+            // Too warm for that much: as much as it gives.
+            do { try cam.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel) } catch { return log("control", ["light": level, "error": "\(error)"]) }
+        }
+        log("control", ["light": level])
     }
 
     // MARK: Exposure
@@ -292,6 +328,7 @@ public final class CameraControl {
             }
             note["focus"] = ["lensPosition": c.lensPosition]
         }
+        setLight(min(max(c.light, 0), 1))
         note["orientation"] = c.orientation
         note["playbackFps"] = c.playsAt(fps)
         log("controls", note)
@@ -447,6 +484,8 @@ public final class CameraControl {
         (r.iso, r.exposureSeconds, r.offset, r.bias) = (cam.iso, CMTimeGetSeconds(cam.exposureDuration), cam.exposureTargetOffset, cam.exposureTargetBias)
         let t = whiteNow()
         (r.kelvin, r.tint, r.lensPosition) = (t.temperature, t.tint, cam.lensPosition)
+        (r.hasLight, r.light) = (cam.hasTorch, cam.hasTorch && cam.torchMode != .off ? cam.torchLevel : 0)
+        r.lightAllowed = r.hasLight && cam.isTorchAvailable
         let c = current
         lock.withLock {
             r.whiteBalanceHeld = c.whiteBalance == .kelvin || takeWhiteBalance

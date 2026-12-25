@@ -909,6 +909,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         public var stopped: String?
         public var whiteBalanceLocked = false
         public var held = false
+        /// The light: the camera has one, the phone allows it now, how bright it is.
+        public var hasLight = false, lightAllowed = false, light: Float = 0
         /// The monitor's figures for the last frame it showed, while it shows, and where middle grey falls as the
         /// develop will show it, in stops under the sensor's clip.
         public var exposure: SensorMonitor.Figures?
@@ -931,6 +933,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             (s.iso, s.exposureMs, s.bias, s.offset) = (r.iso, r.exposureSeconds * 1000, r.bias, r.offset)
             (s.kelvin, s.tint, s.lensPosition) = (r.kelvin, r.tint, r.lensPosition)
             (s.whiteBalanceLocked, s.held, s.exposureHeld) = (r.whiteBalanceHeld, r.focusHeld, r.exposureHeld)
+            (s.hasLight, s.lightAllowed, s.light) = (r.hasLight, r.lightAllowed, r.light)
         }
         return s
     }
