@@ -61,7 +61,7 @@ final class TimelineOnServer {
             case .notDeveloped(_, let size): "Your server has its take but hasn’t developed it at \(size.rawValue) size yet."
             case .video(let key):
                 ImportedFootage.shared.onServer(key)
-                    ? "Sent to your server, which hasn’t read it into its video library yet: Look again in a moment."
+                    ? "Sent, but your server hasn’t read it in yet: Look again in a moment."
                     : ImportedFootage.shared.line(for: key)
             case .notHere: "Its file isn’t on this iPhone."
             case .failed(let why): why
@@ -306,7 +306,8 @@ struct ServerExportSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Your server exports the timeline from its own copies at full size: a take’s film is the server’s develop of it, from the take’s mosaic. The film comes back into the timeline’s Exports." + (onServer.savedID != nil ? " It exports the timeline as saved there." : ""))
+                    Hint("Your server exports from its own full-size copies; the film comes back into Exports.",
+                         more: "A take’s film is the server’s develop of it, from the take’s mosaic." + (onServer.savedID != nil ? " It exports the timeline as saved there." : ""))
                 }
                 if let problem {
                     Text(problem).foregroundStyle(Color.warning)

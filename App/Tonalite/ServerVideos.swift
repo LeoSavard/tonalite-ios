@@ -389,7 +389,8 @@ struct ServerVideoBrowser: View {
                             + (scanning ? " so far" : "")
                     } ?? "Clips")
                 } footer: {
-                    Text("A clip opens on a preview your server makes of it, kept on this iPhone while there is room. Its edit is kept on your server.")
+                    Hint("Clips open on a preview; their edits are kept on your server.",
+                         more: "Your server makes the preview, and it is kept on this iPhone while there is room.")
                 }
             }
             .searchable(text: $search, prompt: "Name, folder or camera")

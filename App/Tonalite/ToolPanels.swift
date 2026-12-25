@@ -33,7 +33,7 @@ struct ToolPanel: View {
                 if tool == .whiteBalance { CameraProfileRow(model: model) }
                 if tool == .detail {
                     // Sharpening shows at full size only, as the web's section says under its sliders.
-                    Caption(text: "Sharpening shows in the loupe and in the export. Tap the photo to move the loupe.")
+                    Caption(text: "Sharpening shows in the loupe and exports. Tap the photo to move the loupe.")
                         .padding(.top, 6)
                 }
             }
@@ -66,7 +66,8 @@ private struct CameraToneMapRow: View {
 
 /// Heal, clone and red-eye spots, as the web's Retouch section offers them (web/src/lib/ui/sections/
 /// RetouchSection.svelte): arm a tool, tap the photo; a spot's source can be dragged elsewhere (RetouchOverlay).
-/// Said in full, as the web says it: what each tool does to the pixels, and the steps.
+/// The steps, in the words of the web's text pass (2026-12-17); what each tool does to the pixels is the glossary's,
+/// behind Size's ⓘ.
 struct RetouchPanel: View {
     let model: EditorModel
 
@@ -87,17 +88,15 @@ struct RetouchPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             switch tool {
             case nil:
-                Caption(text: "Removes small things from the photo (dust, a blemish, a stray hair) or red eye. Choose a tool above, then tap the photo where the fix should go; each tap adds a spot.")
-                Caption(text: "Heal covers the spot with texture from nearby and matches its light and colour to the edge, so it blends in. Clone copies nearby pixels exactly, for a hard edge or a pattern that blending would smear. Red eye turns a red pupil dark.")
+                Caption(text: "Removes dust, blemishes or red eye. Choose a tool, then tap the spot.")
             case .redEye:
-                Caption(text: "Tap the middle of each red pupil. Inside the circle, red is brought down to the level of green and blue, so the pupil turns dark and the rest of the eye is left as it is.")
+                Caption(text: "Tap the middle of each red pupil.")
                 Caption(text: "Set Size to about the pupil before tapping; for the selected spot, Size changes it.")
             case .heal, .clone:
-                Caption(text: "Tap the thing to remove. A solid circle marks it; a dashed circle marks where the replacement comes from, chosen for you two to four times the circle's radius away, where the surroundings look most alike. "
-                    + (tool == .heal ? "The texture is taken from there and its light and colour matched to the solid circle's edge." : "The pixels are copied from there as they are, light and colour included."))
-                Caption(text: "Drag the dashed circle to take from somewhere else, or the solid one to move the spot. Tap the tool again when you are done.")
+                Caption(text: "Tap what to remove. The dashed circle shows where the patch comes from.")
+                Caption(text: "Drag either circle to adjust. Tap the tool again when done.")
             }
-            Caption(text: "Size is the circle, as a share of the photo's long side. Feather is how gradually the fix fades out at its edge. Opacity is how much of it shows. They set the next spot, or the one selected in the list below\(spots.isEmpty ? "." : ", where × removes one.")")
+            Caption(text: "Size, feather and opacity set the next or selected spot\(spots.isEmpty ? "." : "; × removes one.")")
         }
         .padding(.bottom, 4)
         let shown = model.shownSpotSettings
@@ -157,15 +156,15 @@ struct LensPanel: View {
                 if profile.distortion != nil { SliderRow(model: model, adjustment: .lensDistortion) }
                 if profile.hasChromatic { SliderRow(model: model, adjustment: .lensChromatic) }
                 if profile.vignetting != nil { SliderRow(model: model, adjustment: .lensVignetting) }
-                Caption(text: "100 % is the profile's correction; the frame is zoomed just enough to keep its edges filled.")
+                Caption(text: "100 % is the profile's correction; the frame zooms to stay filled.")
                     .padding(.top, 6)
             } else if profile.required {
-                Caption(text: "This lens is made to be corrected in software: uncorrected, the frame shows distortion the camera never let anyone see.")
+                Caption(text: "This lens needs software correction; without it, the frame is distorted.")
             }
         } else if model.isDeveloped {
-            Caption(text: "A JPEG, HEIC or other developed file was corrected by its camera. Lens correction is for RAW files with their own profile.")
+            Caption(text: "This picture was already developed, lens and all.")
         } else {
-            Caption(text: "No lens profile in this file. The phone reads a DNG's own corrections; Sony's and Fujifilm's tables and the lensfun database are on the server.")
+            Hint("No lens profile in this file.", more: "The phone reads a DNG's own corrections. Sony's and Fujifilm's tables, and the lensfun database, are on the server.")
         }
         SectionLabel(text: "Defringe")
         let d = model.recipe.defringe ?? Defringe()
@@ -179,7 +178,8 @@ struct LensPanel: View {
             SliderRow(model: model, adjustment: .defringeHue("defringe-green-from", "Green from", \.greenHue[0], defaultValue: 120))
             SliderRow(model: model, adjustment: .defringeHue("defringe-green-to", "Green to", \.greenHue[1], defaultValue: 165))
         }
-        Caption(text: "A fringe is a purple or green edge where bright meets dark. Its hues are taken toward grey beside such edges only; a purple or green thing away from an edge keeps its colour.")
+        Caption(text: "Removes purple and green fringes on contrasty edges, not purple or green things.",
+                term: "chromatic-aberration", about: "a colour fringe")
             .padding(.top, 6)
     }
 }
@@ -205,10 +205,28 @@ struct SliderRow: View {
     }
 }
 
+/// What a control does, in a line of fifteen words at most (docs/UX-REVIEW-2.md of the web, "Text"); with a `term`, the
+/// ⓘ beside it opens the glossary's entry for the rest, as the web's `Help` with an `Info` in it.
 struct Caption: View {
     let text: String
+    var term: String? = nil
+    /// What the ⓘ is about, as VoiceOver asks it: "What is a filter?".
+    var about = ""
+    var font: Font = .footnote
+
     var body: some View {
-        Text(text).font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+        if let term {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                line
+                InfoButton(term: term, label: about)
+            }
+        } else {
+            line
+        }
+    }
+
+    private var line: some View {
+        Text(text).font(font).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -217,9 +235,11 @@ struct Caption: View {
 struct Hint: View {
     let text: String
     let more: String
+    let font: Font
     @State private var open = false
 
-    init(_ text: String, more: String) { (self.text, self.more) = (text, more) }
+    /// `font`: of the words around it, where they are not a panel's captions (Settings, Export).
+    init(_ text: String, more: String, font: Font = .footnote) { (self.text, self.more, self.font) = (text, more, font) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -234,13 +254,28 @@ struct Hint: View {
             }
             if open { Text(more).fixedSize(horizontal: false, vertical: true) }
         }
-        .font(.footnote).foregroundStyle(Color.fg2)
+        .font(font).foregroundStyle(Color.fg2)
     }
 }
 
 struct SectionLabel: View {
     let text: String
+    /// The glossary's entry an ⓘ beside the heading opens, and what it is about.
+    var term: String? = nil
+    var about = ""
+
     var body: some View {
+        if let term {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                heading
+                InfoButton(term: term, label: about)
+            }
+        } else {
+            heading
+        }
+    }
+
+    private var heading: some View {
         Text(text.uppercased()).font(.caption.weight(.medium)).tracking(0.6).foregroundStyle(Color.muted)
             .padding(.top, 8).padding(.bottom, 2)
     }
@@ -259,7 +294,7 @@ struct RenderingPanel: View {
     var body: some View {
         let developed = model.isDeveloped
         if developed {
-            Caption(text: "A JPEG, HEIC or other developed file keeps the tones it was given. Tone rendering is for RAW files.")
+            Caption(text: "A JPEG or HEIC keeps its tones; tone rendering acts on RAWs.", term: "tone-rendering", about: "tone rendering")
                 .padding(.top, 4)
         } else {
             raw
@@ -634,10 +669,10 @@ struct MonoPanel: View {
 
     /// The film types `Spectral` knows, and what each does to colours.
     static let films: [(id: String, label: String, note: String)] = [
-        ("panchromatic", "Panchromatic", "Classic black-and-white film, as a class: sees every colour, a little more of blue, reds somewhat darker than the eye sees them."),
-        ("panchromatic-extended", "Extended red", "Modern flat-grain film, as a class: flatter, sees further into the red, so skin and reds come out lighter."),
+        ("panchromatic", "Panchromatic", "Sees every colour, reds a little dark."),
+        ("panchromatic-extended", "Extended red", "Sees further into red: skin lighter."),
         ("orthochromatic", "Orthochromatic", "Blind to red: reds and lips go dark, skies stay bright, skin shows every freckle."),
-        ("blue-sensitive", "Blue-sensitive", "Wet collodion and the earliest plates: sees only blue, so warm colours go near black and blue skies blow out. Real plates also saw ultraviolet, which no camera records."),
+        ("blue-sensitive", "Blue-sensitive", "Blue only: warm colours go black."),
     ]
     static let filters: [(id: String, label: String)] = [
         ("none", "None"), ("yellow", "Yellow"), ("orange", "Orange"), ("red", "Red"), ("green", "Green"),
@@ -652,13 +687,13 @@ struct MonoPanel: View {
         ("fine-grain", "Fine grain", "A solvent developer: smaller, smoother grain."),
         ("acutance", "High acutance", "A dilute sharp developer: crisp edges, grain shown off."),
         ("compensating", "Compensating", "Two-bath or stand development: highlights held back, broad halos of local contrast at edges."),
-        ("staining", "Staining", "A pyro developer: highlights held and their grain hidden by the stain, edges a little sharper."),
+        ("staining", "Staining", "A pyro developer: highlights held, grain hidden, edges sharper."),
     ]
     /// Black and white printed or made as (`ProcessTones`).
     static let processes: [(id: String, label: String, note: String)] = [
         ("", "Silver gelatin", "A black-and-white print on paper, as the film renders it."),
-        ("cyanotype", "Cyanotype", "Prussian blue on cotton paper: the iron process, its blue and its short range of tones computed from the pigment and the paper."),
-        ("tintype", "Tintype", "Collodion silver on black-japanned iron, a direct positive: warm grey on black, three and a half stops. Collodion saw only blue — pair it with the Blue-sensitive film type."),
+        ("cyanotype", "Cyanotype", "Prussian blue on cotton paper."),
+        ("tintype", "Tintype", "Warm grey on black. Pair with Blue-sensitive film."),
     ]
 
     var body: some View {
@@ -672,18 +707,18 @@ struct MonoPanel: View {
                 monoControls(mono)
             } else if look == .film {
                 if developed {
-                    Caption(text: "Film rendering works on a RAW's light; this photo is a developed file, so it is shown without.")
+                    Caption(text: "Film rendering acts on RAW files; this one is developed.")
                 } else if let film = model.recipe.film {
                     // The web's FilmRendering.svelte: the colour stock, Amount, and the light or the curves' sliders.
                     ColourStockSection(model: model, film: film)
                 }
             } else if developed {
-                Caption(text: "Colour film works on a RAW's light. A JPEG, HEIC or other developed file was already rendered.")
+                Caption(text: "Colour film acts on RAW files; this one is developed.")
             }
             SectionLabel(text: "Grain")
             SliderRow(model: model, adjustment: .grainAmount)
             SliderRow(model: model, adjustment: .grainSize)
-            Caption(text: "Size is a grain on a 35 mm negative, so it keeps its share of the picture at any size. The picture on screen, smaller than the photo, shows grain softer than the export does; zoom in to see it as exported.")
+            Caption(text: "Zoom in to see grain as exported; the preview softens it.")
                 .padding(.top, 6)
             // The web's LayeredGrain.svelte: shown while the rendering is colour film.
             if model.recipe.grain != nil, model.recipe.film != nil, model.recipe.monochrome == nil {
@@ -696,7 +731,7 @@ struct MonoPanel: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .identified("grain.layers")
                 .padding(.top, 6)
-                Caption(text: "Colour film has three emulsions, each grained on its own: with Dye layers each colour flickers by its own layer's density, as on film; off, one grain for all three.")
+                Caption(text: "Dye layers: each colour gets its own grain, as on film.")
             }
         }
     }
@@ -744,28 +779,26 @@ struct MonoPanel: View {
     }
 
     @ViewBuilder private func monoControls(_ mono: Monochrome) -> some View {
-        SectionLabel(text: "Emulsion")
+        SectionLabel(text: "Emulsion", term: "spectral-sensitivity", about: "an emulsion")
         options(Self.films, chosen: mono.film, name: "Emulsion", id: "film") { id in model.setMonochrome { $0.film = id } }
         SectionLabel(text: "Filter")
         chips(Self.filters, chosen: mono.filter, name: "Filter", id: "filter") { id in
             model.setMonochrome { $0.filter = id }
         }
-        Caption(text: "A filter on the lens lets its own colour through: yellow and orange darken skies a little and a lot, red darkens them to drama and lightens skin, green lightens foliage and darkens lips.")
+        Caption(text: "Yellow to red darken skies; green lightens foliage.", term: "black-and-white", about: "a filter")
         SectionLabel(text: "Light")
         chips(Self.lights, chosen: mono.light, name: "Light", id: "light") { id in
             model.setMonochrome { $0.light = id }
         }
-        Caption(text: "Film has no white balance: under a tungsten bulb it gets plenty of red and little blue, so reds and skin print lighter and blues darker than in daylight. From white balance takes the light the white balance names.")
-        Caption(text: "Each colour's spectrum is estimated from the photo, then seen as the film type would: the types are their classes' sensitivities, not any one stock.")
-            .padding(.top, 6)
+        Caption(text: "Film has no white balance: pick the scene's light, or use the photo's white balance.")
         StockSection(model: model, mono: mono)
         SectionLabel(text: "Developer")
         options(Self.developers, chosen: mono.developer, name: "Developer", id: "developer") { id in
             model.setMonochrome { $0.developer = id }
         }
         SliderRow(model: model, adjustment: .development)
-        Caption(text: "Longer development (N+) gives the negative more contrast above the shadows and coarser grain; shorter (N−) less, for a scene too contrasty to hold.")
-        SectionLabel(text: "Print")
+        Caption(text: "N+: more contrast and grain. N−: less, for contrasty scenes.")
+        SectionLabel(text: "Print", term: "alternative-processes", about: "a print process")
         chips(Self.processes.map { ($0.id, $0.label) }, chosen: mono.process, name: "Print", id: "print") { id in
             model.setMonochrome { $0.process = id }
         }

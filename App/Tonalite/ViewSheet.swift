@@ -74,7 +74,7 @@ struct ViewSheet: View {
                 .chip()
                 .identified("view.compared")
             }
-            Text("Press and hold the photo to see the version compared; the split shows it beside the edit.")
+            Text("Hold the photo to see the version compared; Split shows them side by side.")
                 .font(.caption).foregroundStyle(Color.fg2)
             if !model.isDeveloped {
                 VStack(alignment: .leading, spacing: 4) {

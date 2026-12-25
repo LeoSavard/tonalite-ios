@@ -13,20 +13,34 @@ struct StocksHelp: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("A film stock in Tonalité is a small file: what the film’s maker publishes about it, read into numbers. Tonalité ships none, so each install has the stocks someone imported. An edit made with a stock needs that stock’s file to be shown.")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("A film stock is a small file: its maker’s datasheet, read into numbers.")
+                        Text("Tonalité ships none. An edit made with a stock needs that stock’s file.")
+                    }
                     part("If someone has the file") {
-                        Text("Ask whoever made the edit for the stock’s file (in their Tonalité: Black and white → Stock → *Export the file*). Then, in the editor, choose *Import its stock file…* on the panel that says the edit can’t be shown, or Effects → Black and white → Stock → *Import a stock file…*.")
+                        VStack(alignment: .leading, spacing: 6) {
+                            step(1, "Ask whoever made the edit for the stock’s file.")
+                            step(2, "In their Tonalité: Black and white → Stock → *Export the file*.")
+                            step(3, "On the panel that says the edit can’t be shown, choose *Import its stock file…*.")
+                            step(4, "Or: Effects → Black and white → Stock → *Import a stock file…*.")
+                        }
                     }
                     part("Making one from the datasheet") {
                         VStack(alignment: .leading, spacing: 6) {
                             step(1, "Get the film’s technical datasheet from its maker (a PDF).")
-                            step(2, "Read two graphs off it into numbers: the **spectral sensitivity** (sampled every 10 nm from 380 to 730 nm) and the **characteristic curve** (density against log exposure, as points), with the developer and time it was made with.")
-                            step(3, "Write them into a stock file. The format, field by field, and how to read a graph, are in Tonalité’s documentation on stocks (STOCKS.md, with its source); its stock scripts do it for two kinds of sheet.")
-                            step(4, "Check it with `tonality-dev stock check <file>` on a computer, then import it.")
+                            step(2, "Read its **spectral sensitivity** into numbers: every 10 nm, from 380 to 730 nm.")
+                            step(3, "Read its **characteristic curve**: density against log exposure, as points.")
+                            step(4, "Note the developer and time the curve was made with.")
+                            step(5, "Write them into a stock file. Tonalité’s STOCKS.md gives the format, field by field.")
+                            step(6, "Its stock scripts do this for two kinds of sheet.")
+                            step(7, "Check it with `tonality-dev stock check <file>` on a computer, then import it.")
                         }
                     }
                     part("When a file is refused") {
-                        Text("Tonalité never fills in what a sheet doesn’t show. If the sheet’s graph stops before 730 nm, or its curve doesn’t show the shadows down to the film’s fog or the highlights up to white, the file is refused, saying which part and which range. Then the sheet doesn’t support the stock, and the edit can go on without it.")
+                        Text("Tonalité never fills in what a sheet doesn’t show.")
+                        Text("A graph that stops before 730 nm is refused.")
+                        Text("So is a curve that misses the shadows down to fog, or highlights to white.")
+                        Text("The refusal says which part and range. The edit can go on without the stock.")
                     }
                 }
                 .font(.subheadline)

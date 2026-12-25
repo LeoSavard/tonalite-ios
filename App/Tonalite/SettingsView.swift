@@ -22,7 +22,7 @@ struct SettingsView: View {
                     .textSelection(.enabled)
                     .identified("settings.build")
                 section("Output space", info: "colour-space") {
-                    Text("New exports use this. Editing in the space you export to means the colours you see are the colours you get — pick a wider space and the screen can show reds the file can’t hold.")
+                    Text("New exports use this.")
                     HStack(spacing: 8) {
                         choice(settings.outputSpace == .srgb, "sRGB", "The safe choice. Every screen and app shows it the same way.") {
                             settings.outputSpace = .srgb
@@ -33,14 +33,14 @@ struct SettingsView: View {
                     }
                 }
                 section("Clipping warnings") {
-                    Text("Mark the pixels that have no detail left — red where they reach white, blue where they reach black. You can still toggle them per photo from the histogram.")
+                    Text("Red marks lost highlights, blue lost shadows. Toggle them per photo on the histogram.")
                     VStack(spacing: 8) {
                         toggle("Start with highlight warnings on", $settings.clipHighlights)
                         toggle("Start with shadow warnings on", $settings.clipShadows)
                     }
                 }
                 section("Hand") {
-                    Text("A strip 40 points wide beside the tools always scrolls them, so a swipe there never moves the curve, a colour wheel or a slider. It goes on the side of the thumb that scrolls. With the phone on its side, the tools are on that side too.")
+                    Text("Puts the tools, and the strip that scrolls them, on your thumb’s side.")
                     // Each choice on its own side (the owner, 2026-12-08).
                     HStack(spacing: 8) {
                         choice(settings.hand == .left, "Left-handed", "Strip and tools on the left") { settings.hand = .left }
@@ -174,7 +174,9 @@ struct LibrarySection: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Library").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
             Group {
-                Text("Keep takes, videos, pictures and exports on a drive: an SSD on the iPhone's port, for long takes and large sets. What is on this iPhone stays here; the clips on the drive are there whenever it is plugged in.")
+                Hint("Keep takes, videos, pictures and exports on a drive in the iPhone’s port.",
+                     more: "An SSD, for long takes and large sets. What is on this iPhone stays here; the clips on the drive are there whenever it is plugged in.",
+                     font: .subheadline)
                 Text(sentence).identified("settings.library.where")
                 if let problem { Text(problem).foregroundStyle(Color.warning) }
             }

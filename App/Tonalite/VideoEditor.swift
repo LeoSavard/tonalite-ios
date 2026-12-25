@@ -1626,7 +1626,7 @@ struct ClipPicker: View {
         NavigationStack {
             List {
                 if library.footage.isEmpty {
-                    Text(library.scanning ? "Looking for clips…" : "No clips yet: record a take with the camera and develop it in Takes, or bring a video in from Photos or Files.")
+                    Text(library.scanning ? "Looking for clips…" : "No clips yet: develop a take, or bring in a video from Photos or Files.")
                         .font(.footnote).foregroundStyle(Color.fg2)
                 }
                 ForEach(library.footage) { clip in

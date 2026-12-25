@@ -42,9 +42,9 @@ struct ColourStockSection: View {
         }
         if !stocks.isPaired {
             if let named {
-                warning("“\(named)” is a colour stock from a server, and this iPhone isn’t paired with one: pair it in Settings → Your server, or edit without it.")
+                warning("“\(named)” comes from a server: pair one in Settings → Your server, or edit without it.")
             } else {
-                Caption(text: "Film’s response in general. Colour stocks come from your server: pair one in Settings → Your server to render one film.")
+                Caption(text: "Film’s response in general. For one film, pair a server in Settings → Your server.")
                     .identified("colourStock.unpaired")
             }
         } else if model.colourStockUnmeasured {
@@ -59,7 +59,7 @@ struct ColourStockSection: View {
                 .disabled(busy)
                 .identified("colourStock.export")
         } else {
-            Caption(text: "Film’s response in general. A colour stock imported on your server renders one film.")
+            Caption(text: "Film’s response in general. A stock imported on your server renders one film.")
         }
         if let why = stocks.error {
             Text("Your server’s stocks couldn’t be read: \(why)")
@@ -91,8 +91,6 @@ struct ColourStockSection: View {
         } else {
             SliderRow(model: model, adjustment: .filmInterlayer)
             SliderRow(model: model, adjustment: .filmHalation)
-            Caption(text: "Each colour gets its own tone curve, so highlights fade to white and midtones gain colour. Interlayer effects spread colours apart as film's layers hold each other back; greys stay grey. Halation is light that crossed the film, reflected off the back of its base and exposed the red layer again: a red glow just beside bright things. 100 is a film with no anti-halation backing.")
-                .padding(.top, 6)
         }
     }
 

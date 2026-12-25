@@ -47,7 +47,7 @@ struct MasksPanel: View {
             }
             ModelMaskNotice(model: model)
             if masks.isEmpty {
-                Caption(text: "A mask chooses where an adjustment goes: painted with the brush, drawn as a gradient, or picked by colour. Each layer has its own light and colour, added to the edit's where its mask is.")
+                Caption(text: "A mask puts an adjustment on part of the photo.", term: "masks", about: "a mask")
                     .padding(.top, 2)
             }
             if let i = model.maskSelected, masks.indices.contains(i) {
@@ -171,7 +171,8 @@ struct MasksPanel: View {
                         Button("Server-assisted masks") { model.askModelMasks() }
                             .chip()
                             .identified("mask.models")
-                        Caption(text: "Your server finds the subject, sky, skin, hair and clothes in this photo with its models, as its editor does. Brush, gradients and colour ranges don't need them.")
+                        Caption(text: "Finds subject, sky, skin, hair and clothes with your server's models.",
+                                term: "mask-models", about: "a model's mask")
                     }
                 case .making:
                     Caption(text: model.isServerPhoto || model.usesServerMasks
@@ -206,7 +207,7 @@ struct MasksPanel: View {
                         .chip()
                         .identified("mask.server.reread")
                 } else if model.usesServerMasks, case .made = model.modelMaskState {
-                    Caption(text: "This version uses your server's masks. Versions before \u{201C}Your server's masks\u{201D} in History use the iPhone's own.")
+                    Caption(text: "This version uses your server's masks; earlier ones in History use the iPhone's own.")
                 }
                 ServerAssistButton(model: model)
                 // The server's own extras: Refine edges (the web's Notice), and forgetting the photo there.
@@ -226,7 +227,7 @@ struct MasksPanel: View {
                     Button("Forget this photo on your server") { model.forgetOnServer() }
                         .chip()
                         .identified("mask.server.forget")
-                        .accessibilityHint("Your server keeps a photo for its masks a week after its last use; this removes it now")
+                        .accessibilityHint("Your server keeps it a week after its last use; this removes it now")
                 }
                 // The photo's own depth; your server's is credited with its other masks above.
                 if model.hasOwnDepth, let credit = model.depthCredit {
@@ -359,7 +360,7 @@ struct MasksPanel: View {
             }
             .identified("mask.curve")
             SectionLabel(text: "Detail")
-            Caption(text: "Added to the Detail section's settings where this mask is; seen in the 1:1 loupe and in exports.")
+            Caption(text: "Adds to Detail where the mask is; see it in the 1:1 loupe.")
             ToneSlider(
                 label: "Sharpness", accessibilityName: "Mask sharpness", value: value(\.sharpness), range: -100...100,
                 bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
@@ -404,7 +405,7 @@ struct MasksPanel: View {
                         return n == 0 ? "0" : v < 0 ? "\(n) in" : "\(n) out"
                     },
                     onCommit: model.commit)
-                Caption(text: "Width is how far the edge reaches; Feather how soft it is across that width; Shift moves it inward or outward.")
+                Caption(text: "Width: how far. Feather: how soft. Shift: inward or outward.")
                     .padding(.top, 4)
             }
         }
@@ -417,7 +418,7 @@ struct MasksPanel: View {
                 Binding(get: { value }, set: { [model, i] v in model.setMask(i) { var next = $0.range ?? r; change(&next, v); $0.range = next } })
             }
             SectionLabel(text: "Distance")
-            Caption(text: "0 is the farthest part of the photo, 100 the nearest. Show the mask to see the band.")
+            Caption(text: "0 farthest, 100 nearest. Show the mask to see the band.")
             ToneSlider(
                 label: "Near edge", accessibilityName: "Depth near edge", value: set(r.to) { $0.to = $1 },
                 range: 0...100, defaultValue: 100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
@@ -433,9 +434,9 @@ struct MasksPanel: View {
             SectionLabel(text: "Shape")
             switch g.kind {
             case .linear:
-                Caption(text: "Full effect at the larger handle, none at the smaller, falling evenly between — as a graduated ND filter's density does. Drag either end, or the line to move both.")
+                Caption(text: "Full effect at the larger handle, none at the smaller. Drag the ends or line.")
             case .radial:
-                Caption(text: "Full effect inside, fading to none at the outline. Drag the centre to move it, the handles to size and turn it; Invert puts the effect outside.")
+                Caption(text: "Full effect inside, none at the outline. Invert puts it outside.")
                 let axes = (g.axes.first ?? 0.25, g.axes.count > 1 ? g.axes[1] : 0.18)
                 ToneSlider(
                     label: "Size", accessibilityName: "Gradient size",
@@ -509,9 +510,9 @@ struct MasksPanel: View {
                 label: "Saturation", accessibilityName: "Uniformity saturation",
                 value: set(c.uniformitySaturation) { $0.uniformitySaturation = $1 },
                 range: 0...100, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
-            Caption(text: "Uniformity pulls the hue and saturation of what the range selects toward its centre, evening out blotches and redness while keeping lightness.")
+            Caption(text: "Evens out blotches and redness in the range, keeping lightness.")
                 .padding(.top, 4)
-            Caption(text: "Hue and saturation as the eye sees them (OKLab), judged after the white balance. It starts on skin tones. Show the mask to see what it picks.")
+            Caption(text: "Starts on skin tones. Show the mask to see what it picks.", term: "hue-chroma-luminance", about: "a colour range")
                 .padding(.top, 4)
         }
 
@@ -584,8 +585,9 @@ struct ServerAssistButton: View {
                 Button("Server-assisted masks") { model.askServerAssistedMasks() }
                     .chip()
                     .identified("mask.server")
-                    .accessibilityHint("Sends this photo to your server, unless it has it already, for the masks its models make")
-                Caption(text: "Your server finds the subject, sky, skin, hair, clothes and depth with its models, finer than the iPhone can. The photo goes to it only if it hasn't it already, and is kept there a week. The masks arrive as a new branch of History, from the original, with your edit made again on them.")
+                    .accessibilityHint("Sends this photo to your server, unless it is there already, to make masks")
+                Hint("Your server's models find finer masks. It gets the photo, and keeps it a week.",
+                     more: "They find the subject, sky, skin, hair, clothes and depth. The photo is sent only if the server hasn't it already. The masks arrive as a new branch of History, from the original, with your edit made again on them.")
             }
         case .sending:
             Caption(text: "Sending this photo to your server…")

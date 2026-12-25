@@ -62,7 +62,7 @@ public struct CameraControlsGrid: View {
         .controlButton()
         .disabled(onSettings == nil || model.state != .standby)
         .accessibilityLabel("Settings")
-        .accessibilityHint("Recording, the picture on this screen, the developed movie; the camera opens again if they change")
+        .accessibilityHint("Recording, this screen's picture, the developed movie; the camera opens again if they change")
     }
 
     // MARK: What each is now
@@ -210,7 +210,7 @@ public struct CameraControlPanel: View {
                           label: { $0 == .auto ? "Auto" : $0 == .angle ? "Angle" : "Speed" }) { m in set { $0.shutter = m } }
                 switch c.shutter {
                 case .auto:
-                    note("The camera's choice. Hold the shutter at an angle of the frame's time, or at a speed; with the ISO on auto, it then follows the meter.")
+                    note("The camera's choice. At a held angle or speed, an automatic ISO follows the meter.")
                 case .angle:
                     values(CameraControls.angles, chosen: c.shutterAngle, label: CameraControls.angleLabel) { a in set { $0.shutterAngle = a } }
                     note(String(format: "%@ at %d fps is 1/%.0f s; never longer than a frame.", CameraControls.angleLabel(c.shutterAngle), model.fps,
@@ -256,7 +256,7 @@ public struct CameraControlPanel: View {
                         Slider(value: binding(\.lensPosition), in: 0...1)
                         Text("far").font(.subheadline).foregroundStyle(Color.fg2)
                     }
-                    note(String(format: "Lens at %.2f (0 the nearest it focuses, 1 the farthest). A tap still sets where it exposes.", c.lensPosition))
+                    note(String(format: "Lens at %.2f: 0 nearest, 1 farthest. A tap still sets where it exposes.", c.lensPosition))
                 } else {
                     HStack {
                         note("Tap to focus and expose there; hold to keep both; double-tap for the centre.")
@@ -271,6 +271,7 @@ public struct CameraControlPanel: View {
                     }
                     .disabled(!canChangeRate || model.state != .standby)
                     .opacity(canChangeRate && model.state == .standby ? 1 : 0.4)
+                    if canChangeRate { note("A new recording rate opens the camera again (between takes).") }
                 }
                 folded("plays", "Plays at", c.playbackFps == 0 ? "as recorded" : "\(c.playbackFps) fps") {
                     values([0] + CameraControls.playbackRates, chosen: c.playbackFps, label: { $0 == 0 ? "same" : "\($0)" }) { v in
@@ -282,7 +283,8 @@ public struct CameraControlPanel: View {
                     Text("Turned").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 64, alignment: .leading)
                     values(CameraControls.orientations, chosen: c.orientation, label: { $0 < 0 ? "as held" : "\($0)°" }) { v in set { $0.orientation = v } }
                 }
-                note(rateNote + " Turned: how a player turns the take, from the next one.")
+                note(rateNote)
+                note("Turned: how a player turns the take, from the next one.")
             case .exposure:
                 HStack {
                     Text("Exposure").font(.subheadline).foregroundStyle(Color.fg)
@@ -291,7 +293,7 @@ public struct CameraControlPanel: View {
                     Button("0") { model.setBias(0) }.chip()
                 }
                 Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
-                note("The camera's meter, moved by a third of a stop at a time: what the automatic shutter or ISO aims at.")
+                note("What the automatic shutter or ISO aims at, in thirds of a stop.")
             case .light:
                 HStack {
                     Text("Light").font(.subheadline).foregroundStyle(Color.fg)
@@ -331,15 +333,9 @@ public struct CameraControlPanel: View {
 
     private var rateNote: String {
         let plays = c.playsAt(model.fps)
-        var t = canChangeRate ? "A new recording rate opens the camera again (between takes). " : ""
-        if plays == model.fps {
-            t += "Plays as recorded, with sound."
-        } else {
-            let speed = Double(plays) / Double(model.fps)
-            t += String(format: "Undercranked or overcranked: what moves goes %@ (%.2g×). From the next take; the movie is without sound, which the mosaic keeps.",
-                        speed > 1 ? "faster" : "slower", speed)
-        }
-        return t
+        guard plays != model.fps else { return "Plays as recorded, with sound." }
+        let speed = Double(plays) / Double(model.fps)
+        return String(format: "The next take plays %.2g× as fast, without sound; the mosaic keeps the sound.", speed)
     }
 }
 #endif
