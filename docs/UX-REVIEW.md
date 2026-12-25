@@ -104,8 +104,8 @@ Colour stock had no None by the owner's word of 2026-12-21, given under the old 
 | Merge photos into a panorama | Home | 4 and the picker | Photos, Merge photos into a panorama, From Photos, …, Merge |
 | A clip into a timeline | a timeline | 3, then 1 each | +, Import from takes, + on each |
 
-Nothing frequent takes more than three. Two could be fewer, and are for the owner to want: **focus peaking** as a button on the photo
-beside the loupe (the web's study said the same), and **Develop** on the Videos page itself when takes wait.
+Nothing frequent takes more than three. **Focus peaking** stays in View (the owner, 2026-12-25; the web's study had suggested a button on
+the photo). **Develop** on the Videos page itself, when takes wait, would save two taps, and is left for the owner to want.
 
 ## Words
 
@@ -118,9 +118,10 @@ their own), no pill stands behind words (5 did), and what is chosen has the one 
 styles but the timeline's small marks), greys and the accent (from the tokens; the raw colours left are the histogram's, the scopes',
 the masks' and the overlays' on the photo), touch targets (44 points around a 36-point control).
 
-**A question for the owner:** the guide draws a screen's one strong action in the same blue as what is chosen, and the app draws
-half of them white (From Photos, Takes, New timeline, Export) and half blue (the timeline's +, Grade, Pair). Suggested: white for
-what to press, blue for what is chosen, on the web too.
+**What to press is white, what is chosen is blue** (the owner, 2026-12-25). The guide drew a screen's one strong action in the same blue
+as what is chosen, and the app drew half of them white (From Photos, New timeline, Export) and half blue (the timeline's +, Grade, Pair).
+All are white now, from one style (`ControlButtonStyle`'s primary, `WideButton`), and so are the words and signs in the bars. In Merge
+photos the white moves with the next step: From Photos and From Files until two photos are chosen, then Merge.
 
 ## For the next study
 
