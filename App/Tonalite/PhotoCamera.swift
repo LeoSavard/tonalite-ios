@@ -22,6 +22,8 @@ import SwiftUI
 /// Photo mode's choices, kept in the app's defaults.
 enum PhotoOptions {
     static let threeCamerasKey = "photo.threeCameras"
+    /// The one lens a photo is taken with (`CaptureCamera`'s name).
+    static let lensKey = "photo.lens"
     static let depthKey = "photo.depth"
     /// The series the shutter takes: `bracket` (HDR), `burst`, or none.
     static let seriesKey = "photo.series"
@@ -153,7 +155,7 @@ final class PhotoModel {
     }
 
     /// Opens the camera: with `panoramaLens`, that lens alone for a panorama.
-    func start(threeCameras: Bool, depth: Bool, panoramaLens: CaptureCamera? = nil) {
+    func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, panoramaLens: CaptureCamera? = nil) {
         state = .starting
         notes = []
         lost = nil
@@ -163,12 +165,13 @@ final class PhotoModel {
             panorama.open(lens: lens, fieldOfView: 65, size: (640, 480))
         } else {
             summary = "Stand-in camera: a made-up chart" + (threeCameras ? ", three cameras" : "") + (depth ? ", with depth" : "")
+                + (lens == .main ? "" : ", the \(lens.label) lens")
         }
         state = .ready
         #else
         // Not a closure made here: it would be the main actor's, and the camera calls it from its own queue.
         let options = panoramaLens.map { StillCamera.Options(threeCameras: false, depth: false, lens: $0) }
-            ?? .init(threeCameras: threeCameras, depth: depth)
+            ?? .init(threeCameras: threeCameras, depth: depth, lens: lens)
         let cam = StillCamera(options: options, say: PhotoModel.log)
         cam.onLost = Self.lostHandler(self, cam)
         Task {
@@ -284,7 +287,7 @@ final class PhotoModel {
     }
 
     /// The shutter. With `series`, a bracket or a burst of the main camera's frames, merged at once.
-    func shutter(threeCameras: Bool, depth: Bool, series: Shot.Series? = nil) {
+    func shutter(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Shot.Series? = nil) {
         if let s = hand.seconds, s > longestFrame * 1.01 {
             longExposure(seconds: s, iso: hand.iso)
             return
@@ -300,7 +303,7 @@ final class PhotoModel {
         let folder = Self.newFolder(date)
         #if targetEnvironment(simulator)
         let work: @Sendable () throws -> Shot = {
-            try TestChart.shot(into: folder, date: date, threeCameras: threeCameras, depth: depth)
+            try TestChart.shot(into: folder, date: date, threeCameras: threeCameras, depth: depth, lens: lens.rawValue)
         }
         #else
         guard let cam = camera else { return }
@@ -629,8 +632,12 @@ struct PhotoModeView: View {
     /// or a burst the main camera alone, without depth (its frames at their full size and rate, whichever way this
     /// phone gives depth); else as Three cameras and Depth say.
     private var opened: String {
-        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series" : "\(threeCameras) \(depth)"
+        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series" : "\(threeCameras) \(depth) \(lens.rawValue)"
     }
+
+    @AppStorage(PhotoOptions.lensKey) private var photoLens = CaptureCamera.main.rawValue
+    /// The lens a photo is taken with: the one chosen, but the main one for a series and with Three cameras.
+    private var lens: CaptureCamera { series == nil && !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
 
     var body: some View {
         ZStack {
@@ -712,6 +719,7 @@ struct PhotoModeView: View {
             picture
                 .aspectRatio(3 / 4, contentMode: .fit)
                 .overlay(alignment: .topLeading) { if let scope { ScopePanel(tool: scope, scope: model.scope).padding(10) } }
+                .overlay(alignment: .bottom) { if series != nil || !threeCameras { photoLenses.padding(10) } }
                 .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
                 .padding(.horizontal, -16)
             VStack(spacing: 4) {
@@ -813,7 +821,7 @@ struct PhotoModeView: View {
 
     private func start() {
         focused = nil
-        model.start(threeCameras: series == nil && threeCameras, depth: series == nil && depth,
+        model.start(threeCameras: series == nil && threeCameras, depth: series == nil && depth && lens == .main, lens: lens,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
 
@@ -869,8 +877,10 @@ struct PhotoModeView: View {
                 seriesChoice = ""
             }
                 .accessibilityIdentifier("photo.threeCameras")
-            modeChip("Depth", symbol: "cube.transparent", on: depth && series == nil, words: words) {
-                depth = series != nil || !depth
+            modeChip("Depth", symbol: "cube.transparent", on: depth && series == nil && lens == .main, words: words) {
+                // The LiDAR's depth is the main camera's: with another lens it is out, and lit again brings that one back.
+                depth = series != nil || lens != .main || !depth
+                photoLens = CaptureCamera.main.rawValue
                 seriesChoice = ""
             }
                 .accessibilityIdentifier("photo.depth")
@@ -969,11 +979,27 @@ struct PhotoModeView: View {
     /// the selected mode and show its whole name"), at every text size. One is always lit: the main lens unless another
     /// is (a tap again on another goes back to it). VoiceOver reads the whole name always.
     private var lenses: some View {
+        lensRow(panoramaLens, tone: tone, id: "panorama.lens") { panoramaLens = $0.rawValue }
+            .disabled(!model.panorama.isEmpty || model.state == .starting)
+    }
+
+    /// A photo's lens, on the foot of the picture as Apple's camera has it (the owner, 2026-12-24: "I don't see a way to
+    /// change which camera takes the capture in the standard capture mode"). Not with Three cameras, which are all of them;
+    /// a bracket or a burst is the main lens's, and another chosen beside one is a single photo with it.
+    private var photoLenses: some View {
+        lensRow(lens.rawValue, tone: .overPhoto, id: "photo.lens") { chosen in
+            photoLens = chosen.rawValue
+            if chosen != .main { seriesChoice = "" }
+        }
+        .disabled(model.state != .ready)
+    }
+
+    private func lensRow(_ chosen: String, tone: ControlButtonStyle.Tone, id: String, pick: @escaping (CaptureCamera) -> Void) -> some View {
         HStack(spacing: 4) {
             ForEach([CaptureCamera.ultraWide, .main, .telephoto]) { lens in
-                let on = panoramaLens == lens.rawValue
+                let on = chosen == lens.rawValue
                 Button {
-                    panoramaLens = on ? CaptureCamera.main.rawValue : lens.rawValue
+                    pick(on ? .main : lens)
                 } label: {
                     VStack(spacing: 1) {
                         Text(Self.lensFactors[lens] ?? "").font(.system(size: 15, weight: .semibold))
@@ -988,10 +1014,9 @@ struct PhotoModeView: View {
                 .fixedSize()
                 .accessibilityLabel("The \(lens.label) lens")
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("panorama.lens.\(lens.rawValue)")
+                .accessibilityIdentifier("\(id).\(lens.rawValue)")
             }
         }
-        .disabled(!model.panorama.isEmpty || model.state == .starting)
     }
 
     private static func lensName(_ lens: CaptureCamera) -> String {
@@ -1243,7 +1268,7 @@ struct PhotoModeView: View {
                 if panoramaOn {
                     model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
                 } else {
-                    model.shutter(threeCameras: threeCameras, depth: depth, series: series)
+                    model.shutter(threeCameras: threeCameras, depth: depth && lens == .main, lens: lens, series: series)
                 }
             } label: {
                 Circle().fill(Color.fg).frame(width: 64, height: 64)

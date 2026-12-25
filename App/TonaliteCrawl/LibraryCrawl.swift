@@ -51,6 +51,38 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertFalse(shots.firstMatch.exists && shots.firstMatch.label == before, "still there: “\(before)”")
     }
 
+    /// A photo by each lens (the owner, 2026-12-24): the lens chosen puts Depth out, the library says which took it, and
+    /// Depth lit again brings the main lens back.
+    @MainActor
+    func testAPhotoIsTakenWithTheLensChosen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let tele = app.buttons["photo.lens.telephoto"], main = app.buttons["photo.lens.main"], depth = app.buttons["photo.depth"]
+        XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 15), "no shutter")
+        // Whatever an earlier run left lit.
+        if app.buttons["photo.threeCameras"].isSelected { app.buttons["photo.threeCameras"].tap() }
+        XCTAssertTrue(tele.waitForExistence(timeout: 5), "no lenses on the picture")
+        XCTAssertTrue(main.isSelected, "the camera does not open on the main lens")
+        if !depth.isSelected { depth.tap() }
+        tele.tap()
+        XCTAssertTrue(tele.isSelected && !main.isSelected && !depth.isSelected, "the telephoto chosen: lit \(tele.isSelected), depth \(depth.isSelected)")
+        keep(app, "the telephoto chosen")
+        app.buttons["camera.shutter"].tap()
+        XCTAssertTrue(app.buttons["photo.last"].waitForExistence(timeout: 30), "no photo came")
+        depth.tap()
+        XCTAssertTrue(main.isSelected && depth.isSelected, "Depth did not bring the main lens back")
+        app.buttons["camera.close"].tap()
+        app.buttons["home.photos"].tap()
+        let shot = app.buttons.matching(identifier: "library.shot").firstMatch
+        XCTAssertTrue(shot.waitForExistence(timeout: 15), "the library lists nothing")
+        XCTAssertTrue(shot.label.contains("telephoto"), "the newest is “\(shot.label)”")
+    }
+
     @MainActor
     private func openAndBack(_ app: XCUIApplication, _ shot: XCUIElement) throws {
         shot.tap()

@@ -150,9 +150,9 @@ public enum TestChart {
 
     /// A whole shot: the main camera's frame, the depth, and with `threeCameras` the ultra wide's and telephoto's.
     @discardableResult
-    public static func shot(into folder: URL, date: Date, threeCameras: Bool, depth: Bool, width: Int = 1024,
+    public static func shot(into folder: URL, date: Date, threeCameras: Bool, depth: Bool, lens: String = "main", width: Int = 1024,
                             height: Int = 768, timeZone: TimeZone = .current) throws -> Shot {
-        var frames = [frame(camera: "main", width: width, height: height, zoom: 1, time: 0)]
+        var frames = [frame(camera: lens, width: width, height: height, zoom: lens == "ultraWide" ? 0.5 : lens == "telephoto" ? 3 : 1, time: 0)]
         if threeCameras {
             frames.append(frame(camera: "ultraWide", width: width, height: height, zoom: 0.5, time: 0))
             frames.append(frame(camera: "telephoto", width: width, height: height, zoom: 3, time: 0))

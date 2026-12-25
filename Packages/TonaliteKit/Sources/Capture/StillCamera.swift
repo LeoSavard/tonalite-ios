@@ -25,8 +25,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         public var threeCameras: Bool
         /// The LiDAR's depth inside the main camera's DNG.
         public var depth: Bool
-        /// The one lens to open in the main camera's place (a panorama's): the ultra wide or the telephoto alone,
-        /// with neither depth nor the other cameras.
+        /// The one lens to open in the main camera's place (a panorama's, or a photo's): the ultra wide or the telephoto
+        /// alone, with neither depth nor the other cameras. Its photo is saved under its own name.
         public var lens: CaptureCamera
 
         public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main) {
@@ -709,7 +709,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let last = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         notes.append(String(format: "%.2f s from the shutter to the last frame", last - started))
         notes.append("thermal state: \(Phone.thermal)")
-        return try ShotWriter.write(stack: stack, like: like, into: folder, date: date, orientation: orientation,
+        var named = like
+        if options.lens != .main { named.camera.name = options.lens.rawValue }
+        return try ShotWriter.write(stack: stack, like: named, into: folder, date: date, orientation: orientation,
                                     notes: notes, model: Self.model)
     }
 
@@ -1261,10 +1263,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let mainTime = frames.first { $0.camera.name == CaptureCamera.main.rawValue }?.camera.time ?? now
         let spread = frames.map { abs($0.camera.time - mainTime) }.max() ?? 0
         let together: Shot.Together = spread <= 0.001 ? .synchronised : .nearest
-        shotNotes.append(String(format: "the main camera's frame %.0f ms after the shutter", (mainTime - now) * 1000))
+        shotNotes.append(String(format: "the %@ camera's frame %.0f ms after the shutter", options.lens.label, (mainTime - now) * 1000))
         if frames.count > 1 { shotNotes.append(String(format: "frames within %.1f ms of the main camera's", spread * 1000)) }
         if let d = p.depth { shotNotes.append(String(format: "depth %.0f ms from the main camera's frame", (d.time - mainTime) * 1000)) }
         shotNotes.append("thermal state: \(Phone.thermal)")
+        // One lens alone in the main camera's place: the file is that lens's.
+        if options.lens != .main { for i in frames.indices { frames[i].camera.name = options.lens.rawValue } }
         return try ShotWriter.write(frames, depth: p.depth, into: folder, date: date, orientation: orientation, together: together,
                                     notes: shotNotes, model: Self.model)
     }
