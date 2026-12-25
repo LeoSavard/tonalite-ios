@@ -70,16 +70,20 @@ struct CameraSettingsView: View {
         } header: {
             Text("Recording")
         } footer: {
-            Text("""
-                The mosaic: the sensor's frames packed and encoded as they come, little work for the phone, so it \
-                keeps up when hot; developed afterwards, in Takes or on your server. Developed: the picture made \
-                while recording, which a hot phone cannot sustain at full size at 30 fps; at half size it is one \
-                light pass. Half size beside the mosaic: both at once, the picture at half size beside the mosaic, \
-                which stays to be developed again. The mosaic as a grey picture: every sensel where the sensor has \
-                it, a black-and-white movie any player shows, developed in colour as the four planes are. 400 Mbit/s \
-                is 3 GB a minute. Depth: the LiDAR scanner's maps beside the take, if the phone lets its camera run \
-                beside the one that records.
-                """)
+            // What explains what is chosen (docs/UX-REVIEW.md, "Words"); the rest behind the glyph.
+            VStack(alignment: .leading, spacing: 6) {
+                if store.record.capture == .mosaic {
+                    Hint("The mosaic: the sensor’s frames as they come, developed afterwards.",
+                         more: "Little work for the phone, so it keeps up when hot. Develop it in Takes or on your server. As a grey picture, any player shows it, in black and white. Half size beside it: a developed picture at once, too.")
+                } else {
+                    Hint("Developed: the picture is made while recording. A hot phone may not keep up.",
+                         more: "At full size, a hot phone cannot sustain 30 frames a second. Half size is one light pass.")
+                }
+                if store.record.depth == .lidar {
+                    Text("LiDAR: depth maps beside the take, if the phone runs that camera with yours.")
+                }
+            }
+            .font(.footnote).foregroundStyle(Color.fg2)
         }
     }
 
@@ -95,14 +99,21 @@ struct CameraSettingsView: View {
         } header: {
             Text("Sending to your server")
         } footer: {
-            Text("""
-                Off, takes go to your server only when you send them, from Takes. On, each take goes by itself once the \
-                camera closes and whenever the app is open and the rule allows: on Wi-Fi (the default); on Wi-Fi with \
-                the phone on its charger; or on any network, mobile data too. Nothing is sent until a server is paired \
-                (Settings → Your server) and takes footage.
-                """)
+            VStack(alignment: .leading, spacing: 6) {
+                if rules.automatic {
+                    Hint("Each take goes by itself once the camera closes, as the rule allows.",
+                         more: "It goes whenever the app is open, too. The rule is on Wi-Fi, on Wi-Fi with the phone on its charger, or on any network, mobile data too.")
+                } else {
+                    Hint("Takes go to your server only when you send them, from Takes.",
+                         more: "On, each take goes by itself once the camera closes and whenever the app is open: on Wi-Fi, unless you choose otherwise.")
+                }
+                Text("Nothing is sent until a server that takes footage is paired (Settings → Your server).")
+            }
+            .font(.footnote).foregroundStyle(Color.fg2)
         }
     }
+
+    private static let framesAtOnce = "Frames at once: fewer when the phone is hot; the movie is the same."
 
     private var developed: some View {
         Section {
@@ -138,16 +149,24 @@ struct CameraSettingsView: View {
         } header: {
             Text("The developed movie")
         } footer: {
-            Text("""
-                What Develop writes in Takes (and what is recorded with Record: developed). Half: one pixel for each \
-                2 × 2 block of the sensor, nothing demosaiced, several times less work. Reconstruct highlights: \
-                Tonalité's, as at full size; off, a clipped highlight is white. Grey: every sensel a pixel of grey, \
-                times its colour's correction; where the subject has colour, the sensor's pattern shows. Combined: \
-                the grey given the half size's colour. Frames at once: fewer when the phone is hot; the movie is the \
-                same. Deleting the mosaic saves space on the phone; the take can then not be developed again, or \
-                sent to your server. Develop: on this iPhone as these settings say; on your server once it has the \
-                take, full or half size as chosen here, the film brought back beside the mosaic; or asked each time.
-                """)
+            VStack(alignment: .leading, spacing: 6) {
+                switch store.record.develop.size {
+                case .full:
+                    Hint("These settings make Develop’s movies in Takes, and those recorded developed.", more: Self.framesAtOnce)
+                case .half:
+                    Hint("Half: one pixel for each 2 × 2 block of the sensor; several times less work.",
+                         more: "Reconstruct highlights works as at full size; off, a clipped highlight is white. " + Self.framesAtOnce)
+                case .grey:
+                    Hint("Grey: each point of the sensor a grey pixel; its pattern shows in colours.", more: Self.framesAtOnce)
+                case .combined:
+                    Hint("Combined: the grey picture, given the half size’s colour.", more: Self.framesAtOnce)
+                }
+                if settings.developWhere == .server {
+                    Text("Your server develops a take once it has it, and sends the film back.")
+                }
+                Text("With its mosaic deleted, a take can’t be developed again or sent to your server.")
+            }
+            .font(.footnote).foregroundStyle(Color.fg2)
         }
     }
 }

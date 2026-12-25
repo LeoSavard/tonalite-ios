@@ -366,15 +366,13 @@ public struct DevelopView: View {
         (self.queue, self.folder, self.format, self.develop, self.deleteMosaic, self.blocked) = (queue, folder, format, develop, deleteMosaic, blocked)
     }
 
-    private var footer: String {
-        var s = "Each take's mosaic is developed at " + develop.label + ", at full precision, into " + format.codec.label
-        if format.codec.isHEVC { s += " at \(format.bitsPerSecond / 1_000_000) Mbit/s" }
-        s += " (Settings), beside it as developed.mov"
-        if deleteMosaic { s += "; the mosaic is then deleted" }
-        return s + ". It goes on when you leave the app while iOS allows it; where iOS gives the background no GPU, it "
-            + "waits for you to come back. Each take is developed ten seconds at a time and kept as it goes: a develop "
-            + "stopped, by you, by iOS or by the app being closed, goes on from where it was when developed again, and by "
-            + "itself when the app comes back or is opened again. Changing the settings starts a take again."
+    /// What Develop makes, and how far a develop goes by itself: a line each. It is kept ten seconds at a time; out of
+    /// the app it goes on while iOS allows (where the background has no GPU, it waits), and by itself once back.
+    private var footer: [String] {
+        let rate = format.codec.isHEVC ? " at \(format.bitsPerSecond / 1_000_000) Mbit/s" : ""
+        return ["Made at \(develop.label), \(format.codec.label)\(rate) (Settings), beside the mosaic\(deleteMosaic ? ", which is then deleted" : "").",
+                "It goes on outside the app while iOS allows, else when you come back.",
+                "A stopped develop goes on from where it was, unless its settings changed."]
     }
 
     public var body: some View {
@@ -391,7 +389,7 @@ public struct DevelopView: View {
                     .disabled(queue.takes.isEmpty || blocked)
                 }
             } footer: {
-                Text(footer)
+                VStack(alignment: .leading, spacing: 4) { ForEach(footer, id: \.self) { Text($0) } }
             }
             Section {
                 if queue.films.isEmpty { Text("None").foregroundStyle(.secondary) }
@@ -409,8 +407,7 @@ public struct DevelopView: View {
             } header: {
                 Text("Developed")
             } footer: {
-                Text("Each movie is in its take's folder, in the Files app (\(Self.place(folder))). Share: save it to "
-                     + "Photos, AirDrop it, or copy it elsewhere.")
+                Text("Each movie is in its take's folder, in the Files app (\(Self.place(folder))).")
             }
             Section("Not developed yet") {
                 if queue.takes.isEmpty { Text("None").foregroundStyle(.secondary) }

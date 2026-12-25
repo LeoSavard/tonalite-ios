@@ -101,8 +101,7 @@ struct ExposureControls: View {
                         series.wrappedValue = kind
                         open = nil
                     }
-                    Text("Single: one photo. HDR: a few photos, some brighter and some darker, merged into one. "
-                         + "Burst: \(Bracketing.burstFrames) photos merged for less grain. One lens at a time.")
+                    Text("HDR: brighter and darker photos, merged. Burst: \(Bracketing.burstFrames) merged for less grain. One lens only.")
                         .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
