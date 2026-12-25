@@ -267,7 +267,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         let raw = cam.formats.filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == btp2 }
             .filter { f in f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(fps) && $0.minFrameRate <= Double(fps) } }
-        guard !raw.isEmpty else { throw err("no 'btp2' format of the \(settings.camera.label) camera at \(fps) fps") }
+        guard !raw.isEmpty else { throw err("The \(settings.camera.label) lens doesn't record at \(fps) frames a second. Choose another rate in the camera's settings.") }
         // Depth beside the frames: the LiDAR scanner's camera in the same session, if the phone lets the two run
         // together; if not, the take is recorded without it and the log says why.
         var lidar: LidarPlan?
@@ -283,7 +283,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         let multi = lidar != nil
         guard let format = (multi ? raw.filter(\.isMultiCamSupported) : raw).max(by: { area($0) < area($1) }) else {
-            throw err("no 'btp2' format at \(fps) fps")
+            throw err("This lens doesn't record at \(fps) frames a second. Choose another rate in the camera's settings.")
         }
         captureSize = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
         say("\(settings.camera.label) camera: \(captureSize.width)×\(captureSize.height) 'btp2' at \(fps) fps")
@@ -476,6 +476,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     /// Starts writing a take into `dir`, for `seconds` at most.
     public func beginTake(in dir: URL, seconds: Int) throws {
+        sound.sync { steady.reset() }
+        lock.withLock { microphoneChanges = [] }
         if let p = frames.sync(execute: { packer }) { return try beginMosaicTake(p, in: dir, seconds: seconds) }
         guard let dev = frames.sync(execute: { developer }), let cam = camera else { throw err("the recorder is not open") }
         let controls = startControls(cam)
@@ -835,6 +837,39 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         events.write("control", ["waveform": mode.rawValue])
     }
 
+    // On the sound's queue.
+    private let steady = SteadySound()
+    private var silence = SilenceWatch()
+    /// An external microphone is recorded: its silence is told (`onSilence`). Under `lock`.
+    private var externalMicrophone = false
+    private var microphoneChanges: [[String: Any]] = []
+
+    /// The external microphone has gone silent (true), or is heard again; from the sound's queue.
+    public var onSilence: ((Bool) -> Void)?
+
+    public func recordsExternal(_ on: Bool) {
+        lock.withLock { externalMicrophone = on }
+        sound.async { [self] in silence.reset() }
+    }
+
+    private func listenForSilence(_ sb: CMSampleBuffer) {
+        guard lock.withLock({ externalMicrophone }), let peak = SteadySound.peak(sb) else { return }
+        let was = silence.gone
+        let gone = silence.hear(peak: peak, seconds: CMSampleBufferGetDuration(sb).seconds)
+        if gone { onSilence?(true) } else if was, !silence.gone { onSilence?(false) }
+    }
+
+    /// A change of microphone during a take, for its record.
+    public func note(microphone from: String, to: String, why: String) {
+        let e: [String: Any] = ["from": from, "to": to, "why": why, "hostTime": CACurrentMediaTime()]
+        lock.withLock { microphoneChanges.append(e) }
+        events.write("microphone", e)
+        say("sound: \(from) \(why): recording \(to)")
+    }
+
+    /// The sound in headphones and the microphone recorded (SoundMonitor.swift): the camera screen's, set before `open`.
+    public var soundMonitor: SoundMonitor?
+
     /// The microphone's level now, a pair a channel: its mean and its peak held, in dB under full scale.
     public func audioLevels() -> [(average: Float, peak: Float)] {
         audio.connection(with: .audio)?.audioChannels.map { ($0.averagePowerLevel, $0.peakHoldLevel) } ?? []
@@ -874,6 +909,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         public var stopped: String?
         public var whiteBalanceLocked = false
         public var held = false
+        /// The light: the camera has one, the phone allows it now, how bright it is.
+        public var hasLight = false, lightAllowed = false, light: Float = 0
+        /// The nearest the lens focuses, in centimetres; 0 unknown.
+        public var nearest = 0
         /// The monitor's figures for the last frame it showed, while it shows, and where middle grey falls as the
         /// develop will show it, in stops under the sensor's clip.
         public var exposure: SensorMonitor.Figures?
@@ -896,6 +935,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             (s.iso, s.exposureMs, s.bias, s.offset) = (r.iso, r.exposureSeconds * 1000, r.bias, r.offset)
             (s.kelvin, s.tint, s.lensPosition) = (r.kelvin, r.tint, r.lensPosition)
             (s.whiteBalanceLocked, s.held, s.exposureHeld) = (r.whiteBalanceHeld, r.focusHeld, r.exposureHeld)
+            (s.hasLight, s.lightAllowed, s.light) = (r.hasLight, r.lightAllowed, r.light)
+            s.nearest = r.nearest
         }
         return s
     }
@@ -1009,11 +1050,16 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     public func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === audio {
+            soundMonitor?.hear(sb)
+            listenForSilence(sb)
             guard lock.withLock({ recording && !finished }) else { return }
-            writes.async { [self] in
-                if halfWriter?.appendAudio(sb) == true { lock.withLock { halfAudio += 1 } }
-                guard let ok = writer?.appendAudio(sb) else { return }
-                lock.withLock { if ok { audioAppended += 1 } else { audioRefused += 1 } }
+            // As the take's sound began, whatever the microphone now (SteadySound).
+            for whole in steady.take(sb) {
+                writes.async { [self] in
+                    if halfWriter?.appendAudio(whole) == true { lock.withLock { halfAudio += 1 } }
+                    guard let ok = writer?.appendAudio(whole) else { return }
+                    lock.withLock { if ok { audioAppended += 1 } else { audioRefused += 1 } }
+                }
             }
             return
         }
@@ -1417,7 +1463,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                 "received": received, "developed": developed, "written": written, "dropped": drops,
                 "gpuMs": stats(gpuMs), "appendMs": stats(appendMs), "finishSeconds": finishSeconds,
                 "passMs": passMs.mapValues(stats),
-                "audio": ["appended": audioAppended, "refused": audioRefused],
+                "audio": ["appended": audioAppended, "refused": audioRefused, "microphones": microphoneChanges,
+                          "silenceFilled": steady.filled, "converted": steady.converted] as [String: Any],
                 "inputTextures": ["iosurface": surfaceBound, "copied": copied],
                 "thermalStateFrames": thermal,
                 "phone": telemetry?.summary ?? [:],

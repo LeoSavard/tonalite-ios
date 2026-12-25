@@ -29,7 +29,7 @@ struct LevelMeter: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(clipped ? "The sound clipped: tap to clear" : "The sound hasn’t clipped")
-            .accessibilityIdentifier("video.meter.clip")
+            .identified("video.meter.clip")
             HStack(spacing: 3) {
                 ForEach(0..<2, id: \.self) { i in bar(channels[i]) }
             }
@@ -45,7 +45,7 @@ struct LevelMeter: View {
             .accessibilityElement()
             .accessibilityLabel("Sound level")
             .accessibilityValue("Left \(Meter.words(channels[0].level)), right \(Meter.words(channels[1].level)) dBFS; peak \(Meter.words(top))\(clipped ? ", clipped" : "")")
-            .accessibilityIdentifier("video.meter")
+            .identified("video.meter")
             Text(Meter.words(top)).font(.system(size: 10).monospacedDigit()).foregroundStyle(Color.fg2)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .frame(height: 14)

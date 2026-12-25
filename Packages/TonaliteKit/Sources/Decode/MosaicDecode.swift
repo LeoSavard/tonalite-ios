@@ -106,10 +106,17 @@ enum MosaicDecode {
         RawCameras.learn(from: file, url: url)
         let cameras = RawCameras.library
         guard let size = RawFile.mosaicSize(file, cameras: cameras), fits(sensels: size.width * size.height) else { return nil }
-        return try? develop(key: key(url), maxDimension: maxDimension) {
+        let developed = try? develop(key: key(url), maxDimension: maxDimension) {
             let raw = try RawFile.unpack(file, cameras: cameras)
             return (raw.mosaic, raw.wb, nil, raw.camera)
         }
+        return developed.map { ($0.image, $0.fullSize, $0.camera.asShot, $0.clipped) }
+    }
+
+    /// The camera's colour of a RAW file, where the file or a camera entry says it (`DecodedImage.camera`).
+    static func camera(_ url: URL) -> CameraColor? {
+        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return RawFile.camera(file, cameras: RawCameras.library)
     }
 
     /// A mosaic unpacked elsewhere (the server's, ServerMosaic.swift: its samples with its ingest's numbers) through
@@ -117,22 +124,22 @@ enum MosaicDecode {
     /// the mosaic for the picture kept for a loupe (the photo's key and the samples' ETag).
     static func load(key: String, sensels: Int, maxDimension: CGFloat,
                      mosaic: () throws -> (RawMosaic, wb: [Float], clip: Float?, camera: CameraColor)) throws
-        -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity) {
+        -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity, camera: CameraColor) {
         guard fits(sensels: sensels) else { throw Ingest.Failure("a mosaic of \(sensels) sensels is more than this device decodes") }
         let developed = try develop(key: "mosaic|" + key, maxDimension: maxDimension, mosaic)
-        return (developed.image, developed.fullSize, developed.asShot)
+        return (developed.image, developed.fullSize, developed.camera.asShot, developed.camera)
     }
 
     /// The ingest on the GPU, then the picture upright at full size (kept for the loupe) or reduced to `maxDimension`,
     /// with where it clipped (`ClipMask`).
     private static func develop(key: String, maxDimension: CGFloat,
                                 _ make: () throws -> (RawMosaic, wb: [Float], clip: Float?, camera: CameraColor)) throws
-        -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity, clipped: ClipMask?) {
+        -> (image: CIImage, fullSize: CGSize, camera: CameraColor, clipped: ClipMask?) {
         state.lock.lock()
         defer { state.lock.unlock() }
         if let kept = state.kept, kept.key == key, maxDimension >= CGFloat(max(kept.width, kept.height)) {
             return (ImageDecoder.working(kept.halves, width: kept.width, height: kept.height, camera: kept.camera, developed: false),
-                    CGSize(width: kept.width, height: kept.height), kept.camera.asShot, kept.clipped)
+                    CGSize(width: kept.width, height: kept.height), kept.camera, kept.clipped)
         }
         let (developed, flip, camera): (MosaicIngest.Developed, Int, CameraColor) = try {
             // The samples are let go as soon as they are on the GPU: they are not held through the reduction.
@@ -151,7 +158,7 @@ enum MosaicDecode {
             let full = Full(key: key, halves: halves, width: upright.width, height: upright.height, camera: camera, clipped: clipped)
             state.kept = full
             return (ImageDecoder.working(halves, width: full.width, height: full.height, camera: camera, developed: false),
-                    fullSize, camera.asShot, clipped)
+                    fullSize, camera, clipped)
         }
         let proxy = developed.proxy(longEdge: Int(maxDimension)).oriented(flip)
         var halves = Data(count: proxy.data.count * 2)
@@ -173,7 +180,7 @@ enum MosaicDecode {
             }
         }
         return (ImageDecoder.working(halves, width: proxy.width, height: proxy.height, camera: camera, developed: false),
-                fullSize, camera.asShot, clipped)
+                fullSize, camera, clipped)
     }
 
     /// A picture's half floats turned upright (`Orientation`), alpha set to 1; and where its alpha, the clip
@@ -233,7 +240,7 @@ extension ImageDecoder {
         case .file(let url):
             return try load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
         case .mosaic(let key, let sensels, let input):
-            let (image, fullSize, asShot) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: .greatestFiniteMagnitude, mosaic: input)
+            let (image, fullSize, asShot, _) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: .greatestFiniteMagnitude, mosaic: input)
             return (image, true, fullSize, asShot, false)
         }
     }
@@ -255,10 +262,11 @@ extension ImageDecoder {
         mosaicKey key: String, sensels: Int, maxDimension: Int, label: String,
         mosaic: () throws -> (RawMosaic, wb: [Float], clip: Float?, camera: CameraColor)
     ) throws -> DecodedImage {
-        let (image, fullSize, asShot) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: CGFloat(maxDimension), mosaic: mosaic)
+        let (image, fullSize, asShot, camera) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: CGFloat(maxDimension), mosaic: mosaic)
         let texture = try render(image, label: label, managed: false)
         var decoded = DecodedImage(texture: texture, isRAW: true, fullSize: fullSize, asShot: asShot, carriesToneMap: false)
         decoded.rawDecode = .tonalite
+        decoded.camera = camera
         return decoded
     }
 

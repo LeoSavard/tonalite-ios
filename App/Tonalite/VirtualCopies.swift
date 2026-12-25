@@ -33,11 +33,11 @@ struct VirtualCopies: View {
                         .submitLabel(.done)
                         .focused($typing)
                         .onSubmit(submit)
-                        .accessibilityIdentifier("copy.name")
+                        .identified("copy.name")
                     Button("Rename", action: submit)
                         .chip(.primary)
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                        .accessibilityIdentifier("copy.submit")
+                        .identified("copy.submit")
                 }
                 // Lifted above the keyboard with its button while typed in.
                 .typingRow(typing)
@@ -60,7 +60,7 @@ struct VirtualCopies: View {
                         .foregroundStyle(armed == c.id ? Color.danger : Color.fg2)
                         .disabled(current?.id == c.id)
                         .accessibilityLabel(armed == c.id ? "Confirm removing \(c.name)" : "Remove \(c.name)")
-                        .accessibilityIdentifier("copy.remove")
+                        .identified("copy.remove")
                     }
                 }
                 Caption(text: "Removing a copy takes its edit off this iPhone. A copy leaves through Export, as a photo of its own: Photos keeps one edit in the original, the photo's own.")
@@ -82,7 +82,7 @@ struct VirtualCopies: View {
         .buttonStyle(.plain)
         .disabled(here)
         .accessibilityAddTraits(here ? .isSelected : [])
-        .accessibilityIdentifier("copy.open")
+        .identified("copy.open")
     }
 
     private func submit() {

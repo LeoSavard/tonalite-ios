@@ -148,19 +148,19 @@ struct LookSheet: View {
                     .focused($naming)
                     .onSubmit { if canSave { save() } }
                     .accessibilityLabel("Preset name")
-                    .accessibilityIdentifier("preset.name")
+                    .identified("preset.name")
             }
             HStack(spacing: 6) {
                 if request.purpose == .copy {
                     Button("Copy these") { copy() }
                         .chip(.primary)
                         .disabled(chosen.isEmpty)
-                        .accessibilityIdentifier("look.copyThese")
+                        .identified("look.copyThese")
                 } else {
                     Button("Save preset") { save() }
                         .chip(.primary)
                         .disabled(!canSave)
-                        .accessibilityIdentifier("preset.save")
+                        .identified("preset.save")
                 }
                 Button("Cancel", action: done).controlButton(.quiet)
             }
@@ -189,7 +189,7 @@ struct LookSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(s.label)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("look.section.\(s.rawValue)")
+                .identified("look.section.\(s.rawValue)")
             }
         }
         .padding(8)

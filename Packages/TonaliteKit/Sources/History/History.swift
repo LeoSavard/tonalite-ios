@@ -451,6 +451,21 @@ public enum Setting {
         }
         number("grading.blending", "Grade blending", a.grading.blending, b.grading.blending) { "\(Int($0.rounded()))" }
         number("grading.balance", "Grade balance", a.grading.balance, b.grading.balance, plain)
+        // The channels, in the web's words (state/channels.ts).
+        let (fromChannels, toChannels) = (a.channels ?? Channels(), b.channels ?? Channels())
+        if fromChannels.sentence != toChannels.sentence {
+            let words = toChannels.sentence.joined(separator: ", ")
+            out.append(Difference(setting: "channels", text: words.isEmpty ? "Channels in their places" : words))
+        }
+        if fromChannels.stage != toChannels.stage {
+            out.append(Difference(
+                setting: "channels.stage",
+                text: toChannels.stage == .photosites ? "Channels on the photosites" : "Channels on the finished picture"))
+        }
+        if fromChannels.fill != toChannels.fill || fromChannels.background != toChannels.background {
+            let gone = fromChannels.fill && !toChannels.fill
+            out.append(Difference(setting: "channels.background", text: gone ? "No background fill" : "Background colour"))
+        }
         number("grain", "Grain", a.grain?.amount ?? 0, b.grain?.amount ?? 0) { "\(Int($0.rounded()))" }
         number("grain.size", "Grain size", a.grain?.size ?? 50, b.grain?.size ?? 50) {
             "\(Int(Grain.microns(size: $0).rounded())) µm"
@@ -507,6 +522,14 @@ public enum Setting {
     static func geometryWords(from a: Geometry, to b: Geometry) -> [String] {
         var out: [String] = []
         if b.isIdentity && !a.isIdentity { return ["Crop and straighten reset"] }
+        if a.pane != b.pane {
+            // What the crop, the straighten and the rest do around a pane placed or taken away is part of it.
+            guard let was = a.pane else { return ["Cropped with a frame in the view"] }
+            guard let now = b.pane else { return ["Frame removed"] }
+            var same = now
+            same.arc = was.arc
+            return [same == was ? now.arc.map { $0 == 0 ? "Frame flat" : $0 == 100 ? "Frame curved" : "Arc \(signed($0, decimals: 0))" } ?? "Arc automatic" : "Frame changed"]
+        }
         if a.rotate % 4 != b.rotate % 4 { out.append("Turned") }
         if a.flip != b.flip { out.append(b.flip ? "Mirrored" : "Mirroring undone") }
         if a.angle != b.angle { out.append("Straightened \(signed(b.angle, decimals: 1))°") }

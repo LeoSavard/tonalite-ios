@@ -451,6 +451,29 @@ with a colour range among the layers the masks are made once more for them, the 
 passes. Without one the develop's masks are used and nothing is made twice. The strengths cost one more texture of a
 tile's size (two 32-bit channels, 9 MB at the largest margin), made only when a layer asks.
 
+## Channels
+
+*The owner, 2026-12-24, from a fault that had red and blue in each other's place; tonality-editor's DESIGN.md §7,
+"Channels", which this follows (its S-63).* Each channel of the picture, red, green, blue and alpha, fed by a channel of
+one's choice or by nothing (`EditRecipe.channels`, `Develop/Channels.swift`), over a background colour or over nothing.
+
+- **On the finished picture** (`ChannelFinish`): after the LUT, at the end of `develop_image`; the server has a pass of its
+  own for it. sRGB's channels, whatever the screen's.
+- **On the photosites** (`ChannelSites`): after Dehaze. The phone's working image is Rec. 2020 already, made by its own
+  ingest or by Core Image, so the camera's own red, green and blue are reached through its matrix: K takes white-balanced
+  camera RGB to the working colour through the working image (`CameraColor.proxyMatrix`), and the swap S is K·S·K⁻¹. That
+  needs the camera's colour (`DecodedImage.camera`): any DNG's own tags, a maker's file the phone unpacks, or the server's
+  for its photos. Without it (a RAW only Core Image reads) the panel offers the finished picture alone, and an edit that
+  asks for the photosites renders on the finished picture.
+- **The background** starts black, and black and white hold no colour: a colour picked on the wheel while Luminance is at
+  either end takes it to 50 (`Backdrop.picked(over:)`; the owner, 2026-12-25; the server's S-66).
+- **Transparency**: the develop's alpha is the picture's opacity. The screen shows a board of two greys behind it
+  (`Present.metal`), a TIFF keeps it, and what holds none is over black (`DevelopParameters(opaque:)`): a JPEG, a HEIC for
+  Photos, a thumbnail, a film's frame.
+
+`Develop.develop` gives the opacity beside the colour, `Develop.apply` the colour alone; both stop before the LUT, and
+`DevelopParameters.finish` is what comes after it.
+
 ## Depth effects
 
 Lens blur and haze by distance (2026-12-15; tonality-editor DESIGN.md §15, "Depth effects"). The same passes as the
@@ -608,6 +631,17 @@ its long edge, and turned upright. The colour (`crates/color/src/camera.rs`) is 
 ColorMatrix at each calibration illuminant for a DNG, LibRaw's matrix at 6504 K otherwise; no baseline exposure of
 the file's (the stand-in, 1.15 EV). Linear DNGs (ProRAW's JPEG XL, Tonalité's merges) never reach LibRaw: the
 server reads them itself (`crates/raw/src/linear_dng.rs`).
+
+**As the preview showed it** (2026-12-25). The owner: "The pictures still come out much darker than the preview. That does
+not really follow the spirit of the project that's 'what you see is what you get'". The iPhone's sensor gives a frame a
+part of its exposure and leaves the rest to a gain, which photo mode's preview applies and its DNG states
+(`BaselineExposure`); the stand-in took no notice of it. Their photo of a dim hallway stated 3.39 stops and opened 2.24 too
+dark. So a mosaic DNG of Tonalité's own camera, known by its `Software`, opens at the gain it states (`DNGFile.ownExposure`,
+in both decodes, and in the merges of its frames: a bracket, a burst and three cameras open as bright as their reference
+does). In that photo a door the preview showed at 55 of 255 opens at 54, where it had 11. Every other camera's RAW keeps the
+stand-in, as on the server, which has yet to do the same for these files (docs/PEER.md, P-74). A panorama opens as bright as the middle
+one of its frames (docs/PANORAMA.md, "The merge", step 5; P-75).
+A photo of ours edited before opens brighter than it did, by what its file states over 1.15.
 
 **What the phone does.** The same, with the unpack its own:
 

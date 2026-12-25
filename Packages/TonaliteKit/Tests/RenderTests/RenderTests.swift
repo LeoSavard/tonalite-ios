@@ -68,6 +68,8 @@ struct RenderTests {
         (EvidenceCatalog.developSlide, EvidenceCatalog.slideRAW),
         (EvidenceCatalog.developSlideTungsten, EvidenceCatalog.slideTungstenRAW),
         (EvidenceCatalog.developSlideWhiteBalance, EvidenceCatalog.slideWhiteBalanceRAW),
+        (EvidenceCatalog.developChannelSites, EvidenceCatalog.channelSitesRAW),
+        (EvidenceCatalog.developChannelPicture, EvidenceCatalog.channelPictureRAW),
     ])
     func develop(evidenceCase: EvidenceCase, parameters: DevelopParameters) throws {
         let gpu = try GPU()

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// Where the two cameras' screens, photo and video, keep what they share: to the screen's edges, the way back in the same
+// place beside the Dynamic Island, the shutter's row at the same height (the owner, 2026-12-25).
+
+#if os(iOS)  // the cameras' screens: the iPhone only (on Linux there is no SwiftUI, docs/CI.md)
+import SwiftUI
+
+public enum CameraEdges {
+    /// The way back, a 44-point button: its middle 38 points in and 34 down, level with the Dynamic Island and inside the
+    /// curve of the screen's corner.
+    public static let backLeading: CGFloat = 16
+    public static let backTop: CGFloat = 12
+    /// Under the shutter's row: clear of the Home indicator and of the corners.
+    public static let bottom: CGFloat = 24
+    /// Where what is under the island and the way back begins.
+    public static func top(_ edges: EdgeInsets) -> CGFloat { max(edges.top, backTop + 44) + 2 }
+    /// The foot of the island or the notch, where there is one, from which free ground begins.
+    public static func islandFoot(_ edges: EdgeInsets) -> CGFloat { edges.top >= 40 ? edges.top - 10 : 0 }
+}
+#endif

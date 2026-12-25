@@ -33,20 +33,33 @@ extension PhotoMerge {
     }
 
     /// A bracket's or a burst's frames in `folder` (Shot.swift's `series`, as photo mode's camera takes them) into
-    /// `merged_<the folder>.dng` beside them (`Shot.mergedName`): the HDR merge, which takes frames of one exposure for a burst and merges them for
-    /// their noise (`Bracket.merge`). The frames are the camera's mosaics; the merge is linear RGB, as every merge
-    /// here is, and the frames stay beside it.
+    /// `merged_<the folder>.dng` beside them (`Shot.mergedName`): the HDR merge, then the picture corrected by the
+    /// frames' own sensels (`Bracket.series`; docs/MERGES.md, "From the sensels"). The merge is linear RGB, as every
+    /// merge here is, and the frames stay beside it. Frames that are not the phone's own mosaics are merged as any
+    /// photos are (`hdr`). `ingest`: the demosaic to use (the app's, on the GPU); nil, the processor's.
     ///
     /// The default `budget` keeps the main camera's frame whole (4224 × 3024, 12.8 million pixels, of the 20
     /// million it allows): the merge then holds 36 bytes a pixel, 460 MB, whatever the number of frames, each read
     /// and let go in turn (docs/PHOTO-MODE.md, "Brackets and bursts", has what was measured).
     public static func series(_ folder: URL, budget: Int = 120_000_000,
-                              progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Merge.Outcome {
+                              progress: @escaping (String, Double) -> Void = { _, _ in },
+                              ingest: Photo.Ingester? = nil) throws -> Merge.Outcome {
         let shot = try Shot.read(folder)
         guard let kind = shot.series, let frames = shot.frames else { throw MosaicDNG.Failure.shape("neither a bracket nor a burst") }
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a \(kind.rawValue) needs two frames") }
         let sources = frames.map { Source(url: folder.appendingPathComponent($0.file), name: $0.file) }
-        return try hdr(sources, to: folder.appendingPathComponent(Shot.mergedName(in: folder)), budget: budget, progress: progress)
+        let url = folder.appendingPathComponent(Shot.mergedName(in: folder))
+        let taken = ImageDecoder.taken(sources[0].url)
+        do {
+            let merged = try Bracket.series(folder, to: url, budget: budget,
+                                            make: taken.make, model: taken.model ?? "Tonalite merge",
+                                            dateTime: taken.date.map { Shot.exifDate($0, timeZone: .current) }, progress: progress, ingest: ingest)
+            return Merge.Outcome(url: url, result: Stitcher.Result(width: merged.width, height: merged.height, projection: .flat,
+                                                                    baselineExposure: merged.baselineExposure, empty: 0),
+                                 notes: merged.notes)
+        } catch is MosaicDNG.Failure {
+            return try hdr(sources, to: url, budget: budget, progress: progress)
+        }
     }
 
     /// Joins a focus stack (the same view focused at several distances) into one linear DNG at `url`, sharp

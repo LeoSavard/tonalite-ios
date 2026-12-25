@@ -275,7 +275,21 @@ public struct ServerEdit: Codable, Equatable, Sendable {
         } else {
             t["grain"] = nil
         }
-        if let g = r.geometry {
+        // The channels, as the server's `Channels`; left out at rest.
+        if let c = r.channels, !c.isAtRest {
+            t["channels"] = .object(Self.set(t["channels"], [
+                "alpha": .string(c.alpha.rawValue), "green": .string(c.green.rawValue), "red": .string(c.red.rawValue),
+                "blue": .string(c.blue.rawValue), "off": .array(c.off.map { .string($0.rawValue) }), "stage": .string(c.stage.rawValue),
+                "background": .object([
+                    "hue": .number(c.background.hue), "saturation": .number(c.background.saturation),
+                    "luminance": .number(c.background.luminance),
+                ]),
+                "fill": .bool(c.fill),
+            ]))
+        } else {
+            t["channels"] = nil
+        }
+        if let g = r.geometry, g.pane == nil {
             // Field for field: the names and units are the server's (`Geometry`).
             t["geometry"] = .object([
                 "rotate": .number(Double(g.rotate)), "flip": .bool(g.flip), "angle": .number(g.angle),
@@ -284,6 +298,8 @@ public struct ServerEdit: Codable, Equatable, Sendable {
                 "ratio": .number(g.ratio),
             ])
         } else {
+            // Nor a crop made in the view of a panorama (`Pane`, docs/PEER.md P-68): the server has no such pane yet,
+            // and the crop beside it is of what the pane shows, not of the picture. The server's copy stays whole.
             t["geometry"] = nil
         }
         // A ProRAW's own tone map: written to an edit at 13 or later, whose server knows the field (its S-25), where it
@@ -587,6 +603,17 @@ public struct ServerEdit: Codable, Equatable, Sendable {
             var grain = Grain(amount: g["amount"]?.number ?? 40, size: g["size"]?.number ?? 50)
             grain.layered = g["layered"]?.bool ?? false
             r.grain = grain
+        }
+        if let c = t["channels"], !c.isNull {
+            var channels = Channels()
+            for k in Channels.columns { channels[k] = c[k.rawValue]?.string.flatMap(Channel.init) ?? k }
+            channels.off = (c["off"]?.array ?? []).compactMap { $0.string.flatMap(Channel.init) }
+            channels.stage = c["stage"]?.string.flatMap(ChannelStage.init) ?? .picture
+            let b = c["background"]
+            channels.background = Backdrop(
+                hue: b?["hue"]?.number ?? 0, saturation: b?["saturation"]?.number ?? 0, luminance: b?["luminance"]?.number ?? 0)
+            channels.fill = c["fill"]?.bool ?? true
+            r.channels = channels
         }
         if let g = t["geometry"], !g.isNull {
             var geo = Geometry()

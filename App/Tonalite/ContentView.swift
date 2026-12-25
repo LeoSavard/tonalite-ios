@@ -33,6 +33,7 @@ import Render
 import SwiftUI
 
 struct ContentView: View {
+    @State private var navigation = HomeNavigation.shared
     @State private var model = EditorModel()
     @Bindable private var inbox = SharedInbox.shared
     @Bindable private var settings = AppSettings.shared
@@ -117,10 +118,10 @@ struct ContentView: View {
                 if model.phase == .empty {
                     HomeView(
                         choose: { choosing = true },
-                        open: { model.openRecent($0, longEdge: longEdge, list: RecentStore.shared.entries.map(\.key)) },
-                        openFile: { model.forgetList(); model.receive($0, longEdge: longEdge) },
-                        grade: { model.forgetList(); model.receive($0, longEdge: longEdge, recent: false) },
-                        openServer: { model.forgetList(); model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
+                        open: { navigation.backToCamera = false; model.openRecent($0, longEdge: longEdge, list: RecentStore.shared.entries.map(\.key)) },
+                        openFile: { navigation.backToCamera = false; model.forgetList(); model.receive($0, longEdge: longEdge) },
+                        grade: { navigation.backToCamera = false; model.forgetList(); model.receive($0, longEdge: longEdge, recent: false) },
+                        openServer: { navigation.backToCamera = false; model.forgetList(); model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
                 } else {
                     editor(geometry)
                 }
@@ -131,6 +132,7 @@ struct ContentView: View {
             .onChange(of: selection) { _, item in
                 guard let item else { return }
                 selection = nil
+                navigation.backToCamera = false
                 model.forgetList()
                 model.open(item, longEdge: longEdge)
             }
@@ -161,6 +163,7 @@ struct ContentView: View {
         inbox.pending = nil
         // A look's `.cube` file: into the LUTs, the photo left open.
         if url.pathExtension.lowercased() == "cube" { return model.receiveLut(url) }
+        navigation.backToCamera = false
         exporting = false
         viewing = false
         setClean(false)
@@ -235,16 +238,22 @@ struct ContentView: View {
 
     private var topBar: some View {
         HStack(spacing: 4) {
-            Button("Back to Tonalité", systemImage: "chevron.backward") { model.closePhoto() }
+            Button(navigation.backToCamera ? "Back to the camera" : "Back to Tonalité", systemImage: "chevron.backward") {
+                let camera = navigation.backToCamera
+                navigation.backToCamera = false
+                // The camera is over Home when Home is back.
+                if camera { navigation.camera = true }
+                model.closePhoto()
+            }
                 .controlButton(.quiet)
             // The previous and next photo of the list it was opened from (the web's 5980102).
             if !model.openedFrom.isEmpty {
                 Button("Previous photo", systemImage: "chevron.left.2") { model.step(-1) }
                     .controlButton(.quiet).disabled(model.neighbour(-1) == nil)
-                    .accessibilityIdentifier("photo.previous")
+                    .identified("photo.previous")
                 Button("Next photo", systemImage: "chevron.right.2") { model.step(1) }
                     .controlButton(.quiet).disabled(model.neighbour(1) == nil)
-                    .accessibilityIdentifier("photo.next")
+                    .identified("photo.next")
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.filename ?? "Tonalité")
@@ -264,7 +273,7 @@ struct ContentView: View {
                     Button("Paste", systemImage: "doc.on.clipboard") { model.paste(look) }
                         .controlButton(.quiet).disabled(model.phase != .showing)
                         .accessibilityLabel("Paste \(EditSection.describe(look.sections)), from \(look.from)")
-                        .accessibilityIdentifier("topbar.paste")
+                        .identified("topbar.paste")
                 }
                 Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
                     .controlButton(.quiet).disabled(model.phase != .showing)
@@ -301,7 +310,7 @@ struct ContentView: View {
         .lineLimit(1)
         // "RAW, Apple’s decode" and a size don't fit a narrow phone at the caption's size: smaller before cut short.
         .minimumScaleFactor(0.7)
-        .accessibilityIdentifier("status")
+        .identified("status")
     }
 
     // MARK: Photo
@@ -337,8 +346,13 @@ struct ContentView: View {
             if let renderer = model.renderer, editing || model.phase == .loading {
                 PhotoCanvas(renderer: renderer)
             }
-            if editing { PhotoGestures(model: model, loupeMoving: $loupeMoving) }
-            if cropping && !model.holding { CropOverlay(model: model) }
+            if editing {
+                PhotoGestures(model: model, loupeMoving: $loupeMoving)
+                    .onGeometryChange(for: Double.self) { $0.size.height > 0 ? $0.size.width / $0.size.height : 1 } action: { model.lookAspect = $0 }
+            }
+            if cropping && !model.holding {
+                if model.looking { FrameOverlay(model: model) } else { CropOverlay(model: model) }
+            }
             if retouching && !model.holding { RetouchOverlay(model: model) }
             if masking && !model.holding, !model.painting, let i = model.maskSelected { MaskOverlay(model: model, index: i) }
             if editing && !clean { LoupeOverlay(model: model, moving: loupeMoving) }
@@ -415,6 +429,13 @@ struct ContentView: View {
                             .accessibilityAddTraits(model.loupeOn ? .isSelected : [])
                             .disabled(!model.hasLoupe)
                             .accessibilityHint("The detail at full resolution; tap or drag on the photo to move it")
+                        if model.canLook {
+                            Button("Look around", systemImage: "rotate.3d") { model.lookAround(!model.looking) }
+                                .controlButton(.overPhoto, pressed: model.looking)
+                                .accessibilityAddTraits(model.looking ? .isSelected : [])
+                                .accessibilityHint("The panorama from where it was taken: drag to look around")
+                                .identified("photo.look")
+                        }
                         Button("View", systemImage: "eye") { viewing = true }
                             .controlButton(.overPhoto, pressed: viewing)
                     }
@@ -483,7 +504,7 @@ struct ContentView: View {
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .activityGround()
                         .frame(maxWidth: 320)
-                        .accessibilityIdentifier("editor.firstOpenNote")
+                        .identified("editor.firstOpenNote")
                 }
             }
             .padding(.horizontal, 16)
@@ -711,7 +732,7 @@ struct ToolSheet: View {
                 .buttonStyle(.plain)
                 .padding(.vertical, -4)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("tab.\(t.rawValue)")
+                .identified("tab.\(t.rawValue)")
             }
         }
     }
@@ -796,7 +817,7 @@ struct ToolStrip: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier("group.\(g.rawValue)")
+            .identified("group.\(g.rawValue)")
         }
         return Group {
             if vertical {

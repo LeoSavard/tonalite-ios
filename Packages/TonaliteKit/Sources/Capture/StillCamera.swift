@@ -15,6 +15,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import ImageIO
+import RawDecode
 import RawIngest
 import Still
 
@@ -25,12 +26,17 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         public var threeCameras: Bool
         /// The LiDAR's depth inside the main camera's DNG.
         public var depth: Bool
-        /// The one lens to open in the main camera's place (a panorama's): the ultra wide or the telephoto alone,
-        /// with neither depth nor the other cameras.
+        /// The one lens to open in the main camera's place (a panorama's, or a photo's): the ultra wide or the telephoto
+        /// alone, without the other cameras; the ultra wide without depth too, for the LiDAR sees the middle quarter of its
+        /// picture and no more. Its photo is saved under its own name.
         public var lens: CaptureCamera
+        /// For brackets and bursts (`series`): the main camera, or `lens`, alone at its full size and rate, whichever way this phone
+        /// gives depth, which is then taken after the last frame.
+        public var series: Bool
 
-        public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main) {
-            (self.threeCameras, self.depth, self.lens) = (lens == .main && threeCameras, lens == .main && depth, lens)
+        public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main, series: Bool = false) {
+            (self.threeCameras, self.depth) = (lens == .main && !series && threeCameras, lens != .ultraWide && depth)
+            (self.lens, self.series) = (lens, series)
         }
     }
 
@@ -68,9 +74,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var lidar: AVCaptureDevice?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
+    /// How the phone turns, read while a map may follow a frame: by it the map is turned back to the frame's view.
+    private let motion = MotionLog()
 
     // Under `lock`.
     private let lock = NSLock()
+    private var turns = MotionTrack(capacity: 1500)
     private var pending: Pending?
     private var running = false
     /// Through the triple camera, the lens a shot waits for: its frames, and only its, are kept.
@@ -120,8 +129,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var failures: [String] = []
     }
 
-    public init(options: Options, say: @escaping (String) -> Void = { _ in }) {
+    /// What makes a single photo's depth better by the photo, as it is written (`ShotWriter.Refine`); nil, nothing.
+    private let refineDepth: ShotWriter.Refine?
+
+    public init(options: Options, refineDepth: ShotWriter.Refine? = nil, say: @escaping (String) -> Void = { _ in }) {
         self.options = options
+        self.refineDepth = refineDepth
         self.say = say
     }
 
@@ -208,7 +221,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var way = DepthWay.none
         if let lidar {
             let multi = !others.isEmpty
-            if !Self.rawFormats(lidar, multi: multi, depth: true).isEmpty, !multi || Self.runTogether([lidar] + others) {
+            if options.series || options.lens != .main {
+                way = .after
+            } else if !Self.rawFormats(lidar, multi: multi, depth: true).isEmpty, !multi || Self.runTogether([lidar] + others) {
                 way = .throughLidarCamera
                 found[.main] = lidar
             } else if AVCaptureMultiCamSession.isMultiCamSupported, Self.runTogether(wanted.compactMap { found[$0] } + [lidar]),
@@ -282,6 +297,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         session.startRunning()
         lock.withLock { running = true }
         watchSession()
+        if depthWay == .after { watchTurns() }
     }
 
     /// The triple camera in 'btp2': one session, the main lens shown; the shutter switches lens by zoom.
@@ -311,6 +327,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         session.startRunning()
         lock.withLock { running = true }
         watchSession()
+        if depthWay == .after { watchTurns() }
     }
 
     private static func runTogether(_ devices: [AVCaptureDevice]) -> Bool {
@@ -424,6 +441,25 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         videoOutputs = []
     }
 
+    /// How the three cameras asked for are taken: at one moment, one after another, or not at all (the main one alone).
+    public enum Lenses: Sendable { case together, inTurn, mainAlone }
+    public var lenses: Lenses { triple != nil || !lensesAfter.isEmpty ? .inTurn : cameras.count > 1 ? .together : .mainAlone }
+
+    /// The flash (FlashPhoto.swift), for `take` with one lens and no depth. Under `lock`.
+    private var flash = FlashChoice.off
+    public func setFlash(_ choice: FlashChoice) { lock.withLock { flash = choice } }
+
+    /// Whether the photo about to be taken is with the flash: asked for, or on Auto in a room where the camera wants
+    /// more light than 1/15 s at ISO 1000. (iOS's own judgement is its photo output's, which is not there to ask.)
+    private var lit: Bool {
+        guard cameras == [.main], depthWay == .none, triple == nil, lensesAfter.isEmpty else { return false }
+        switch lock.withLock({ flash }) {
+        case .off: return false
+        case .on: return true
+        case .auto: return (newestExposure?.light ?? 0) > 1000.0 / 15
+        }
+    }
+
     private func note(rate: Int) {
         setup = ["depth: " + depthWay.rawValue]
         for c in cameras {
@@ -534,6 +570,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Focus and expose the main camera at `point` (0 to 1 across and down the frame as the sensor reads it).
     /// `exposing`: the exposure chosen there too; false leaves it as it is held.
     public func focus(at point: CGPoint, exposing: Bool = true) {
+        lock.withLock { handLens = nil }
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         if dev.isFocusPointOfInterestSupported, dev.isFocusModeSupported(.continuousAutoFocus) {
             dev.focusPointOfInterest = point
@@ -544,6 +581,28 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             dev.exposureMode = .continuousAutoExposure
         }
         dev.unlockForConfiguration()
+    }
+
+    /// The lens where a hand put it, until a tap focuses again. Under `lock`.
+    private var handLens: Float?
+
+    /// The lens moved by hand, 0 the nearest it focuses, 1 the farthest, and held there.
+    public func focus(lens: Float) {
+        lock.withLock { handLens = lens }
+        refocus()
+    }
+
+    /// The hand's focus set again: a format given back to a camera, after the depth or the flash, takes it away.
+    public func refocus() {
+        guard let lens = lock.withLock({ handLens }), let dev = devices[.main], dev.isLockingFocusWithCustomLensPositionSupported,
+              (try? dev.lockForConfiguration()) != nil else { return }
+        dev.setFocusModeLocked(lensPosition: min(max(lens, 0), 1))
+        dev.unlockForConfiguration()
+    }
+
+    /// Where the lens is now, and the nearest it focuses in centimetres, where iOS says it.
+    public var lensNow: (position: Float, nearest: Int?)? {
+        devices[.main].map { ($0.lensPosition, $0.minimumFocusDistance > 0 ? Int((Double($0.minimumFocusDistance) / 10).rounded()) : nil) }
     }
 
     /// Holds the focus where the autofocus has it, once the lens has stopped moving (or after `timeout`): what the
@@ -558,6 +617,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     public func close() {
+        motion.watch(nil)
+        motion.stop()
         lock.withLock { running = false; pending = nil; newestFrame = nil }
         for o in lock.withLock({ observers }) { NotificationCenter.default.removeObserver(o) }
         lock.withLock { observers = [] }
@@ -709,7 +770,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let last = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         notes.append(String(format: "%.2f s from the shutter to the last frame", last - started))
         notes.append("thermal state: \(Phone.thermal)")
-        return try ShotWriter.write(stack: stack, like: like, into: folder, date: date, orientation: orientation,
+        var named = like
+        if options.lens != .main { named.camera.name = options.lens.rawValue }
+        return try ShotWriter.write(stack: stack, like: named, into: folder, date: date, orientation: orientation,
                                     notes: notes, model: Self.model)
     }
 
@@ -791,11 +854,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// one after another, each a DNG in `folder`, and `shot.json` with each one's time and exposure. The focus and
     /// white are held meanwhile, and the exposure, focus and white are as they were after the last frame.
     ///
-    /// A bracket: the first frame as the camera has it (its own exposure, or the hand's), then each of
-    /// `Bracketing.steps` from that frame's own time and ISO, set by the camera's custom exposure; a frame is taken
-    /// only once its own metadata shows the exposure asked for (`Bracketing.shows`), and each is written while the
-    /// camera changes to the next. A burst: `Bracketing.burstFrames` frames in a row at the exposure held, as fast
-    /// as the camera gives them, each written as it comes.
+    /// The first frames as the camera has them (its own exposure, or the hand's), in a row from the press; then what
+    /// `Bracketing.Plan` asks for from what the first of them shows, set by the camera's custom exposure: a bracket's
+    /// darker frames while something is too bright, and its brighter ones; a burst's brighter ones, where nothing is too
+    /// bright for them. The first frame of an exposure asked for is taken only once its own metadata shows it
+    /// (`Bracketing.shows`), and the frames are written as the camera goes on.
+    ///
+    /// The camera opened with depth (`Options.series`), the LiDAR's map is taken after the last frame, while the frames
+    /// still to be written are, and goes into the first one's DNG. A map that does not come is a note, not an error.
     ///
     /// `progress` has the frames taken and written so far and how many there will be, from the camera's queue and
     /// the caller's. Blocks for as long as it takes: call it off the main thread.
@@ -806,8 +872,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
         let started = clock()
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
-        let steps: [Double?] = kind == .bracket ? Bracketing.steps.map { $0 } : [Double?](repeating: nil, count: Bracketing.burstFrames)
-        let count = steps.count
         var shotNotes = notes + setup + live
 
         // The exposure, white and focus held, to be as they were after the last frame.
@@ -817,9 +881,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
         if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
         dev.unlockForConfiguration()
-        let restored = Once()
-        let restore: @Sendable () -> Void = {
-            guard restored.first(), (try? dev.lockForConfiguration()) != nil else { return }
+        let putBack: @Sendable () -> Void = {
+            guard (try? dev.lockForConfiguration()) != nil else { return }
             if dev.isWhiteBalanceModeSupported(before.white) { dev.whiteBalanceMode = before.white }
             if dev.isFocusModeSupported(before.focus) { dev.focusMode = before.focus }
             if before.exposure == .custom {
@@ -829,92 +892,139 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
             dev.unlockForConfiguration()
         }
-        // The last frame taken: the camera is the screen's again while the files are written.
-        let run = SeriesRun { taken in
-            if taken == count { restore() }
-        }
+        let restored = Once()
+        let restore: @Sendable () -> Void = { if restored.first() { putBack() } }
+        let run = SeriesRun()
         lock.withLock { seriesRun = run }
         defer {
             lock.withLock { seriesRun = nil }
             restore()
         }
 
-        var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: Self.tiffOrientation(rotation: angle), model: Self.model)
-        var times: [Double] = []
-        switch kind {
-        case .burst:
-            run.want(count, after: started)
-            for k in 0..<count {
-                progress(min(max(run.count, k), count), k, count)
-                guard let got = run.next(seconds: 3) else {
-                    throw err("frame \(k + 1) of the burst's \(count) did not come" + run.said)
-                }
-                times.append(got.frame.camera.time)
-                progress(max(run.count, k + 1), k, count)
-                try writer.add(got.frame)
-            }
-            let first = writer.frames[0]
-            shotNotes.append(String(format: "burst: %d frames of %@ at ISO %.0f in %.0f ms, the first %.0f ms after the shutter", count,
-                                    Self.shutterLabel(first.exposureSeconds ?? 0), first.iso ?? 0,
-                                    ((times.last ?? started) - (times.first ?? started)) * 1000, ((times.first ?? started) - started) * 1000))
-        case .bracket:
-            // The first frame as the camera has it: the moment the shutter was pressed, and what the others are
-            // exposed from.
-            run.want(1, after: started)
-            guard let own = run.next(seconds: 3) else { throw err("no frame came from the main camera" + run.said) }
-            // Its own metadata's time and ISO, or else what the camera said it held (`copyFrame`).
-            guard let seconds = own.frame.camera.exposureSeconds, let iso = own.frame.camera.iso, seconds > 0, iso > 0 else {
-                throw err("the camera does not say how its frame was exposed")
-            }
-            let format = dev.activeFormat
-            let limits = Bracketing.Limits(
-                iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds,
-                longest: max(seconds, min(format.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds)))
-            var waiting: (frame: ShotWriter.Frame, step: Double?) = (own.frame, steps[0])
-            times.append(own.frame.camera.time)
-            var said = [String(format: "%@ at ISO %.0f", Self.shutterLabel(seconds), iso)]
-            for k in 1..<count {
-                let stops = steps[k] ?? 0
-                let asked = Bracketing.exposure(seconds: seconds, iso: iso, stops: stops, limits: limits)
-                // Within what the camera takes, exactly: it refuses any other.
-                let duration = min(max(CMTime(seconds: asked.seconds, preferredTimescale: 1_000_000_000), format.minExposureDuration), format.maxExposureDuration)
-                let askedISO = min(max(Float(asked.iso), format.minISO), format.maxISO)
-                let at = clock()
-                try dev.lockForConfiguration()
-                dev.setExposureModeCustom(duration: duration, iso: askedISO) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) }
-                dev.unlockForConfiguration()
-                run.want(1, after: at, asked: (duration.seconds, Double(askedISO)), giveUp: at + 1.5)
-                // The frame before, written while the camera changes.
-                progress(k, k - 1, count)
-                try writer.add(waiting.frame, step: waiting.step)
-                progress(k, k, count)
-                guard let got = run.next(seconds: 4) else {
-                    throw err("frame \(k + 1) of the bracket's \(count) did not come" + run.said)
-                }
-                let f = got.frame.camera
-                times.append(f.time)
-                var line = String(format: "%+.0f EV: %@ at ISO %.0f, %.0f ms after it was asked", stops, Self.shutterLabel(f.exposureSeconds ?? 0),
-                                  f.iso ?? 0, (f.time - at) * 1000)
-                if got.passed > 0 { line += ", \(got.passed) frames let go before" }
-                if !got.stated { line += "; the frame does not say its exposure: taken once the camera said it was in place" }
-                if got.stated, !got.shown {
-                    line += String(format: "; asked %@ at ISO %.0f, which no frame showed in time", Self.shutterLabel(duration.seconds), Double(askedISO))
-                }
-                let reached = log2(max(asked.seconds * asked.iso, 1e-12) / (seconds * iso))
-                if abs(reached - stops) > 0.05 { line += String(format: "; the camera's limits allow %+.1f EV", reached) }
-                said.append(line)
-                waiting = (got.frame, steps[k])
-            }
-            restore()
-            progress(count, count - 1, count)
-            try writer.add(waiting.frame, step: waiting.step)
-            shotNotes.append("bracket: " + said.joined(separator: "; "))
-            shotNotes.append(String(format: "%.0f ms from the shutter to the last frame", ((times.last ?? started) - started) * 1000))
+        let wantsDepth = depthWay == .after
+        var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: Self.tiffOrientation(rotation: angle), model: Self.model,
+                                           depthToCome: wantsDepth)
+        // The first frame as the camera has it: the moment the shutter was pressed, and what the others are exposed
+        // from and held against. Those after it are asked for with it, so that none is missed while it is looked at.
+        run.want(Bracketing.burstFrames, after: started)
+        guard let first = run.next(seconds: 3) else { throw err("no frame came from the main camera" + run.said) }
+        // Its own metadata's time and ISO, or else what the camera said it held (`copyFrame`).
+        guard let seconds = first.frame.camera.exposureSeconds, let iso = first.frame.camera.iso, seconds > 0, iso > 0 else {
+            throw err("the camera does not say how its frame was exposed")
         }
-        progress(count, count, count)
+        let format = dev.activeFormat
+        let limits = Bracketing.Limits(
+            iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds,
+            longest: max(seconds, min(format.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds)))
+        let seen = Bracketing.Seen(first.frame)
+        // The lens's focal length in a frame's pixels: what the frame says, else from its length on 35 mm film (the main
+        // lens's 24 mm is 0.7 of a frame's width), else the lens's own.
+        let film = first.frame.camera.focalLength35 ?? (options.lens == .ultraWide ? 13 : options.lens == .telephoto ? 100 : 24)
+        let focal = first.frame.camera.intrinsics?.first ?? 0.7 * film / 24 * Double(first.frame.camera.width)
+        var plan = Bracketing.Plan(kind, seconds: seconds, iso: iso, recorded: first.frame.recorded ?? seconds * iso, seen: seen, limits: limits,
+                                   focal: focal, byHand: before.exposure == .custom)
+        let own = run.settle(plan.own)
+        var said = [String(format: "%d frames of %@ at ISO %.0f, the first %.0f ms after the shutter; its brightest at %.2f of white, %.3f %% of it lost",
+                           own, Self.shutterLabel(seconds), iso, (first.frame.camera.time - started) * 1000, seen.bright, seen.lost * 100)]
+        // Taken and still to be written, in order, each with the stops it was asked for.
+        var ready: [(frame: ShotWriter.Frame, step: Double?)] = [(first.frame, kind == .bracket ? 0 : nil)]
+        var written = 0, last = first.frame.camera.time
+        func write(_ most: Int) throws {
+            for f in ready.prefix(most) {
+                progress(min(max(run.count, written + 1), plan.count), written, plan.count)
+                // One lens alone in the main camera's place: the files are that lens's.
+                var frame = f.frame
+                frame.camera = named(frame.camera)
+                try writer.add(frame, step: f.step)
+                written += 1
+                progress(min(max(run.count, written), plan.count), written, plan.count)
+            }
+            ready.removeFirst(min(most, ready.count))
+        }
+        func fetch(_ step: Double?) throws -> SeriesRun.Taken {
+            guard let got = run.next(seconds: 4) else {
+                throw err("frame \(written + ready.count + 1) of the \(kind.rawValue)'s \(plan.count) did not come" + run.said)
+            }
+            ready.append((got.frame, step))
+            last = got.frame.camera.time
+            progress(min(max(run.count, written), plan.count), written, plan.count)
+            return got
+        }
+        for _ in 1..<own { _ = try fetch(kind == .bracket ? 0 : nil) }
+        var next = plan.next()
+        while let ask = next {
+            // Within what the camera takes, exactly: it refuses any other.
+            let duration = min(max(CMTime(seconds: ask.seconds, preferredTimescale: 1_000_000_000), format.minExposureDuration), format.maxExposureDuration)
+            let askedISO = min(max(Float(ask.iso), format.minISO), format.maxISO)
+            let at = clock()
+            try dev.lockForConfiguration()
+            dev.setExposureModeCustom(duration: duration, iso: askedISO) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) }
+            dev.unlockForConfiguration()
+            run.want(ask.frames, after: at, asked: (duration.seconds, Double(askedISO)), giveUp: at + 1.5)
+            // One of those before it, written while the camera changes.
+            try write(1)
+            let got = try fetch(ask.stops), f = got.frame.camera, shows = Bracketing.Seen(got.frame)
+            plan.came(recorded: got.frame.recorded, seen: shows)
+            var line = String(format: "%d at %+.1f EV: %@ at ISO %.0f, %.0f ms after it was asked", ask.frames, ask.stops,
+                              Self.shutterLabel(f.exposureSeconds ?? 0), f.iso ?? 0, (f.time - at) * 1000)
+            if let r = got.frame.recorded, let r0 = first.frame.recorded { line += String(format: ", %+.1f EV of light", log2(r / r0)) }
+            line += String(format: ", its brightest at %.2f of white", shows.bright)
+            if got.passed > 0 { line += ", \(got.passed) frames let go before" }
+            if !got.stated { line += "; the frame does not say its exposure: taken once the camera said it was in place" }
+            if got.stated, !got.shown {
+                line += String(format: "; asked %@ at ISO %.0f, which no frame showed in time", Self.shutterLabel(duration.seconds), Double(askedISO))
+            }
+            said.append(line)
+            for _ in 1..<max(ask.frames, 1) { _ = try fetch(ask.stops) }
+            next = plan.next()
+        }
+        // The camera is the screen's again while the files are written.
+        restore()
+        // The depth meanwhile, on a thread of its own: it changes only the session. Waited for whatever becomes of the
+        // files, for the camera is not back before it ends.
+        let after = DepthAfter()
+        if wantsDepth {
+            lock.withLock { seriesRun = nil }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let came = self.depthAloneAndBack()
+                // The camera's format set again puts its exposure, white and focus to the camera's own: a hand's is
+                // set again.
+                putBack()
+                after.end(came.depth, came.notes)
+            }
+        }
+        let files = Result { try write(ready.count) }
+        var depth: (depth: ShotWriter.Depth?, notes: [String]) = wantsDepth ? after.wait() : (nil, [])
+        depth.depth = turned(depth.depth, since: first.frame.camera)
+        try files.get()
+        shotNotes.append("\(kind.rawValue): " + said.joined(separator: "; "))
+        shotNotes.append(String(format: "%.0f ms from the shutter to the last frame", (last - started) * 1000))
+        shotNotes += depth.notes
+        if let d = depth.depth {
+            shotNotes.append(Self.turnNote(d))
+            shotNotes.append(String(format: "depth %.0f ms from the first frame, %.0f ms from the last",
+                                    (d.time - first.frame.camera.time) * 1000, (d.time - last) * 1000))
+        }
         if run.failures.count > 0 { shotNotes += run.failures }
         shotNotes.append("thermal state: \(Phone.thermal)")
-        return try writer.finish(reference: 0, notes: shotNotes)
+        return try writer.finish(reference: 0, depth: depth.depth, notes: shotNotes)
+    }
+
+    /// The depth taken on another thread while a series' files are written.
+    private final class DepthAfter: @unchecked Sendable {
+        private let done = DispatchSemaphore(value: 0)
+        private var came: (depth: ShotWriter.Depth?, notes: [String]) = (nil, [])
+
+        func end(_ depth: ShotWriter.Depth?, _ notes: [String]) {
+            came = (depth, notes)
+            done.signal()
+        }
+
+        /// Once: `end` came before it returns.
+        func wait() -> (depth: ShotWriter.Depth?, notes: [String]) {
+            done.wait()
+            return came
+        }
     }
 
     /// A shutter as the screen writes it: `1/60 s`, `2.0 s`.
@@ -943,7 +1053,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
         private let lock = NSLock()
         private let came = DispatchSemaphore(value: 0)
-        private let onTaken: @Sendable (Int) -> Void
         private var left = 0
         private var after = 0.0
         private var asked: (seconds: Double, iso: Double)?
@@ -954,8 +1063,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         private var taken: [Taken] = []
         private var total = 0
         private var problems: [String] = []
-
-        init(onTaken: @escaping @Sendable (Int) -> Void) { self.onTaken = onTaken }
 
         /// How many frames have been taken in all.
         var count: Int { lock.withLock { total } }
@@ -970,6 +1077,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 (left, self.after, self.asked, self.giveUp, passed) = (n, after, asked, giveUp, 0)
                 // The camera may have answered before this: what it said then stands if it is of this change.
                 if let t = placed, t < after { placed = nil }
+            }
+        }
+
+        /// No more than `n` frames in all of what was asked for, or as many as were taken already: how many it will be.
+        func settle(_ n: Int) -> Int {
+            lock.withLock {
+                left = min(left, max(0, n - total))
+                return max(n, total)
             }
         }
 
@@ -1001,13 +1116,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
             do {
                 let frame = try camera.copyFrame(pb, sb: sb, camera: .main, time: t)
-                let n = lock.withLock { () -> Int in
+                lock.withLock {
                     taken.append((frame, stated, shown, passed))
                     left -= 1
                     total += 1
-                    return total
                 }
-                onTaken(n)
                 came.signal()
             } catch {
                 lock.withLock { problems.append("a frame could not be kept: \((error as NSError).localizedDescription)") }
@@ -1102,7 +1215,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         _ = try ensureLive()
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
-        let run = SeriesRun { _ in }
+        let run = SeriesRun()
         lock.withLock { seriesRun = run }
         defer { lock.withLock { seriesRun = nil } }
         try ask(run, now)
@@ -1222,6 +1335,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let live = try ensureLive()
         if triple != nil { return try takeSequence(into: folder, date: date, live: live) }
         if !lensesAfter.isEmpty { return try takeSwapping(into: folder, date: date, live: live) }
+        if lit { return try takeLit(into: folder, date: date, live: live) }
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
@@ -1252,7 +1366,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         shotNotes += p.failures
         if depthWay == .after {
             let after = depthAloneAndBack()
-            p.depth = after.depth
+            p.depth = p.frames[.main].map { turned(after.depth, since: $0.camera) } ?? after.depth
+            if let d = p.depth { shotNotes.append(Self.turnNote(d)) }
             shotNotes += after.notes
         }
         var frames = cameras.compactMap { p.frames[$0] }
@@ -1261,23 +1376,62 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let mainTime = frames.first { $0.camera.name == CaptureCamera.main.rawValue }?.camera.time ?? now
         let spread = frames.map { abs($0.camera.time - mainTime) }.max() ?? 0
         let together: Shot.Together = spread <= 0.001 ? .synchronised : .nearest
-        shotNotes.append(String(format: "the main camera's frame %.0f ms after the shutter", (mainTime - now) * 1000))
+        shotNotes.append(String(format: "the %@ camera's frame %.0f ms after the shutter", options.lens.label, (mainTime - now) * 1000))
         if frames.count > 1 { shotNotes.append(String(format: "frames within %.1f ms of the main camera's", spread * 1000)) }
         if let d = p.depth { shotNotes.append(String(format: "depth %.0f ms from the main camera's frame", (d.time - mainTime) * 1000)) }
         shotNotes.append("thermal state: \(Phone.thermal)")
+        // One lens alone in the main camera's place: the file is that lens's.
+        if options.lens != .main { for i in frames.indices { frames[i].camera = named(frames[i].camera) } }
         return try ShotWriter.write(frames, depth: p.depth, into: folder, date: date, orientation: orientation, together: together,
-                                    notes: shotNotes, model: Self.model)
+                                    notes: shotNotes, model: Self.model, refine: refineDepth)
+    }
+
+    private func watchTurns() {
+        motion.watch { [weak self] time, quaternion, gravity, rate in
+            self?.lock.withLock { self?.turns.add(time: time, quaternion: quaternion, gravity: gravity, rate: rate) }
+        }
+        motion.start()
+    }
+
+    /// `depth` with how the phone turned from `frame`'s moment to its own, where the motion says.
+    private func turned(_ depth: ShotWriter.Depth?, since frame: Shot.Camera) -> ShotWriter.Depth? {
+        guard var depth else { return nil }
+        let two = lock.withLock { (turns.rotation(at: frame.time), turns.rotation(at: depth.time)) }
+        if let a = two.0, let b = two.1 { depth.turned = (b * a.transposed).m }
+        return depth
+    }
+
+    /// How far that is, for the shot's notes.
+    private static func turnNote(_ depth: ShotWriter.Depth) -> String {
+        guard let m = depth.turned else { return "depth: the phone's motion does not say how it turned before the map" }
+        return String(format: "depth: the phone turned %.2f° before the map, turned back", acos(max(-1, min(1, (m[0] + m[4] + m[8] - 1) / 2))) * 180 / .pi)
+    }
+
+    /// The one lens opened in the main camera's place: its frames under its name, with where it sits against the main one.
+    private func named(_ camera: Shot.Camera) -> Shot.Camera {
+        guard options.lens != .main else { return camera }
+        var c = camera
+        c.name = options.lens.rawValue
+        if let main = AVCaptureDevice.default(CaptureCamera.main.deviceType, for: .video, position: .back), let own = devices[.main] {
+            c.fromMain = Self.place(from: main, to: own)
+        }
+        return c
+    }
+
+    /// Where a camera sits against another: row-major 3 × 4, rotation then translation in millimetres.
+    private static func place(from a: AVCaptureDevice, to b: AVCaptureDevice) -> [Double]? {
+        guard let data = AVCaptureDevice.extrinsicMatrix(from: a, to: b), data.count >= MemoryLayout<matrix_float4x3>.size else { return nil }
+        let m = data.withUnsafeBytes { $0.loadUnaligned(as: matrix_float4x3.self) }
+        let cols = [m.columns.0, m.columns.1, m.columns.2, m.columns.3]
+        return (0..<3).flatMap { r in cols.map { Double($0[r]) } }
     }
 
     /// Where each lens sits against the main one (`AVCaptureDevice.extrinsicMatrix`), into each frame's camera.
     private func placeAgainstMain(_ frames: inout [ShotWriter.Frame]) {
         guard let main = physical[.main] else { return }
         for i in frames.indices where frames[i].camera.name != CaptureCamera.main.rawValue {
-            guard let c = CaptureCamera(rawValue: frames[i].camera.name), let dev = physical[c],
-                  let data = AVCaptureDevice.extrinsicMatrix(from: main, to: dev), data.count >= MemoryLayout<matrix_float4x3>.size else { continue }
-            let m = data.withUnsafeBytes { $0.loadUnaligned(as: matrix_float4x3.self) }
-            let cols = [m.columns.0, m.columns.1, m.columns.2, m.columns.3]
-            frames[i].camera.fromMain = (0..<3).flatMap { r in cols.map { Double($0[r]) } }
+            guard let c = CaptureCamera(rawValue: frames[i].camera.name), let dev = physical[c], let place = Self.place(from: main, to: dev) else { continue }
+            frames[i].camera.fromMain = place
         }
     }
 
@@ -1501,7 +1655,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var depth: ShotWriter.Depth?
         if depthWay == .after {
             let after = depthAloneAndBack()
-            depth = after.depth
+            depth = frames.first { $0.camera.name == CaptureCamera.main.rawValue }.map { turned(after.depth, since: $0.camera) } ?? after.depth
+            if let d = depth { shotNotes.append(Self.turnNote(d)) }
             shotNotes += after.notes
         }
         placeAgainstMain(&frames)
@@ -1515,7 +1670,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let isMain = { (f: ShotWriter.Frame) in f.camera.name == CaptureCamera.main.rawValue }
         frames = frames.filter(isMain) + frames.filter { !isMain($0) }
         return try ShotWriter.write(frames, depth: depth, into: folder, date: date, orientation: orientation,
-                                    together: spread <= 0.001 ? .synchronised : .nearest, notes: shotNotes, model: Self.model)
+                                    together: spread <= 0.001 ? .synchronised : .nearest, notes: shotNotes, model: Self.model,
+                                    refine: refineDepth)
     }
 
     /// The phone's model, as the system names it ("iPhone18,1").
@@ -1527,6 +1683,100 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }()
 
     /// TIFF's orientation for a picture the sensor reads that must turn `rotation` degrees clockwise to stand upright.
+    /// One photo with the flash, and the camera back as it was: the photo output in the frames' place, in the running
+    /// session, as the LiDAR camera takes the camera's for the depth (`depthSwappedIn`).
+    private func flashSwappedIn() -> (taken: Result<FlashPhoto.Taken, Error>, notes: [String]) {
+        guard session.isRunning, videoOutputs.count == 1, let video = videoOutputs.first, let camera = devices[.main] else {
+            return (.failure(err("The flash needs the camera running")), [])
+        }
+        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+        lock.withLock { reviving = true }
+        let began = clock(), kept = CameraFormat(camera), flash = FlashPhoto()
+        session.beginConfiguration()
+        session.removeOutput(video)
+        let fits = session.canAddOutput(flash.output)
+        if fits { session.addOutput(flash.output) }
+        if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
+        session.commitConfiguration()
+        // No RAW photo of a zoomed picture, nor any photo in Apple Log.
+        if (try? camera.lockForConfiguration()) != nil {
+            if camera.videoZoomFactor != 1 { camera.videoZoomFactor = 1 }
+            if [.appleLog, .appleLog2].contains(camera.activeColorSpace), camera.activeFormat.supportedColorSpaces.contains(.P3_D65) { camera.activeColorSpace = .P3_D65 }
+            camera.unlockForConfiguration()
+        }
+        let taken = Result { () throws -> FlashPhoto.Taken in
+            guard fits, ![.appleLog, .appleLog2].contains(camera.activeColorSpace) else { throw err("The camera refuses a photo with the flash") }
+            try flash.prepare()
+            refocus()
+            // The camera meters and focuses again in its photo format: what the flash is weighed against.
+            Thread.sleep(forTimeInterval: 0.2)
+            while clock() - began < 1.2, camera.isAdjustingExposure || camera.isAdjustingFocus { Thread.sleep(forTimeInterval: 0.02) }
+            return try flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
+        }
+        var said = flash.found.isEmpty ? [] : [flash.found]
+
+        session.beginConfiguration()
+        if session.outputs.contains(flash.output) { session.removeOutput(flash.output) }
+        session.sessionPreset = .inputPriority
+        let writes = session.canAddOutput(video)
+        if writes { session.addOutput(video) }
+        kept.restore()
+        session.commitConfiguration()
+        if let conn = video.connection(with: .video) {
+            if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
+            if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
+        }
+        var back = false
+        do {
+            guard writes else { throw err("the session refuses its frames back") }
+            try rawFrames()
+            let before = lock.withLock { frameCount }, put = clock()
+            while !back, clock() - put < 1.5 {
+                back = lock.withLock { frameCount } > before
+                if !back { Thread.sleep(forTimeInterval: 0.01) }
+            }
+            said.append(String(format: back ? "after the flash: frames again %.0f ms after they left" : "after the flash: no frame in 1.5 s", (clock() - began) * 1000))
+        } catch {
+            said.append("after the flash: \((error as NSError).localizedDescription)")
+        }
+        if back {
+            lock.withLock { reviving = false }
+        } else {
+            session.stopRunning()
+            kept.restore()
+            do { try rawFrames() } catch { said.append("after the flash: \((error as NSError).localizedDescription)") }
+            said.append("after the flash: " + bringBack(why: "after the flash").note)
+        }
+        for line in said { say("photo: " + line) }
+        return (taken, said)
+    }
+
+    /// `take` with the flash: iOS's own RAW of the lens, and `shot.json`.
+    private func takeLit(into folder: URL, date: Date, live: [String]) throws -> Shot {
+        let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        let swapped = flashSwappedIn()
+        let lit = try swapped.taken.get()
+        var camera = Shot.Camera(name: CaptureCamera.main.rawValue, file: "", width: lit.width, height: lit.height, time: lit.time)
+        camera.exposureSeconds = (lit.exif[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue
+        camera.iso = (lit.exif[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue
+        camera.focalLength = (lit.exif[kCGImagePropertyExifFocalLength as String] as? NSNumber)?.doubleValue
+        camera.focalLength35 = (lit.exif[kCGImagePropertyExifFocalLenIn35mmFilm as String] as? NSNumber)?.doubleValue
+        if options.lens != .main { camera = named(camera) }
+        camera.file = Shot.fileName(camera.name, takenAt: date)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try lit.dng.write(to: folder.appendingPathComponent(camera.file), options: .atomic)
+        var shot = Shot(taken: ISO8601DateFormatter().string(from: date), together: .single, cameras: [camera])
+        shot.notes = notes + setup + live + swapped.notes
+            + [lit.fired ? "with the flash" : "the flash did not fire", String(format: "the photo %.0f ms after the shutter", (lit.time - now) * 1000)]
+        if let own = DNGFile.ownExposure(lit.dng) {
+            shot.notes.append(String(format: "opens at the %.2f stops it states", own))
+        } else {
+            shot.notes.append("the file is not marked as ours, or states no exposure: it opens at the editor's own")
+        }
+        try shot.write(folder)
+        return shot
+    }
+
     public static func tiffOrientation(rotation: Int) -> UInt16 {
         switch ((rotation % 360) + 360) % 360 {
         case 90: 6

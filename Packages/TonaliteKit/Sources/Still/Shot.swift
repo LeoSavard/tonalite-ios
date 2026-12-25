@@ -74,6 +74,13 @@ public struct Shot: Codable, Equatable, Sendable {
         public var referenceHeight: Int?
         /// How sure the scanner was: the shares of the map at high, medium and low confidence.
         public var confidence: [Double]?
+        /// How the phone turned from the frame's moment to the map's (row-major 3 × 3, the main camera's axes); the map in
+        /// the DNG is turned back by it.
+        public var turned: [Double]?
+        /// The scanner's own reading, a file beside the DNG: `width` × `height` metres as it saw them, not turned nor
+        /// moved to the lens, row by row from the top left, IEEE half floats, little-endian; 0 where nothing came back,
+        /// which the DNG's map, estimated there, does not tell. (In a shot since 2026-12-25.)
+        public var reading: String?
 
         public init(file: String, width: Int, height: Int, time: Double) {
             (self.file, self.width, self.height, self.time) = (file, width, height, time)
@@ -119,6 +126,11 @@ public struct Shot: Codable, Equatable, Sendable {
     /// A bracket's or a burst's frame, counted from 1: `20261213-101530-main-3.dng`.
     public static func fileName(_ camera: String, frame: Int, takenAt date: Date, timeZone: TimeZone = .current) -> String {
         stamp(date, timeZone: timeZone) + "-\(camera)-\(frame).dng"
+    }
+
+    /// The scanner's own reading (`Depth.reading`): `20261213-101530-lidar.f16`.
+    public static func readingName(takenAt date: Date, timeZone: TimeZone = .current) -> String {
+        stamp(date, timeZone: timeZone) + "-lidar.f16"
     }
 
     /// A merge of a shot's frames, in the shot's folder: `merged_` and the folder's name, which says what it is and

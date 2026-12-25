@@ -29,33 +29,33 @@ struct ViewSheet: View {
                         .chip(pressed: model.peaking)
                         .accessibilityHint("What is in focus, marked in yellow over the photo")
                         .accessibilityAddTraits(model.peaking ? .isSelected : [])
-                        .accessibilityIdentifier("view.peaking")
+                        .identified("view.peaking")
                     if model.peaking && model.hasSubjectMask {
                         Button("Subject") { model.peakSubject.toggle() }
                             .chip(pressed: model.peakSubject)
                             .accessibilityHint("Peak only on the subject: is the subject sharp?")
                             .accessibilityAddTraits(model.peakSubject ? .isSelected : [])
-                            .accessibilityIdentifier("view.peaking.subject")
+                            .identified("view.peaking.subject")
                     }
                 }
                 Button("Split") { model.split.toggle() }
                     .chip(pressed: model.split)
                     .accessibilityHint("The compared version left of a line you can drag, the edit right of it")
                     .accessibilityAddTraits(model.split ? .isSelected : [])
-                    .accessibilityIdentifier("view.split")
+                    .identified("view.split")
                 if !model.isDeveloped {
                     Button("Camera's rendering") { model.showCamera.toggle() }
                         .chip(pressed: model.showCamera)
                         .accessibilityHint("The camera's own rendering beside the edit")
                         .accessibilityAddTraits(model.showCamera ? .isSelected : [])
-                        .accessibilityIdentifier("view.camera")
+                        .identified("view.camera")
                 }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Viewing aids")
             if model.peaking && model.focusMeasuring {
                 Text("Measuring the focus…").font(.caption).foregroundStyle(Color.fg2)
-                    .accessibilityIdentifier("view.peaking.measuring")
+                    .identified("view.peaking.measuring")
             }
             Wrap {
                 Text("Compared with").font(.subheadline).foregroundStyle(Color.fg2)
@@ -72,7 +72,7 @@ struct ViewSheet: View {
                     Text(model.comparedName).lineLimit(1)
                 }
                 .chip()
-                .accessibilityIdentifier("view.compared")
+                .identified("view.compared")
             }
             Text("Press and hold the photo to see the version compared; the split shows it beside the edit.")
                 .font(.caption).foregroundStyle(Color.fg2)

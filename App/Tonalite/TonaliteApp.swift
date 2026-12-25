@@ -34,9 +34,15 @@ struct TonaliteApp: App {
         // The camera opens on a photo, not on the panorama it was left in, after the app starts again (the owner,
         // 2026-12-24). Turned on, Panorama stays on until then.
         UserDefaults.standard.removeObject(forKey: PanoramaOptions.onKey)
+        // And with the main lens, as Apple's camera opens.
+        UserDefaults.standard.removeObject(forKey: PhotoOptions.lensKey)
         // Black and white's spectra, fitted once in the background, so the first photo turned black and white
         // doesn't wait for them.
         Task.detached(priority: .utility) { Spectral.prepare() }
+        // How the panoramas merged before their files said it lie around the camera, noted while their folders are
+        // there (FileSurround.swift).
+        let shots = Storage.shared.folders("Shots")
+        Task.detached(priority: .utility) { FileSurround.noteMerges(in: shots) }
         // A film's sound plays with the ring switch on silent, as in Photos: without a word here iOS takes the app's
         // sound for a game's and the switch mutes every clip and timeline (the owner heard none, 2026-12-18). Nothing
         // sounds, and no music stops, until something plays. The camera sets its own while it records.

@@ -30,12 +30,12 @@ struct VideosPage: View {
                 HStack(spacing: 8) {
                     NavigationLink(value: HomePage.takes) { buttonLabel("Takes", systemImage: "film.stack", filled: true) }
                         .buttonStyle(.plain)
-                        .accessibilityIdentifier("home.takes")
+                        .identified("home.takes")
                     Button { newName = "New timeline"; naming = true } label: {
                         buttonLabel("New timeline", systemImage: "plus.rectangle.on.rectangle", filled: true)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("videos.newTimeline")
+                    .identified("videos.newTimeline")
                 }
                 .padding(.top, 16)
                 // Your server's clips, when it lets this phone in (ServerVideos.swift: library mode).
@@ -45,13 +45,13 @@ struct VideosPage: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Your server’s videos, to open and edit on their previews")
-                    .accessibilityIdentifier("videos.server")
+                    .identified("videos.server")
                     .padding(.top, 8)
                 } else if server.videoLibraryNeedsGrant {
                     Text("Your server has videos to edit from here: turn Library on for this iPhone in the server’s Settings → Devices.")
                         .font(.footnote).foregroundStyle(Color.fg2)
                         .padding(.top, 8)
-                        .accessibilityIdentifier("videos.server.grant")
+                        .identified("videos.server.grant")
                 }
                 timelines
                 clips
@@ -123,7 +123,7 @@ struct VideosPage: View {
                                 .contextMenu {
                                     Button("Delete the timeline", systemImage: "trash", role: .destructive) { deleting = p }
                                 }
-                                .accessibilityIdentifier("videos.timeline.\(i)")
+                                .identified("videos.timeline.\(i)")
                                 .accessibilityAction(named: "Delete the timeline") { deleting = p }
                         }
                     }
@@ -181,7 +181,7 @@ struct VideosPage: View {
                             NavigationLink(value: HomePage.clip(clip.key)) { clipCard(clip) }
                                 .buttonStyle(.plain)
                                 .contextMenu { importedMenu(clip) }
-                                .accessibilityIdentifier("videos.clip.\(i)")
+                                .identified("videos.clip.\(i)")
                         }
                     }
                 }

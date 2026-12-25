@@ -15,7 +15,8 @@ public struct DNGDepth: Equatable, Sendable {
     public var metres: [Float]
 
     /// Nil where `file` is no DNG, carries no depth map, or one in a form this does not read.
-    public init?(_ file: Data) {
+    /// `asStored`: its rows and columns as the file has them, the sensor's, not turned.
+    public init?(_ file: Data, asStored: Bool = false) {
         guard let t = try? TIFFReader(file), let main = try? t.directory(at: t.first), main.fields[50706] != nil,
               let d = t.directories().first(where: { t.integer($0, 254) == 8 && t.integer($0, 262) == 51177 }),
               let w = t.integer(d, 256), let h = t.integer(d, 257), (1...16384).contains(w), (1...16384).contains(h),
@@ -41,11 +42,11 @@ public struct DNGDepth: Equatable, Sendable {
             return true
         }
         guard whole else { return nil }
-        (width, height, metres) = Self.upright(out, w, h, orientation: t.integer(main, 274) ?? 1)
+        (width, height, metres) = Self.upright(out, w, h, orientation: asStored ? 1 : t.integer(main, 274) ?? 1)
     }
 
     /// TIFF 6.0's Orientation (tag 274): 1 as it is, 2 to 4 mirrored or turned half, 5 to 8 with its sides changed.
-    static func upright(_ v: [Float], _ w: Int, _ h: Int, orientation: Int) -> (Int, Int, [Float]) {
+    public static func upright(_ v: [Float], _ w: Int, _ h: Int, orientation: Int) -> (Int, Int, [Float]) {
         guard (2...8).contains(orientation) else { return (w, h, v) }
         let (ow, oh) = orientation >= 5 ? (h, w) : (w, h)
         var out = [Float](repeating: 0, count: v.count)

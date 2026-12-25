@@ -43,7 +43,7 @@ struct StocksHelp: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
         }
-        .accessibilityIdentifier("help.stocks")
+        .identified("help.stocks")
     }
 
     private func part<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {

@@ -838,7 +838,7 @@ struct PanoramaMap: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Where the frames were taken")
         .accessibilityValue("\(frames.count) frame\(frames.count == 1 ? "" : "s")" + (holes.isEmpty ? "" : ", \(holes.count) left out between them"))
-        .accessibilityIdentifier("panorama.map")
+        .identified("panorama.map")
     }
 }
 

@@ -375,26 +375,33 @@ final class Crawler {
                     singleAgain(at)
                     tapIfThere(app.buttons["camera.close"])
                 }
+                // With Three cameras lit there is no Mode to choose.
+                let three = app.buttons["photo.threeCameras"]
+                if three.waitForExistence(timeout: 5), three.isSelected { three.tap() }
                 guard chip.waitForExistence(timeout: 5) else { return problem(at, "missing", "no “photo.series” chip in photo mode") }
+                let withDepth = app.buttons["photo.depth"].isSelected
                 guard tap("photo.series", at: at) else { return }
                 look(at + ", its menu")
                 guard app.buttons[value].waitForExistence(timeout: 3) else { return problem(at, "missing", "the menu has no “\(value)”") }
                 if !app.buttons[value].isSelected, !tap(value, at: at) { return }
-                // Lit, the chip says which; the menu is closed; Three cameras and Depth are there, unlit.
-                if !waitUntil(3, { chip.isSelected && chip.label.hasPrefix("The shutter takes ") && !app.buttons[value].exists }) {
+                // Lit, the chip says which; the menu is closed; Three cameras is there, unlit; Depth is as it was.
+                if !waitUntil(3, { chip.isSelected && chip.label == "Mode " + title && !app.buttons[value].exists }) {
                     problem(at, "chip", "“\(title)” chosen: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit")"
                             + (app.buttons[value].exists ? ", its menu still open" : ""))
                 }
-                if !app.buttons["photo.threeCameras"].exists || app.buttons["photo.threeCameras"].isSelected || app.buttons["photo.depth"].isSelected {
-                    problem(at, "chips", "beside a \(what), Three cameras is away, or it or Depth is lit")
+                if !app.buttons["photo.threeCameras"].exists || app.buttons["photo.threeCameras"].isSelected || app.buttons["photo.depth"].isSelected != withDepth {
+                    problem(at, "chips", "beside a \(what), Three cameras is away or lit, or Depth is not as it was")
                 }
-                // The camera is opened again as the main one alone: the stand-in's line names neither.
-                if !app.staticTexts["Stand-in camera: a made-up chart"].waitForExistence(timeout: 3) {
+                // The camera is opened again as the main one alone: the stand-in's line does not name three.
+                let runs = "Stand-in camera: a made-up chart" + (withDepth ? ", with depth" : "")
+                if !waitUntil(3, { app.buttons["photo.info"].value as? String == runs }) {
                     problem(at, "camera", "with a \(what) lit, the camera is not the main one alone")
                 }
                 look(at)
+                let last = app.buttons["photo.last"], before = last.exists
                 guard tap("camera.shutter", at: at) else { return }
-                let last = app.buttons["photo.last"]
+                // The last shot of the mode before is there until this one's frames have come.
+                if before { _ = waitUntil(20, { last.label != "Open the merged photo" }) }
                 if !waitUntil(180, { last.exists && last.label == "Open the merged photo" }) {
                     return problem(at, "merge", "no merge of the \(what) within 180 s" + (app.staticTexts.matching(
                         NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists ? ": it failed"
@@ -402,7 +409,7 @@ final class Crawler {
                 }
                 look(at + ", merged")
                 last.tap()
-                guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+                guard app.buttons["Back to the camera"].waitForExistence(timeout: 20) else {
                     return problem(at, "edit", "the merge did not open in the editor")
                 }
                 let histogram = app.descendants(matching: .any)["histogram"]
@@ -411,12 +418,9 @@ final class Crawler {
                             ? "Can’t open this photo" : "no picture within 30 s")
                 }
                 look("A \(what) in the editor", audit: false)
-                tap("Back to Tonalité", at: "A \(what) in the editor")
-                // Back on Home: the camera again, for a single photo as before.
-                if button.waitForExistence(timeout: 5) {
-                    button.press(forDuration: 1.0)
-                    tap("camera.mode.photo", at: at)
-                }
+                // Back is the camera, in the mode it was left in (the owner, 2026-12-25).
+                tap("Back to the camera", at: "A \(what) in the editor")
+                if !waitUntil(10, { chip.exists && chip.label == "Mode " + title }) { problem(at, "navigation", "Back from the editor was not the camera as it was left") }
             }
         }
         seriesBesideALongExposure()
@@ -455,12 +459,12 @@ final class Crawler {
             while !within(), row.exists, swipes < 6 { row.swipeLeft(velocity: .slow); swipes += 1 }
             guard within() else { return problem(at, "missing", "the Shutter menu's 30 s cannot be reached: at \(long.frame) in \(row.frame)") }
             press(long)
-            if !waitUntil(3, { !chip.isSelected && chip.label == "The shutter takes a single photo" && shutter.label == "Shutter 30 s" }) {
+            if !waitUntil(3, { !chip.isSelected && chip.label == "Mode Single" && shutter.label == "Shutter 30 s" }) {
                 problem(at, "long", "HDR lit, then a shutter of 30 s: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit"), beside “\(shutter.label)”")
             }
             // Burst lit over the long shutter: the shutter is the camera's own again.
             guard tap("photo.series", at: at), tap("photo.burst", at: at) else { return }
-            if !waitUntil(3, { chip.isSelected && chip.label.hasPrefix("The shutter takes a burst") && shutter.label == "Shutter auto" }) {
+            if !waitUntil(3, { chip.isSelected && chip.label == "Mode Burst" && shutter.label == "Shutter auto" }) {
                 problem(at, "long", "a shutter of 30 s, then Burst lit: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit"), beside “\(shutter.label)”")
             }
         }
@@ -471,11 +475,7 @@ final class Crawler {
         let chip = app.buttons["photo.series"]
         guard chip.exists, chip.isSelected else { return }
         if !app.buttons["photo.hdr"].exists, !tap("photo.series", at: at) { return }
-        for id in ["photo.hdr", "photo.burst"] where app.buttons[id].waitForExistence(timeout: 2) && app.buttons[id].isSelected {
-            tap(id, at: at)
-        }
-        // Nothing was lit: the menu is still open.
-        if app.buttons["photo.hdr"].exists { tap("photo.series", at: at) }
+        if app.buttons["photo.single"].waitForExistence(timeout: 2) { tap("photo.single", at: at) }
     }
 
     /// The camera (docs/ONE-APP.md, step 6): Settings → Camera, the camera button in both modes, Takes, and Videos: a
@@ -522,7 +522,7 @@ final class Crawler {
             look("Camera, photo, taken")
             if !wasOn { tap("photo.threeCameras", at: "Camera, photo") }
             last.tap()
-            guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+            guard app.buttons["Back to the camera"].waitForExistence(timeout: 20) else {
                 return problem("Camera, photo", "edit", "the shot did not open in the editor")
             }
             let histogram = app.descendants(matching: .any)["histogram"]
@@ -531,7 +531,9 @@ final class Crawler {
                         ? "Can’t open this photo" : "no picture within 30 s")
             }
             look("A shot in the editor", audit: false)
-            tap("Back to Tonalité", at: "A shot in the editor")
+            tap("Back to the camera", at: "A shot in the editor")
+            if !app.buttons["camera.shutter"].waitForExistence(timeout: 10) { problem("Camera, photo", "navigation", "Back from the editor was not the camera") }
+            tap("camera.close", at: "Camera, photo")
             if !button.waitForExistence(timeout: 5) { problem("Camera, photo", "navigation", "Home did not come back") }
         }
         step("Camera, panorama") {
@@ -577,7 +579,7 @@ final class Crawler {
             if failed.exists { return problem("Camera, panorama", "merge", "it failed: \(failed.label)") }
             look("Camera, panorama, merged", audit: false)
             edit.tap()
-            guard app.buttons["Back to Tonalité"].waitForExistence(timeout: 20) else {
+            guard app.buttons["Back to the camera"].waitForExistence(timeout: 20) else {
                 return problem("Camera, panorama", "edit", "the merge did not open in the editor")
             }
             let histogram = app.descendants(matching: .any)["histogram"]
@@ -586,12 +588,9 @@ final class Crawler {
                         ? "Can’t open this photo" : "no picture within 30 s")
             }
             look("A panorama in the editor", audit: false)
-            tap("Back to Tonalité", at: "A panorama in the editor")
-            // Back on Home: the camera again, to turn panorama off.
-            if button.waitForExistence(timeout: 5) {
-                button.press(forDuration: 1.0)
-                tap("camera.mode.photo", at: "Camera, panorama")
-            }
+            // Back is the camera, where panorama is turned off.
+            tap("Back to the camera", at: "A panorama in the editor")
+            if !app.buttons["photo.panorama"].waitForExistence(timeout: 10) { problem("Camera, panorama", "navigation", "Back from the editor was not the camera") }
         }
         series()
         let standIn = !(ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"] ?? "").isEmpty

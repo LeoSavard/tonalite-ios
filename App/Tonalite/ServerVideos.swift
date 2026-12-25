@@ -352,7 +352,7 @@ struct ServerVideoBrowser: View {
         NavigationStack {
             List {
                 if let failure {
-                    Text(failure).foregroundStyle(Color.warning).accessibilityIdentifier("server.videos.failure")
+                    Text(failure).foregroundStyle(Color.warning).identified("server.videos.failure")
                 }
                 if !roots.isEmpty, search.isEmpty, asked.isEmpty {
                     Section("Folders") {
@@ -360,7 +360,7 @@ struct ServerVideoBrowser: View {
                             NavigationLink(value: ServerBrowser.Place(root: root, dir: "")) {
                                 Label(root.name, systemImage: "folder")
                             }
-                            .accessibilityIdentifier("server.videos.root.\(root.name)")
+                            .identified("server.videos.root.\(root.name)")
                         }
                     }
                 }
@@ -375,7 +375,7 @@ struct ServerVideoBrowser: View {
                         }
                         ForEach(Array(clips.enumerated()), id: \.element.id) { i, clip in
                             ServerClipRow(clip: clip, opener: opener, client: client) { open(clip) }
-                                .accessibilityIdentifier("server.videos.clip.\(i)")
+                                .identified("server.videos.clip.\(i)")
                                 .onAppear { if i == clips.count - 1, clips.count < total { Task { await more() } } }
                         }
                         if loadingMore { ProgressView().accessibilityLabel("Asking your server for more") }
@@ -468,7 +468,7 @@ struct ServerVideoBrowser: View {
             .buttonStyle(ControlButtonStyle(tone: .panel, pressed: chosen != nil, chip: true))
             .accessibilityLabel(chosen.map { "\(label): \($0)" } ?? label)
             .accessibilityAddTraits(chosen != nil ? .isSelected : [])
-            .accessibilityIdentifier("server.videos.tag.\(id)")
+            .identified("server.videos.tag.\(id)")
         }
     }
 
@@ -550,12 +550,12 @@ struct ServerVideoFolderView: View {
                         Label(folder.name, systemImage: folder.take ? "film.stack" : "folder").lineLimit(1).truncationMode(.middle)
                     }
                     .accessibilityLabel(folder.take ? "\(folder.name), a take" : folder.name)
-                    .accessibilityIdentifier("server.videos.folder.\(folder.name)")
+                    .identified("server.videos.folder.\(folder.name)")
                 }
                 ForEach(listing.films) { film in
                     if let clip = film.clip {
                         ServerClipRow(clip: clip, opener: opener, client: client) { open(clip) }
-                            .accessibilityIdentifier("server.videos.film.\(film.name)")
+                            .identified("server.videos.film.\(film.name)")
                     } else {
                         HStack(spacing: 12) {
                             Image(systemName: film.unreadable ? "exclamationmark.triangle" : "film").foregroundStyle(Color.fg2).frame(width: 96)

@@ -29,7 +29,7 @@ final class LookToolsCrawl: XCTestCase {
         XCTAssertTrue(light.waitForExistence(timeout: 5), "no section chooser")
         XCTAssertTrue(light.isSelected || app.buttons["look.section.wb"].exists, "the chooser has no sections")
         // Copy White balance and Light only.
-        for s in ["lens", "geometry", "wb", "grading", "light", "film", "curve", "rendering", "color", "detail", "masks"] {
+        for s in ["lens", "geometry", "wb", "grading", "light", "film", "channels", "curve", "rendering", "color", "detail", "masks"] {
             let b = app.buttons["look.section.\(s)"]
             if b.isSelected != (s == "wb" || s == "light") { b.tap() }
         }

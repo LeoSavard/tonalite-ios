@@ -8,7 +8,7 @@
 import Foundation
 
 public enum EditSection: String, CaseIterable, Codable, Sendable {
-    case lens, geometry, wb, grading, light, film, curve, rendering, depth, color, detail, masks
+    case lens, geometry, wb, grading, light, film, channels, curve, rendering, depth, color, detail, masks
 
     public var label: String {
         switch self {
@@ -18,6 +18,7 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
         case .grading: "Colour grading"
         case .light: "Light"
         case .film: "Black & white, film, grain"
+        case .channels: "Channels"
         case .curve: "Curve"
         case .rendering: "Tone rendering"
         case .depth: "Depth"
@@ -38,7 +39,9 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.lens = source.lens
             target.defringe = source.defringe
         case .geometry:
-            target.geometry = source.geometry
+            // A pane is held before one panorama, and a crop made through it is of what it shows: neither means
+            // anything on another photo, which keeps its own.
+            if source.geometry?.pane == nil, target.geometry?.pane == nil { target.geometry = source.geometry }
         case .wb:
             target.whiteBalance = source.whiteBalance
             // Apple's ProRAW tone map is the phone's camera profile, which the web keeps with the white balance.
@@ -64,6 +67,8 @@ public enum EditSection: String, CaseIterable, Codable, Sendable {
             target.grain = source.grain
             // A roll's base and contrast are the same frame to frame.
             target.negative = source.negative
+        case .channels:
+            target.channels = source.channels
         case .curve:
             target.curve = source.curve
         case .rendering:

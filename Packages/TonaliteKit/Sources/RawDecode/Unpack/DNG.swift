@@ -29,7 +29,7 @@ import Foundation
 public struct UnpackedRaw: Sendable {
     public var mosaic: RawMosaic
     /// The camera's colour as the server builds it for this file. No baseline exposure: the server gives none to a
-    /// file its mosaic path reads, and uses its stand-in.
+    /// file its mosaic path reads, and uses its stand-in; but a photo of Tonalité's own camera has the one it states.
     public var camera: CameraColor
     public var make: String
     public var model: String
@@ -86,6 +86,13 @@ public enum DNGFile {
         return raws.max(by: { pixels($0) < pixels($1) })
     }
 
+    /// The camera's colour a DNG states (`cameraColour`), whatever its raw image; nil for a file that isn't one, or that
+    /// states none.
+    public static func camera(_ file: Data) -> CameraColor? {
+        guard let tiff = try? TIFFReader(file), let ifd0 = try? tiff.directory(at: tiff.first), ifd0.fields[dngVersion] != nil else { return nil }
+        return try? cameraColour(tiff, ifd0)
+    }
+
     /// Whether `unpack` reads the file, as far as its directories tell (nothing is decoded): a DNG whose raw image
     /// is a mosaic stored in a way this code has a decoder for, with the colour the develop needs.
     public static func reads(_ file: Data) -> Bool { mosaicSize(file) != nil }
@@ -115,9 +122,11 @@ public enum DNGFile {
 
     static func facts(of raw: UnpackedRaw, iso: Int?) -> RawFacts {
         let m = raw.mosaic
-        return RawFacts(
+        var facts = RawFacts(
             make: raw.make, model: raw.model, iso: iso, width: m.width, height: m.height, pattern: m.pattern, period: m.period, flip: m.flip,
             crop: m.crop, black: m.black, white: m.white, asShotMul: raw.camera.asShotMul, calibrations: raw.camera.calibrations)
+        facts.baselineExposure = raw.camera.baselineExposure
+        return facts
     }
 
     /// The photo's sensitivity: PhotographicSensitivity of the Exif IFD (Exif 3.1, CIPA DC-008-2026, 4.6.3.1.1: the
@@ -337,7 +346,22 @@ public enum DNGFile {
             throw UnpackFailure.unsupported("a DNG without an as-shot neutral")
         }
         let mul = neutral.map { 1 / $0 }
-        return CameraColor(asShotMul: [Double(mul[0]) / Double(mul[1]), 1, Double(mul[2]) / Double(mul[1])], calibrations: calibrations)
+        return CameraColor(asShotMul: [Double(mul[0]) / Double(mul[1]), 1, Double(mul[2]) / Double(mul[1])], calibrations: calibrations,
+                           baselineExposure: ownExposure(tiff, ifd0))
+    }
+
+    /// The stops a photo of Tonalité's own camera (Still's MosaicDNG, by its Software) states it wants over the sensor's
+    /// values: the gain the phone showed it with, which the preview has (the owner, 2026-12-25: "The pictures still come out
+    /// much darker than the preview"; that one stated 3.39 where the stand-in is 1.15). Nil for any other file.
+    static func ownExposure(_ tiff: TIFFReader, _ ifd0: TIFFReader.Directory) -> Double? {
+        guard tiff.text(ifd0, 305)?.hasPrefix("Tonalit") == true, let ev = tiff.numbers(ifd0, 50730)?.first, ev.isFinite, abs(ev) <= 8 else { return nil }
+        return ev
+    }
+
+    /// `ownExposure` of a file: nil for one that is no DNG of Tonalité's camera.
+    public static func ownExposure(_ file: Data) -> Double? {
+        guard let tiff = try? TIFFReader(file), let ifd0 = try? tiff.directory(at: tiff.first), ifd0.fields[50706] != nil else { return nil }
+        return ownExposure(tiff, ifd0)
     }
 
     /// The correlated colour temperature of a calibration illuminant, by its Exif LightSource code (Exif 3.1, CIPA

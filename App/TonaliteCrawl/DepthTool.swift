@@ -34,8 +34,13 @@ final class DepthTool: XCTestCase {
             guard amount.exists else { continue }
 
             XCTAssertTrue(app.descendants(matching: .any)["slider.Haze"].exists, "no Haze with a depth map")
-            XCTAssertFalse(app.buttons["depth.pick"].exists, "Tap to focus showed without a blur")
             let track = amount.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            // The blur a run before this one left on the same photo: its edit is kept.
+            if app.buttons["depth.pick"].exists {
+                track.doubleTap()
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+            }
+            XCTAssertFalse(app.buttons["depth.pick"].exists, "Tap to focus showed without a blur")
             track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: amount.frame.width * 0.3, dy: 0)))
             XCTAssertTrue(app.buttons["depth.pick"].waitForExistence(timeout: 3), "no Tap to focus once the photo blurs")
             XCTAssertTrue(app.descendants(matching: .any)["slider.Focus distance"].exists, "no Focus distance")

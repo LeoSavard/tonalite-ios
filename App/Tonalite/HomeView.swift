@@ -28,6 +28,9 @@ final class HomeNavigation {
     static let shared = HomeNavigation()
     var path: [HomePage] = []
     var camera = false
+    /// The photo open in the editor was opened from the camera, where Back returns (the owner, 2026-12-25: "pressing back
+    /// brings me to the main screen instead of the camera").
+    var backToCamera = false
 }
 
 struct HomeView: View {
@@ -82,6 +85,7 @@ struct HomeView: View {
             CameraCover(mode: $cameraMode, edit: { url in
                 navigation.camera = false
                 openFile(url)
+                navigation.backToCamera = true
             })
         }
     }
@@ -108,7 +112,7 @@ struct HomeView: View {
                         HomeNavigation.shared.path = Array(path.prefix { $0 != .timeline(id) })
                     }
                     .buttonStyle(ControlButtonStyle())
-                    .accessibilityIdentifier("gone.back")
+                    .identified("gone.back")
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
@@ -140,7 +144,7 @@ struct HomeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("home.\(title.lowercased())")
+        .identified("home.\(title.lowercased())")
     }
 }
 
@@ -165,7 +169,7 @@ struct SectionCameraButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Camera, \(mode.label.lowercased())")
         .accessibilityHint("Opens the camera in \(mode.label.lowercased()) mode")
-        .accessibilityIdentifier("\(mode == .photo ? "photos" : "videos").camera")
+        .identified("\(mode == .photo ? "photos" : "videos").camera")
         .padding(16)
     }
 }

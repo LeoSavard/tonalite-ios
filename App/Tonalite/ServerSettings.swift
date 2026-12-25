@@ -25,7 +25,7 @@ struct YourServerSection: View {
                     Text("On the server’s editor, open Settings → Devices → Connect a phone, then point this iPhone’s camera at the code. Or pair by hand:")
                     Button { pairing = true } label: { Text("Pair with a server").padding(.horizontal, 12) }
                         .controlButton(.primary)
-                        .accessibilityIdentifier("server.pair")
+                        .identified("server.pair")
                 }
             }
             .font(.subheadline)
@@ -41,20 +41,20 @@ struct YourServerSection: View {
                 .font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
             Text("This iPhone is “\(paired.name)” there.").font(.caption)
             Text(status).font(.caption).foregroundStyle(warning ? Color.warning : Color.fg2)
-                .accessibilityIdentifier("server.status")
+                .identified("server.status")
             // Which build the server runs, beside this iPhone's at the top of Settings (the owner, 2026-12-19).
             if case let .ready(caps) = server.state, let build = caps.build {
                 Text("Tonalité \(build.version) · build \(build.revision)")
                     .font(.caption.monospacedDigit()).foregroundStyle(Color.fg2)
                     .textSelection(.enabled)
-                    .accessibilityIdentifier("server.build")
+                    .identified("server.build")
             }
             if case .ready = server.state {
                 Text(server.hasLibrary
                     ? "It may open and edit the photos on the server (Photos → From your server)."
                     : "To open the server’s photos from this iPhone, allow it in the server’s Settings → Devices.")
                     .font(.caption).foregroundStyle(Color.fg2)
-                    .accessibilityIdentifier("server.library")
+                    .identified("server.library")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -79,7 +79,7 @@ struct YourServerSection: View {
             }
             .controlButton(.panel)
             .disabled(busy)
-            .accessibilityIdentifier("server.unpair")
+            .identified("server.unpair")
         }
     }
 
@@ -136,7 +136,7 @@ struct PairSheet: View {
                     }
                     field("This iPhone’s name there", text: $name, prompt: "iPhone")
                     if let error {
-                        Text(error).foregroundStyle(Color.warning).accessibilityIdentifier("pair.error")
+                        Text(error).foregroundStyle(Color.warning).identified("pair.error")
                     }
                     Button {
                         Task { await pair() }
@@ -145,7 +145,7 @@ struct PairSheet: View {
                     }
                     .controlButton(.primary)
                     .disabled(busy || (link ?? typed) == nil)
-                    .accessibilityIdentifier("pair.confirm")
+                    .identified("pair.confirm")
                 }
                 .font(.subheadline)
                 .foregroundStyle(Color.fg2)
@@ -171,7 +171,7 @@ struct PairSheet: View {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
                 .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .accessibilityIdentifier("pair.\(label)")
+                .identified("pair.\(label)")
         }
     }
 

@@ -77,6 +77,11 @@ final class EditorModel {
                 serverMasksMissing = nil
                 if modelMaskState != .making { askModelMasks() }
             }
+            // A frame says how the panorama lies: after an undo of that being set, as it was.
+            if !aroundIsSaid, let lies = recipe.geometry?.pane?.around, lies != around {
+                lie(as: lies, byHand: true)
+                keepLying()
+            }
             // An edit with lens blur or haze by distance reads the photo's depth map.
             if depthState == .notRead, usesDepth { readDepth() }
             if recipe.lut?.id != oldValue.lut?.id { loadLookTable() }
@@ -95,6 +100,8 @@ final class EditorModel {
     private(set) var savedRecipe = EditRecipe()
     /// The camera's white, as temperature and tint: what the white balance controls show until moved.
     private(set) var asShot = WhiteBalance(WhitePoint.d65)
+    /// Whether the photo is a RAW whose camera is known, so that the channels' tool can reach its photosites.
+    private(set) var knowsPhotosites = false
 
     /// A developed file (JPEG, HEIC…), not a RAW: the tone pad doesn't apply, exposure has less room.
     var isDeveloped: Bool { !(info?.isRAW ?? true) }
@@ -151,7 +158,173 @@ final class EditorModel {
     }
     /// What is shown, in pixels (the crop's output, or the whole photo): what zoom and the loupe's mark are measured
     /// against.
-    var shownSize: CGSize? { renderer?.shownSize }
+    var shownSize: CGSize? {
+        // Looking around, the view the person has turned to: asked of it, so that what is drawn over it follows.
+        if let size = pictureSize, let pane = lookPane {
+            let s = pane.pixels(size)
+            return CGSize(width: s.x, height: s.y)
+        }
+        return renderer?.shownSize
+    }
+
+    // MARK: Looking around a panorama (docs/PANORAMA.md, "Looking around"; the math is Develop's Pane)
+
+    /// How the open photo lies around the camera; nil for one that isn't a panorama, or doesn't say and hasn't been
+    /// worked out.
+    private(set) var around: Surround?
+    /// Whether its file, or its merge, says so. Otherwise it is worked out from the picture when first looked around
+    /// in, and the person can set it (CropPanel).
+    private(set) var aroundIsSaid = false
+    /// How much of it is known when it is not said: worked out with enough straight lines to go by, too few, or set.
+    enum Lying { case found, unsure, byHand }
+    private(set) var lying = Lying.found
+    /// It doesn't say, and may be a panorama: its notes say so, or its shape does.
+    private(set) var mayLie = false
+    @ObservationIgnored private var likelyFocal: Double?
+    /// Working it out (the crop panel says so).
+    private(set) var workingOut = false
+    /// Whether looking around is offered: a cylinder or a sphere, or a flat picture wide enough to look about in; and
+    /// one that may be any of these.
+    var canLook: Bool { mayLie || (around.map { $0.projection != .flat || $0.degreesAcross > 100 } ?? false) }
+
+    /// Looks around, or stops: how the photo lies is worked out first where nothing says.
+    func lookAround(_ on: Bool, atFrame: Bool = false) {
+        guard on, around == nil else {
+            looking = on
+            if on, atFrame { faceFrame() }
+            return
+        }
+        guard mayLie, !workingOut, let read = renderer?.luminance(edge: 1600), let size = info.map({ $0.pixelWidth }), size > 0 else { return }
+        workingOut = true
+        let key = photoKey, focal = likelyFocal.map { $0 * Double(read.width) / Double(size) }
+        Task {
+            let found = await Task.detached(priority: .userInitiated) {
+                SurroundFinder.find(read.lum, width: read.width, height: read.height, focal: focal)
+            }.value
+            workingOut = false
+            guard key == photoKey, around == nil else { return }
+            guard let found else {
+                notice = "This photo couldn’t be read as a panorama."
+                return
+            }
+            lie(as: found.around, byHand: false)
+            lying = found.isSure ? .found : .unsure
+            keepLying()
+            looking = true
+        }
+    }
+
+    /// How the photo lies, where nothing says.
+    private func lie(as next: Surround, byHand: Bool) {
+        around = next
+        if byHand { lying = .byHand }
+        gaze = gaze.kept(next)
+    }
+
+    /// Keeps it for the next time the photo is opened.
+    func keepLying() {
+        guard !aroundIsSaid, let around, let photoKey else { return }
+        FileSurround.remember(around, byHand: lying == .byHand, of: photoKey)
+    }
+
+    /// Set by hand: another projection, width or level; the frame goes with it, narrower where it would not fit.
+    /// Ignored where there would be no room for the frame at all.
+    func setLying(_ projection: Surround.Projection? = nil, degrees: Double? = nil, level: Double? = nil) {
+        guard !aroundIsSaid, let around else { return }
+        let next = around.changed(projection: projection, degrees: degrees, level: level)
+        guard next != around else { return }
+        if let g = recipe.geometry, let pane = g.pane {
+            guard let moved = (committed.geometry?.pane ?? pane).before(next, ratio: g.paneRatio) else { return }
+            lie(as: next, byHand: true)
+            setPane(moved)
+        } else {
+            lie(as: next, byHand: true)
+        }
+        if looking { renderer?.geometry = shownGeometry }
+    }
+    /// The canvas shows the panorama from where it was taken, the way the person has turned to: a drag looks around
+    /// and a pinch closer. A way of seeing it, no part of the edit.
+    var looking = false {
+        didSet {
+            guard looking != oldValue else { return }
+            viewport = .fit
+            if looking, !looked {
+                looked = true
+                // At the frame, or the middle of the picture.
+                if recipe.geometry?.pane != nil { faceFrame() } else if let around { gaze = Gaze().kept(around) }
+            }
+            showRecipes()
+            refine()
+        }
+    }
+    /// It has been looked around in since it was opened: looking again goes on from where that left off.
+    @ObservationIgnored private var looked = false
+    var gaze = Gaze() { didSet { if looking, gaze != oldValue { renderer?.geometry = shownGeometry } } }
+    /// The canvas's width over its height, which the view fills.
+    var lookAspect = 1.0 { didSet { if looking, lookAspect != oldValue { renderer?.geometry = shownGeometry } } }
+    /// The view, as a pane; nil when not looking around.
+    var lookPane: Pane? {
+        guard looking, let around else { return nil }
+        return gaze.pane(around, aspect: lookAspect)
+    }
+
+    /// Turns to the frame.
+    func faceFrame() {
+        guard let around, let pane = recipe.geometry?.pane else { return }
+        gaze = Gaze(yaw: pane.yaw, pitch: pane.middle, field: gaze.field).kept(around)
+    }
+
+    /// The frame the panorama is cropped with, placed in the view, as wide as three quarters of what is seen.
+    func placeFrame() {
+        guard let view = lookPane else { return }
+        let g = recipe.geometry ?? Geometry()
+        guard let pane = Pane.placed(in: view, ratio: g.paneRatio, whole: fileCrop) else { return }
+        setPane(pane)
+        commit()
+    }
+
+    /// The frame as dragged, or none: the crop the file asks for is then the photo's again.
+    func setPane(_ pane: Pane?) {
+        let g = recipe.geometry ?? Geometry()
+        recipe.geometry = Geometry.kept(g.with(pane: pane, whole: fileCrop), fileAsksForACrop: fileCrop != nil)
+    }
+
+    func removeFrame() {
+        setPane(nil)
+        commit()
+    }
+
+    /// The frame's curve: from the frame as it was before the slider moved, so that sliding back gives back what a
+    /// flatter one had no room for.
+    func setArc(_ arc: Double?) {
+        guard let g = recipe.geometry, let pane = g.pane else { return }
+        setPane((committed.geometry?.pane ?? pane).curved(arc, ratio: g.paneRatio))
+    }
+
+    /// The frame flat, which keeps every straight line straight, or curved, which keeps the panorama's own look (the
+    /// owner, 2026-12-24: "both should make it into the editor since they can both be a desired behaviour"); nil lets
+    /// its width say.
+    func shapeFrame(flat: Bool?) {
+        guard let g = recipe.geometry, let pane = g.pane else { return }
+        setPane(flat == true ? pane.flattened(ratio: g.paneRatio) : pane.curved(flat == nil ? nil : 100, ratio: g.paneRatio))
+        commit()
+    }
+
+    /// The panorama decoded larger for looking around in it, or for what a frame keeps of it: the screen's own size
+    /// is all of it, and only a part is seen. As many pixels as fill the screen with a usual view, as far as this
+    /// phone's memory goes (a picture 8192 across is some 250 MB in each texture it goes through). It stays so until
+    /// the photo is closed.
+    private func refine() {
+        guard let around, looking || recipe.geometry?.pane != nil, shownLongEdge > 0, sourceURL != nil else { return }
+        let memory = ProcessInfo.processInfo.physicalMemory
+        let most = memory > 11_000_000_000 ? 8192 : memory > 7_000_000_000 ? 6144 : 4096
+        let wanted = min(Int(Double(openedAt) * max(1, around.degreesAcross / 75)), most)
+        guard wanted > shownLongEdge else { return }
+        shownLongEdge = wanted
+        redecode()
+    }
+    /// The long edge the photo was opened at: the screen's.
+    @ObservationIgnored private var openedAt = 0
 
     // MARK: Crop and straighten (Tonalité's editor.svelte.ts, "geometry"; the math is Develop's Geometry)
 
@@ -174,7 +347,7 @@ final class EditorModel {
     /// The picture's outline in crop coordinates. Not `Geometry.frame`, whose auto crop is a search of thousands of
     /// steps: a crop drag asks for this up to twenty times a touch (the owner, 2026-12-15: a corner stuttered).
     private func quad(of g: Geometry) -> [SIMD2<Double>]? {
-        pictureSize.map { g.quad(Double($0.x) / Double(max(1, $0.y))) }
+        pictureSize.map { g.quad(g.seenAspect($0)) }
     }
 
     /// What the crop tool shows: everything the straightened picture covers, and the crop with it.
@@ -189,10 +362,18 @@ final class EditorModel {
 
     /// The geometry the canvas shows for an edit: the edit's, or in the crop tool the whole picture around its crop.
     private func displayedGeometry(_ recipe: EditRecipe) -> Geometry? {
+        if let view = lookPane {
+            var g = Geometry()
+            g.pane = view
+            return g
+        }
         let g = recipe.geometry ?? Geometry()
         if cropping && !holding && comparing == nil { return cropView(g) }
         return g.isIdentity ? nil : g
     }
+
+    /// The geometry the canvas has: the view's while looking around, else what the renderer was last given.
+    private var shownGeometry: Geometry? { looking ? displayedGeometry(recipe) : renderer?.geometry }
 
     /// The crop tool's frame on the screen, in the shown output's coordinates (left, top, right, bottom, 0…1).
     var cropOnScreen: [Double]? {
@@ -237,7 +418,9 @@ final class EditorModel {
         let was = recipe.geometry ?? Geometry()
         var next = was
         change(&next)
-        next = next.fitted(from: was, Double(size.x) / Double(max(1, size.y)))
+        // Proportions chosen are the frame's, in the scene: what it keeps of it changes, not the crop within it.
+        if let pane = next.pane, next.paneRatio > 0, abs(pane.aspect - next.paneRatio) > 1e-6 { next.pane = pane.shaped(next.paneRatio) }
+        next = next.fitted(from: was, next.seenAspect(size))
         recipe.geometry = Geometry.kept(next, fileAsksForACrop: fileCrop != nil)
     }
 
@@ -298,8 +481,9 @@ final class EditorModel {
     /// Unclamped, a point off the picture stays off it (a gradient's handle may go past the edge).
     func picturePoint(_ shown: CGPoint, clamped: Bool = true, lens: Bool = true) -> CGPoint {
         var p = SIMD2(Double(shown.x), Double(shown.y))
-        if let size = pictureSize, let g = renderer?.geometry, !g.isIdentity {
-            p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))), p)
+        if let size = pictureSize, let g = shownGeometry, !g.isIdentity {
+            // Behind a panorama there is nothing: off the picture.
+            p = g.picturePoint(p, size) ?? SIMD2(-1, -1)
         }
         if lens, let renderer { p = renderer.beforeLens(p) }
         return clamped ? CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1)) : CGPoint(x: p.x, y: p.y)
@@ -312,8 +496,9 @@ final class EditorModel {
     func shownPoint(_ picture: CGPoint, lens: Bool = true) -> CGPoint {
         var p = SIMD2(Double(picture.x), Double(picture.y))
         if lens, let renderer, let q = renderer.afterLens(p) { p = q }
-        guard let size = pictureSize, let g = renderer?.geometry, !g.isIdentity else { return CGPoint(x: p.x, y: p.y) }
-        p = Geometry.map(g.toPicture(Double(size.x) / Double(max(1, size.y))).inverse, p)
+        guard let size = pictureSize, let g = shownGeometry, !g.isIdentity else { return CGPoint(x: p.x, y: p.y) }
+        // What a view does not face is far off it.
+        p = g.shownPoint(p, size) ?? SIMD2(-100, -100)
         return CGPoint(x: p.x, y: p.y)
     }
 
@@ -1472,6 +1657,7 @@ final class EditorModel {
         loupeRenderer?.noise = nil
         loupeRenderer?.isRAW = isRAW
         loupeRenderer?.asShot = asShot
+        loupeRenderer?.sensor = renderer?.sensor
         loupeRenderer?.recipe = recipe
         loupeSource = source
         refreshLoupe()
@@ -1664,6 +1850,7 @@ final class EditorModel {
 
     func commit() {
         if recipe != committed {
+            UsageLog.shared.step("edit", Setting.summary(from: committed, to: recipe))
             undoStack.append(committed)
             redoStack.removeAll()
             committed = recipe
@@ -1673,6 +1860,7 @@ final class EditorModel {
 
     func undo() {
         guard let previous = undoStack.popLast() else { return }
+        UsageLog.shared.step("undo", Setting.summary(from: previous, to: recipe))
         redoStack.append(recipe)
         recipe = previous
         committed = previous
@@ -1681,6 +1869,7 @@ final class EditorModel {
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
+        UsageLog.shared.step("redo", Setting.summary(from: recipe, to: next))
         undoStack.append(recipe)
         recipe = next
         committed = next
@@ -2170,8 +2359,10 @@ final class EditorModel {
                 let photos = storedRecipe(session, key: id)
                 let toneMap = toneMapToOpen(key: id, photos: photos)
                 noteFirstOpen(raw: ImageDecoder.isRAW(original.url))
-                let decoded = try await Task.detached(priority: .userInitiated) {
-                    try decoder.decode(original.url, maxDimension: longEdge, toneMap: toneMap)
+                let shots = Storage.shared.folders("Shots")
+                let (decoded, around) = try await Task.detached(priority: .userInitiated) {
+                    let decoded = try decoder.decode(original.url, maxDimension: longEdge, toneMap: toneMap)
+                    return (decoded, FileSurround.read(original.url, fileName: original.filename, size: decoded.fullSize, shots: shots, key: id))
                 }.value
                 if Task.isCancelled {
                     try? FileManager.default.removeItem(at: original.url)
@@ -2183,7 +2374,8 @@ final class EditorModel {
                 self.original = original
                 self.session = session
                 show(decoded, key: id, photos: photos, fileName: original.filename, source: original.url,
-                     longEdge: longEdge, toneMap: toneMap, crop: FileCrop.asked(by: original.url, decoded: decoded.fullSize))
+                     longEdge: longEdge, toneMap: toneMap, crop: FileCrop.asked(by: original.url, decoded: decoded.fullSize),
+                     around: around)
                 RecentStore.shared.opened(id, fileName: original.filename)
             } catch is CancellationError {
                 // A newer choice replaced this one.
@@ -2299,14 +2491,16 @@ final class EditorModel {
         guard let decoder else { return }
         let toneMap = toneMapToOpen(key: key, photos: EditRecipe())
         noteFirstOpen(raw: ImageDecoder.isRAW(url))
-        let decoded = try await Task.detached(priority: .userInitiated) {
-            try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
+        let shots = Storage.shared.folders("Shots")
+        let (decoded, around) = try await Task.detached(priority: .userInitiated) {
+            let decoded = try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
+            return (decoded, FileSurround.read(url, fileName: fileName, size: decoded.fullSize, shots: shots, key: key))
         }.value
         try Task.checkCancellation()
         close()
         recentKey = recent ? key : nil
         show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap,
-             crop: FileCrop.asked(by: url, decoded: decoded.fullSize))
+             crop: FileCrop.asked(by: url, decoded: decoded.fullSize), around: around)
         if recent { RecentStore.shared.opened(key, fileName: fileName) }
     }
 
@@ -2323,13 +2517,21 @@ final class EditorModel {
     /// file). `toneMap`: whether it was decoded with its own tone map.
     private func show(
         _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL?, longEdge: Int,
-        toneMap: Bool, loupe: PhotoSource? = nil, crop: Crop? = nil
+        toneMap: Bool, loupe: PhotoSource? = nil, crop: Crop? = nil, around: FileSurround? = nil
     ) {
         renderer?.asShot = decoded.asShot
+        renderer?.sensor = decoded.camera
+        knowsPhotosites = decoded.isRAW && decoded.camera != nil
         renderer?.isRAW = decoded.isRAW
         viewport = .fit
         renderer?.image = decoded.texture
         shownLongEdge = longEdge
+        openedAt = longEdge
+        self.around = around?.around
+        aroundIsSaid = around?.isSaid ?? true
+        lying = around?.byHand == true ? .byHand : .found
+        mayLie = around?.mayLie ?? false
+        likelyFocal = around?.focal
         carriesToneMap = decoded.carriesToneMap
         decodedToneMap = toneMap
         // Before the edit is set: should it differ from the decode after all, the photo is decoded again from here.
@@ -2375,6 +2577,7 @@ final class EditorModel {
         // The kernels are made: the note is not shown again with this build.
         if firstOpenNote, ImageDecoder.kernelsReady { firstOpen.record() }
         phase = .showing
+        refine()
     }
 
     /// The note on the first open, for this build of the app (the stamp Settings shows).
@@ -3152,6 +3355,13 @@ final class EditorModel {
         forgetFocus()
         sourceURL = nil
         fileCrop = nil
+        looking = false
+        looked = false
+        gaze = Gaze()
+        around = nil
+        aroundIsSaid = true
+        mayLie = false
+        likelyFocal = nil
         loupeSource = nil
         originalTask?.cancel()
         originalTask = nil

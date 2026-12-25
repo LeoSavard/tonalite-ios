@@ -32,6 +32,9 @@ public struct RawFacts: Sendable {
     public var asShotMul: [Double]?
     /// The file's own colour, where it has one (a DNG's).
     public var calibrations: [CameraColor.Calibration]?
+    /// The stops the file wants over its values, for a photo of Tonalité's own camera (`DNGFile.ownExposure`); nil for any
+    /// other, whatever it states: those have the server's stand-in.
+    public var baselineExposure: Double?
     /// Whether the image stated above is the one to develop: a DNG's is, by its own rules. A maker's own file
     /// states its raw image and not which part of it the picture is made of: that is then an entry's to say
     /// (`CameraEntry.Frame`), and a file without one is refused.
@@ -114,8 +117,16 @@ public enum RawFile {
             period: facts.period, flip: facts.flip, crop: facts.crop)
         if let why = mosaic.unusable { throw UnpackFailure.damaged(why) }
         return UnpackedRaw(
-            mosaic: mosaic, camera: CameraColor(asShotMul: r.asShotMul, calibrations: r.calibrations), make: facts.make, model: facts.model,
+            mosaic: mosaic, camera: CameraColor(asShotMul: r.asShotMul, calibrations: r.calibrations, baselineExposure: facts.baselineExposure), make: facts.make, model: facts.model,
             origins: origins)
+    }
+
+    /// The camera's colour as the file states it, or an entry of `cameras` completes it: any DNG's, a mosaic's or linear,
+    /// and a maker's file this unpacks. Nil where it isn't known. No sample is read.
+    public static func camera(_ file: Data, cameras: CameraLibrary = .shipped) -> CameraColor? {
+        if DNGFile.isDNG(file) { return DNGFile.camera(file) }
+        guard let facts = try? unpacker(for: file)?.facts(file), let r = try? cameras.resolve(facts) else { return nil }
+        return CameraColor(asShotMul: r.asShotMul, calibrations: r.calibrations)
     }
 
     /// The size of the raw image `unpack` would read, or nil for a file it would refuse, as far as the directories

@@ -89,7 +89,7 @@ private func frame(of scene: [Float], fine: Int, w: Int, h: Int, dx: Double = 0,
 /// bits with a sensor's noise, its colours Rec. 2020's and its white balance none, so that the decode's values are
 /// the sensor's times 2 to the baseline exposure; `seconds` at ISO 100 in its EXIF.
 private func raw(_ radiance: [Float], w: Int, h: Int, tint: [Float], k: Double, seconds: Double, rng: inout Random, at date: Date = Date(),
-                 noise: (gain: Double, read: Double) = (5e-5, 1e-7)) -> MosaicDNG {
+                 noise: (gain: Double, read: Double) = (5e-5, 1e-7), ours: Bool = false) -> MosaicDNG {
     let (black, white): (Float, Float) = (256, 16383)
     let (gain, read) = noise
     var sensels = [UInt16](repeating: 0, count: w * h)
@@ -106,6 +106,8 @@ private func raw(_ radiance: [Float], w: Int, h: Int, tint: [Float], k: Double, 
     dng.exif.exposureSeconds = seconds
     dng.exif.iso = 100
     dng.dateTime = Shot.exifDate(date, timeZone: .current)
+    // Another camera's opens at the stand-in; the phone's own, at the gain it states.
+    if !ours { dng.software = "A camera" }
     return dng
 }
 
@@ -282,6 +284,12 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     try gained.write(to: gainedURL)
     #expect(abs((ImageDecoder.statedBaselineExposure(gainedURL) ?? 0) - 1) < 1e-4)
     #expect(abs((PhotoMerge.describe([PhotoMerge.Source(url: gainedURL, name: "gained.dng")]).0[0].light ?? 0) - 0.5) < 1e-4)
+    // The phone's own is decoded at that gain, so its white is at 2; what it recorded is the same.
+    gained.software = "Tonalite"
+    let ownURL = dir.appendingPathComponent("own.dng")
+    try gained.write(to: ownURL)
+    let own = PhotoMerge.describe([PhotoMerge.Source(url: ownURL, name: "own.dng")]).0[0]
+    #expect(abs(own.white - 2) < 1e-4 && abs((own.light ?? 0) - 0.5) < 1e-4)
 
     let out = dir.appendingPathComponent("merged.dng")
     var said: [String] = []
@@ -491,7 +499,10 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
         }
         var camera = Shot.Camera(name: "main", file: "burst-main-\(k + 1).dng", width: w, height: h, time: Double(k) / 30)
         (camera.exposureSeconds, camera.iso) = (1.0 / 100, 100)
-        try raw(radiance, w: w, h: h, tint: tint, k: 1, seconds: 1.0 / 100, rng: &rng, noise: noise).write(to: dir.appendingPathComponent(camera.file))
+        // The phone's own frames, which state two stops of gain: they, and so their merge, open that bright.
+        var dng = raw(radiance, w: w, h: h, tint: tint, k: 1, seconds: 1.0 / 100, rng: &rng, noise: noise, ours: true)
+        dng.baselineExposure = 2
+        try dng.write(to: dir.appendingPathComponent(camera.file))
         frames.append(camera)
     }
     var shot = Shot(taken: ISO8601DateFormatter().string(from: Date()), together: .single, cameras: [frames[0]])
@@ -503,7 +514,7 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     let outcome = try PhotoMerge.series(dir) { what, _ in if said.last != what { said.append(what) } }
     print(String(format: "RAW burst merged in %.1f s", Date().timeIntervalSince(start)))
     print(outcome.notes.joined(separator: "\n"))
-    #expect(said == ["Reading the photos", "Aligning", "Merging", "Writing"])
+    #expect(said == ["Reading the photos", "Aligning", "Merging", "Sharpening", "Writing"])
     #expect(outcome.url == dir.appendingPathComponent(Shot.mergedName(in: dir)) && FileManager.default.fileExists(atPath: outcome.url.path))
     #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure, the reference burst-main-"))
     #expect(outcome.result.width == w && outcome.result.height == h)
@@ -511,7 +522,8 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
     let reference = try #require((0..<3).first { outcome.notes[0].contains("burst-main-\($0 + 1).dng") })
     let truth = frame(of: scene, fine: fine, w: w, h: h, dx: moves[reference].0, dy: moves[reference].1)
 
-    let white = Float(pow(2, 1.15))
+    let white: Float = 4
+    #expect(outcome.result.baselineExposure > 1.9)
     let merged = try decoded(outcome.url)
     let one = try decoded(dir.appendingPathComponent(frames[reference].file))
     #expect(merged.w == w && merged.h == h)
@@ -576,7 +588,7 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
         #expect(one.w == 1022 && one.h == 766, "the chart's frame opens at \(one.w) × \(one.h)")
         #expect(outcome.result.width == one.w && outcome.result.height == one.h, "the merge is \(outcome.result.width) × \(outcome.result.height)")
         if kind == .bracket {
-            #expect(outcome.notes[0].hasPrefix("HDR merge of 3 photos") && outcome.notes[0].contains("the reference \(own.file)"), "\(outcome.notes[0])")
+            #expect(outcome.notes[0].hasPrefix("HDR merge of 6 photos") && outcome.notes[0].contains("the sharpest of the first 3"), "\(outcome.notes[0])")
         } else {
             #expect(outcome.notes[0].hasPrefix("Burst merge of 8 photos of one exposure"), "\(outcome.notes[0])")
         }

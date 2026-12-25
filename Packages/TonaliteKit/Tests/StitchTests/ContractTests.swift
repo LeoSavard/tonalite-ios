@@ -118,6 +118,8 @@ enum ContractWorld {
         var bump = 0.0
         /// The light its exposure is said to have given it against the first's (seconds × ISO); 1, one exposure.
         var light = 1.0
+        /// The stops its file states, at which the editor opens it (`Frame.opens`).
+        var opens = Merge.editorExposure
     }
 
     struct Scene {
@@ -151,12 +153,12 @@ enum ContractWorld {
     })
 
     /// Four frames in a row, each given its own exposure and saying it, near enough: four times the first's light, twice
-    /// and half. What is brightest in the second is lost there, and whole in the frames beside it where they see it.
+    /// and half, and opened by itself as its own file states. What is brightest in the second is lost there, and whole in the frames beside it where they see it.
     static let exposed = Scene(name: "exposed", said: 520, focal: 520, vignette: 0.2, shots: [
-        Shot(yaw: 0.3, pitch: 0, off: (0.001, -0.002), gain: 0.4),
-        Shot(yaw: 0.1, pitch: 0.01, off: (-0.002, 0.001), gain: 1.65, light: 4),
-        Shot(yaw: -0.1, pitch: -0.01, off: (0.002, 0.001), gain: 0.78, light: 2),
-        Shot(yaw: -0.3, pitch: 0, off: (-0.001, 0.002), gain: 0.2, light: 0.5),
+        Shot(yaw: 0.3, pitch: 0, off: (0.001, -0.002), gain: 0.4, opens: 1.9),
+        Shot(yaw: 0.1, pitch: 0.01, off: (-0.002, 0.001), gain: 1.65, light: 4, opens: 0.4),
+        Shot(yaw: -0.1, pitch: -0.01, off: (0.002, 0.001), gain: 0.78, light: 2, opens: 1.1),
+        Shot(yaw: -0.3, pitch: 0, off: (-0.001, 0.002), gain: 0.2, light: 0.5, opens: 2.7),
     ], clipped: true)
 
     /// The scene's frames as a panorama's come in: looking where the motion said, and lost light as `Merge.develop` has
@@ -172,6 +174,7 @@ enum ContractWorld {
                               rotation: rotation(yaw: s.yaw, pitch: s.pitch),
                               camera: Intrinsics(focal: scene.said, cx: Double(width) / 2, cy: Double(height) / 2))
             frame.exposure = Steady.log(s.light)
+            frame.opens = s.opens
             return frame
         }
     }
@@ -403,6 +406,9 @@ private func views() -> [MergeContract.View] {
     let spread = zip(exposed.frames, [0.4, 1.65, 0.78, 0.2]).map { $0.gain + ($0.colour?[1] ?? 0) - log($1 / 0.4) }
     #expect((spread.max() ?? 0) - (spread.min() ?? 0) < 0.06, "\(spread)")
     #expect(abs(spread[0]) < 0.06, "\(spread)")
+    // Each opens as bright as its own exposure and what its file states make it: 1.9, 2.4, 2.1 and 1.7 stops over the first's
+    // values, the middle of them 2.
+    #expect(abs(exposed.baselineExposure - Steady.log2(exposed.headroom) - 2) < 1e-5, "opens at \(exposed.baselineExposure)")
     // All have their frames made to meet along the seams, and say so; the second's are moved by it, on the finer grid.
     for c in now.cases { #expect(c.notes.contains { $0.hasPrefix("frames met at the seams") }, "\(c.name): \(c.notes)") }
     #expect(moved.frames.contains { $0.warp?.count == 2 * 29 * 29 }, "no frame of the second case was moved to meet its neighbours")

@@ -37,6 +37,8 @@ final class ShotMerge {
         share = 0
         problem = nil
         made = nil
+        // The system's task and the wait for it: whichever comes first runs the merge, once.
+        let turn = Turn()
         for gpu in BGTaskScheduler.supportedResources.contains(.gpu) ? [true, false] : [false] {
             let id = "\(Bundle.main.bundleIdentifier ?? "com.leosavard.tonalite").merge.\(UUID().uuidString.prefix(8))"
             // The handler is this main-actor type's closure: iOS must call it on the main queue (`using: .main`). With
@@ -48,6 +50,7 @@ final class ShotMerge {
                     task.setTaskCompleted(success: false)
                     return
                 }
+                guard turn.take() else { return continued.setTaskCompleted(success: true) }
                 let box = MergeTask(continued)
                 Task { @MainActor in
                     let ok = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: box, done: done, failed: failed) ?? false
@@ -64,6 +67,14 @@ final class ShotMerge {
             do {
                 try BGTaskScheduler.shared.submit(request)
                 Takes.shared.say("merge: in a continued processing task, \(gpu ? "with" : "without") the GPU in the background")
+                // Accepted, a task may still never begin (the owner's phone, 2026-12-24: a burst's merge stood at nothing,
+                // and every other behind it): then here, while the app is open.
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(4))
+                    guard turn.take() else { return }
+                    Takes.shared.say("merge: the system did not begin its task in 4 s; merging while the app is open")
+                    _ = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: nil, done: done, failed: failed)
+                }
                 return
             } catch {
                 Takes.shared.say("merge: no continued processing task\(gpu ? " with the GPU" : "") (\(error))")
@@ -97,7 +108,7 @@ final class ShotMerge {
                     } else {
                         try Merge.panorama(folder, projection: projection, ingest: PanoramaIngest.make(), progress: progress)
                     }
-                case .bracket, .burst: try PhotoMerge.series(folder, progress: progress)
+                case .bracket, .burst: try PhotoMerge.series(folder, progress: progress, ingest: PanoramaIngest.make())
                 case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
                 }
             }.value
@@ -130,6 +141,16 @@ final class ShotMerge {
                 (merge.step, merge.share) = (what, share)
             }
         }
+    }
+}
+
+/// Taken once.
+@MainActor
+final class Turn {
+    private var taken = false
+    func take() -> Bool {
+        defer { taken = true }
+        return !taken
     }
 }
 

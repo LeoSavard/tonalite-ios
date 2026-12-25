@@ -238,6 +238,56 @@ extension Merge {
         return out.sorted { $0.1 > $1.1 }.map(\.0)
     }
 
+    /// How the merged picture called `name` (`merged_<its folder>.dng`, or with a projection after the folder) lies
+    /// around the camera, as what its merge decided says, in its folder under `root`; for a picture whose own file does
+    /// not (`PanoramaPlace.init(of:)`): one merged before files said it. `width` and `height`, the picture's: a folder
+    /// merged another way since says nothing of it.
+    public static func place(of name: String, in root: URL, width: Int, height: Int) -> PanoramaPlace? {
+        guard name.hasPrefix("merged_"), name.hasSuffix(".dng"), !name.contains("/") else { return nil }
+        let stem = String(name.dropFirst("merged_".count).dropLast(".dng".count))
+        var tries = [(stem, String?.none)]
+        for p in Projection.allCases where stem.hasSuffix("-" + p.rawValue) {
+            tries.append((String(stem.dropLast(p.rawValue.count + 1)), p.rawValue))
+        }
+        for (folder, way) in tries where !folder.isEmpty && !folder.hasPrefix(".") {
+            let file = root.appendingPathComponent(folder).appendingPathComponent(Panorama.decidedName(as: way))
+            guard let (w, h, place) = lies(file), w == width, h == height else { continue }
+            return place
+        }
+        return nil
+    }
+
+    /// What `merge.json` at `file` says of its picture: its size, and how it lies.
+    private static func lies(_ file: URL) -> (width: Int, height: Int, place: PanoramaPlace)? {
+        struct Brief: Decodable {
+            struct Solution: Decodable {
+                var projection: Projection
+                var planFocal: Double
+                var origin: [Double]
+                var width: Int
+                var height: Int
+            }
+            var solution: Solution
+        }
+        guard let data = try? Data(contentsOf: file), let s = (try? JSONDecoder().decode(Brief.self, from: data))?.solution, s.origin.count == 2,
+              let place = PanoramaPlace(projection: s.projection.rawValue, focal: s.planFocal, origin: (s.origin[0], s.origin[1]), width: s.width, height: s.height)
+        else { return nil }
+        return (s.width, s.height, place)
+    }
+
+    /// Every merged panorama in the shots' folder `root`: its picture's name and size, and how it lies; so that it is
+    /// still known once its folder is gone (Still's `PlaceBook`). A picture deleted since counts: it may be in Photos.
+    public static func places(in root: URL) -> [(name: String, width: Int, height: Int, place: PanoramaPlace)] {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return folders.sorted { $0.path < $1.path }.flatMap { folder in
+            ([nil] + Projection.allCases.map(\.rawValue)).compactMap { way in
+                lies(folder.appendingPathComponent(Panorama.decidedName(as: way))).map {
+                    (Shot.mergedName(in: folder, as: way), $0.width, $0.height, $0.place)
+                }
+            }
+        }
+    }
+
     /// The panorama in `folder`, merged already, merged again as another projection, beside the first merge and never
     /// in its place: `merged_<the folder>-flat.dng`, and what it decided in `merge-flat.json`. An edit made on the first
     /// stays on it, and what a server was sent stays what it is.
@@ -254,7 +304,7 @@ extension Merge {
         developed.url = folder.appendingPathComponent(Shot.mergedName(in: folder, as: projection.rawValue))
         var outcome: Outcome
         if let decided = Decided.read(folder), let solved = solved(developed, by: decided) {
-            outcome = try draw(solved, reference: editorExposure, plan: {
+            outcome = try draw(solved, reference: opens(developed.frames), plan: {
                 panoramaPlan($0, as: projection, focal: $0[0].camera.focal, maxPixels: maxPixels)
             }, asked: projection, url: developed.url, date: developed.taken, progress: progress,
                seamCells: decided.solution.seams == nil ? nil : 2_000_000, mapped: developed.mapped, meet: Meet.Options())

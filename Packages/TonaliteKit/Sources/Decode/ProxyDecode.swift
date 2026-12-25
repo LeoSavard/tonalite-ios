@@ -48,8 +48,10 @@ extension ImageDecoder {
         }
         let converted = Self.working(opaque, width: width, height: height, camera: camera, developed: developed)
         let texture = try render(converted, label: label, managed: false)
-        return DecodedImage(
+        var decoded = DecodedImage(
             texture: texture, isRAW: !developed, fullSize: fullSize, asShot: camera.asShot, carriesToneMap: false)
+        decoded.camera = developed ? nil : camera
+        return decoded
     }
 }
 #endif

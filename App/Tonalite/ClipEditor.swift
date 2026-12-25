@@ -265,7 +265,7 @@ struct ClipEditorView: View {
                 Text("What is done here applies wherever this clip is used: "
                      + (library.uses(key).isEmpty ? "no timeline uses it yet." : library.uses(key).map(\.name).joined(separator: ", ") + "."))
                     .font(.footnote).foregroundStyle(Color.fg2)
-                    .accessibilityIdentifier("clip.uses")
+                    .identified("clip.uses")
                 grade
                 sound
                 steady
@@ -285,7 +285,7 @@ struct ClipEditorView: View {
                     Menu {
                         Button("Delete this video", systemImage: "trash", role: .destructive) { deleting = true }
                     } label: { Label("Clip", systemImage: "ellipsis.circle") }
-                    .accessibilityIdentifier("clip.menu")
+                    .identified("clip.menu")
                 }
             }
             if model.clip?.onServer == true {
@@ -293,7 +293,7 @@ struct ClipEditorView: View {
                     Menu {
                         Button("Remove from this iPhone", systemImage: "minus.circle", role: .destructive) { removing = true }
                     } label: { Label("Clip", systemImage: "ellipsis.circle") }
-                    .accessibilityIdentifier("clip.menu")
+                    .identified("clip.menu")
                 }
             }
         }
@@ -348,14 +348,14 @@ struct ClipEditorView: View {
                 .accessibilityHint(serverClips.still(key) != nil
                                    ? "Opens the still your server keeps of this clip in the photo editor; the clip takes its edit"
                                    : "Opens the frame under the playhead in the photo editor; the clip takes its edit")
-                .accessibilityIdentifier("clip.grade")
+                .identified("clip.grade")
                 Spacer()
                 let e = model.edit
                 Text(e.grade == nil ? (e.gradeFrom == nil ? "Not graded" : "Graded as it came") : "Graded")
                     .font(.footnote).foregroundStyle(Color.fg2)
                 if e.gradeFrom != nil {
                     Button("Clear the grade") { model.clearGrade() }.buttonStyle(ControlButtonStyle(tone: .quiet))
-                        .accessibilityIdentifier("clip.clearGrade")
+                        .identified("clip.clearGrade")
                 }
             }
             Text(serverClips.still(key) != nil
@@ -374,15 +374,15 @@ struct ClipEditorView: View {
             heading("Your server")
             switch serverClips.saving[key] {
             case .saving:
-                Text("Saving to your server…").font(.footnote).foregroundStyle(Color.fg2).accessibilityIdentifier("clip.server.saving")
+                Text("Saving to your server…").font(.footnote).foregroundStyle(Color.fg2).identified("clip.server.saving")
             case .failed(let why):
                 Text("Not saved on your server yet: \(why)").font(.footnote).foregroundStyle(Color.danger)
-                    .accessibilityIdentifier("clip.server.unsaved")
+                    .identified("clip.server.unsaved")
                 Button("Try again") { Task { await serverClips.refresh(key); await model.show() } }
                     .buttonStyle(ControlButtonStyle(tone: .quiet))
-                    .accessibilityIdentifier("clip.server.retry")
+                    .identified("clip.server.retry")
             case nil:
-                Text("This edit is kept on your server.").font(.footnote).foregroundStyle(Color.fg2).accessibilityIdentifier("clip.server.saved")
+                Text("This edit is kept on your server.").font(.footnote).foregroundStyle(Color.fg2).identified("clip.server.saved")
             }
             Text("This is your server’s clip, shown by a preview of it. A timeline on this iPhone cuts and exports the preview, not the original.")
                 .font(.footnote).foregroundStyle(Color.fg2)
@@ -406,13 +406,13 @@ struct ClipEditorView: View {
                 }
                 .accessibilityLabel("Level")
                 .accessibilityValue(String(format: "%+.1f decibels", model.level))
-                .accessibilityIdentifier("clip.level")
+                .identified("clip.level")
                 .disabled(model.edit.muted)
                 Text(String(format: "%+.1f dB", model.level)).font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2)
                     .frame(minWidth: 60, alignment: .trailing)
             }
             Toggle("Mute", isOn: Binding(get: { model.edit.muted }, set: { model.setMuted($0) }))
-                .accessibilityIdentifier("clip.mute")
+                .identified("clip.mute")
         }
     }
 
@@ -424,7 +424,7 @@ struct ClipEditorView: View {
                 let job = jobs.job(for: .render(clip: key))
                 let notYet = ServerClipEdit.notYet(model.edit, on: caps)
                 if let job, job.isActive {
-                    Text(job.line).font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2).accessibilityIdentifier("clip.server.line")
+                    Text(job.line).font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2).identified("clip.server.line")
                     ProgressView(value: job.done)
                 } else {
                     HStack {
@@ -433,14 +433,14 @@ struct ClipEditorView: View {
                         } label: { Text("Render on your server").fixedSize().padding(.horizontal, 12) }
                         .buttonStyle(ControlButtonStyle(tone: .primary))
                         .disabled(notYet != nil)
-                        .accessibilityIdentifier("clip.server.render")
+                        .identified("clip.server.render")
                         Spacer()
                     }
                     if let job, job.state == .done {
                         Text("Back from your server, in the timelines’ Exports: \(job.destination.lastPathComponent)")
-                            .font(.footnote).foregroundStyle(Color.fg2).accessibilityIdentifier("clip.server.done")
+                            .font(.footnote).foregroundStyle(Color.fg2).identified("clip.server.done")
                     } else if let job, job.state == .failed {
-                        Text(job.line).font(.footnote).foregroundStyle(Color.danger).accessibilityIdentifier("clip.server.failed")
+                        Text(job.line).font(.footnote).foregroundStyle(Color.danger).identified("clip.server.failed")
                     }
                 }
                 Text(notYet ?? "\(on.file) of \(on.take), rendered on your server through this edit; the film comes back into Exports.")
@@ -460,10 +460,10 @@ struct ClipEditorView: View {
             heading("Steadying")
             Toggle("Steady the picture", isOn: Binding(get: { model.edit.steady != nil || model.measuring != nil },
                                                        set: { model.setSteady($0) }))
-                .accessibilityIdentifier("clip.steady")
+                .identified("clip.steady")
             if let m = model.measuring {
                 ProgressView(value: m) { Text("Measuring the shake…").font(.footnote) }.tint(Color.pick)
-                    .accessibilityIdentifier("clip.steady.progress")
+                    .identified("clip.steady.progress")
             } else if let s = model.edit.steady {
                 Text(s.byMotion
                      ? String(format: "Steadied by the phone's motion, recorded with the take: each frame turned back onto a smooth path, its roll included, the picture enlarged by %.0f %% so that its edges don't show.",
@@ -471,7 +471,7 @@ struct ClipEditorView: View {
                      : String(format: "Steadied by the picture: each frame shifted against the shake, the picture enlarged by %.0f %% so that its edges don't show.",
                               (s.zoom - 1) * 100))
                     .font(.footnote).foregroundStyle(Color.fg2)
-                    .accessibilityIdentifier("clip.steady.how")
+                    .identified("clip.steady.how")
             } else if model.hasMotion {
                 Text("This take has the phone's motion beside it: each frame is turned back onto a smooth path, turns and roll included. The picture is enlarged a little.")
                     .font(.footnote).foregroundStyle(Color.fg2)

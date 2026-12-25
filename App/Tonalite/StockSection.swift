@@ -44,33 +44,33 @@ struct StockSection: View {
             HStack(spacing: 6) {
                 Button("Export the file") { export(chosen.id) }
                     .controlButton(.quiet)
-                    .accessibilityIdentifier("stock.export")
+                    .identified("stock.export")
                 Button("Remove from this iPhone") { shelf.remove(chosen.id) }
                     .controlButton(.quiet)
                     .disabled(busy)
-                    .accessibilityIdentifier("stock.remove")
+                    .identified("stock.remove")
             }
         } else {
             Caption(text: "A stock is read from its maker’s datasheet into a stock file and imported here; Tonalité ships none.")
         }
         Button("How to make one") { helping = true }
             .controlButton(.quiet)
-            .accessibilityIdentifier("stock.help")
+            .identified("stock.help")
             .sheet(isPresented: $helping) { StocksHelp() }
         // A menu (the owner, 2026-12-21): Local files, and From the server where one is paired.
         Menu {
             Button("Local files", systemImage: "folder") { importing = true }
-                .accessibilityIdentifier("stock.import.files")
+                .identified("stock.import.files")
             if YourServer.shared.credentials != nil {
                 Button("From the server", systemImage: "server.rack") { fromServer = true }
-                    .accessibilityIdentifier("stock.import.server")
+                    .identified("stock.import.server")
             }
         } label: {
             Text(busy ? "Reading the stock…" : "Import a stock file…")
         }
         .chip()
         .disabled(busy)
-        .accessibilityIdentifier("stock.import")
+        .identified("stock.import")
         .padding(.vertical, 4)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             Task { await imported(result) }
@@ -94,7 +94,7 @@ struct StockSection: View {
         Button(name, action: choose)
             .chip(pressed: on)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier(id)
+            .identified(id)
     }
 
     /// No stock: back to the class the film type section offers first.

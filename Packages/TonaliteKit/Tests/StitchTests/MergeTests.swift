@@ -2,6 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 
 import Foundation
+import RawDecode
 import Testing
 @testable import Still
 @testable import Stitch
@@ -20,7 +21,7 @@ private func luminance(_ url: URL, _ x: Int, _ y: Int, stops: Float) throws -> D
     return 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2]
 }
 
-private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
+func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     let c = TestWorld.colour(d)
     return 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2
 }
@@ -65,9 +66,8 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     let (a, b) = p.falloff["main"] ?? (0, 0)
     #expect(abs(exp(a + b) - 0.7) < 0.06, "the corners' fall-off \(exp(a + b))")
 
-    // The picture: the world's brightness (0.8 of it), where the frames overlap too, at the frames' own exposure (the
-    // merge is written to open at the editor's, `Merge.editorExposure`).
-    let frameStops = try MosaicDNG.read(dir.appendingPathComponent(pano.frames[0].file)).baselineExposure
+    // The picture: the world's brightness (0.8 of it), where the frames overlap too, as the frames open by
+    // themselves.
     // The merge then adjusts the frames together (`Adjust`): the same here, for the same picture.
     Adjust.run(&frames, root: report.root, said: said)
     let plan = Plan.covering(frames, projection: Merge.panoramaShape(frames).0, middle: Merge.panoramaShape(frames).1, focal: frames[0].camera.focal)
@@ -76,7 +76,7 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     for y in stride(from: plan.height / 4, to: plan.height * 3 / 4, by: 7) {
         for x in stride(from: 10, to: plan.width - 10, by: 13) {
             guard let d = plan.direction(x, y) else { continue }
-            let seen = try luminance(out.url, x, y, stops: out.result.baselineExposure - Merge.editorExposure + frameStops)
+            let seen = try luminance(out.url, x, y, stops: out.result.baselineExposure)
             guard seen > 0 else { continue }
             errors.append(abs(seen - 0.8 * worldLuminance(d)) / max(0.05, 0.8 * worldLuminance(d)))
         }
@@ -177,7 +177,10 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
         if name != "main" { f.camera.fromMain = [1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0] }
         frames.append(f)
     }
-    _ = try ShotWriter.write(frames, depth: nil, into: dir, date: date, orientation: 6, together: .nearest)
+    // The LiDAR's map of the main camera's view: a near thing at its left, the rest four metres off.
+    let near: Float = 0.8, far: Float = 4
+    let depth = ShotWriter.Depth(map: DepthMap(width: 80, height: 60, metres: (0..<4800).map { $0 % 80 < 30 ? near : far }), time: 0)
+    _ = try ShotWriter.write(frames, depth: depth, into: dir, date: date, orientation: 6, together: .nearest)
     let out = try Merge.shot(dir)
     print(out.notes.joined(separator: "\n"))
     // Wider than the main camera's frame (the ultra wide around it), at the main lens's pixels.
@@ -185,6 +188,20 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     #expect(out.url.lastPathComponent.hasSuffix("-merged.dng"))
     let r = try TIFF.Reader(Data(contentsOf: out.url))
     #expect(r.numbers(try r.directory(r.first)[274]) == [6], "turned as the shot was")
+    // The merge has a map of all of itself: the main camera's where that camera looked, going on around it.
+    let map = try #require(DNGDepth(Data(contentsOf: out.url), asStored: true), "the merge has no depth")
+    #expect(abs(Double(map.width) / Double(map.height) - Double(out.result.width) / Double(out.result.height)) < 0.05 && map.width > 80)
+    let k = Intrinsics(fieldOfView: 70, width: 320, height: 240), plan = try #require(out.solution)
+    func metres(_ x: Double, _ y: Double) -> Float {  // at a pixel of the main camera's frame, or beyond it
+        let u = (x - 160) / k.focal * plan.planFocal + plan.origin[0], v = (y - 120) / k.focal * plan.planFocal + plan.origin[1]
+        let i = min(max(Int(u / Double(out.result.width) * Double(map.width)), 0), map.width - 1)
+        let j = min(max(Int(v / Double(out.result.height) * Double(map.height)), 0), map.height - 1)
+        return map.metres[j * map.width + i]
+    }
+    for y in [30.0, 120, 210] {
+        #expect(abs(metres(60, y) - near) < 0.03 && abs(metres(220, y) - far) < 0.15, "\(metres(60, y)) and \(metres(220, y)) m at row \(y)")
+        #expect(metres(-40, y) < 1.5 && metres(360, y) > 2.5, "beyond the frame: \(metres(-40, y)) and \(metres(360, y)) m at row \(y)")
+    }
 }
 
 @Test func aShotOfThreeLensesInALampLitRoomKeepsItsLight() throws {

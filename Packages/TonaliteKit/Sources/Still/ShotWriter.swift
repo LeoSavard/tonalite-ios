@@ -46,9 +46,43 @@ public enum ShotWriter {
         public var referenceWidth: Int?
         public var referenceHeight: Int?
         public var confidence: [Double]?
+        /// The main camera's turn from the frame's moment to the map's, by the phone's motion (row-major 3 × 3).
+        public var turned: [Double]?
 
         public init(map: DepthMap, time: Double) { (self.map, self.time) = (map, time) }
+
+        /// The map as `camera`'s frame sees it, as DNG asks (DepthRegister.swift).
+        func onto(_ camera: Shot.Camera) -> DepthMap {
+            map.registered(toFrame: camera.width, camera.height, frameIntrinsics: camera.intrinsics, intrinsics: intrinsics,
+                           reference: referenceWidth.flatMap { w in referenceHeight.map { (width: w, height: $0) } },
+                           fromMain: camera.fromMain, turned: turned)
+        }
+
+        /// The reading as `Shot.Depth.reading` has it.
+        var bytes: Data {
+            var d = Data(capacity: 2 * map.metres.count)
+            for m in map.metres {
+                let h = DepthMap.measured(m) ? FloatTiles.half(m) : 0
+                d.append(UInt8(h & 0xFF))
+                d.append(UInt8(h >> 8))
+            }
+            return d
+        }
+
+        /// What `shot.json` says of it, inside the DNG `file`.
+        func said(in file: String, reading: String) -> Shot.Depth {
+            var d = Shot.Depth(file: file, width: map.width, height: map.height, time: time)
+            (d.intrinsics, d.referenceWidth, d.referenceHeight, d.confidence) = (intrinsics, referenceWidth, referenceHeight, confidence)
+            d.turned = turned
+            d.reading = reading
+            return d
+        }
     }
+
+    /// Makes a single photo's map better by the photo itself: the frame, the map of its view (holes and all) and what
+    /// placed it; with a line for the shot's notes. Nil: the map as it is. (MultiFrame's `PhotoDepth.refined`, which the
+    /// app hands to the camera; this library knows nothing of it.)
+    public typealias Refine = @Sendable (MosaicDNG, DepthMap, Shot.Camera, Depth) -> (map: DepthMap, note: String)?
 
     /// The colour pattern of a 'btp2' frame's buffer from its `ProResRAW_BayerPattern`, as DNG's CFAPattern (0 red,
     /// 1 green, 2 blue, from the first sensel along the row). 3, the main camera's, is BGGR. 0, the ultra wide's and
@@ -64,16 +98,17 @@ public enum ShotWriter {
     }
 
     /// Writes the shot into `folder` (made if missing): a DNG for each frame, named by `date` and the camera, the
-    /// depth in the main camera's, and `shot.json`. `orientation` is TIFF's, as the phone was held.
+    /// depth in the main camera's, made better by `refine`, the scanner's own reading beside it, and `shot.json`.
+    /// `orientation` is TIFF's, as the phone was held.
     @discardableResult
     public static func write(_ frames: [Frame], depth: Depth?, into folder: URL, date: Date, orientation: UInt16,
                              together: Shot.Together, notes: [String] = [], model: String = "iPhone",
-                             timeZone: TimeZone = .current) throws -> Shot {
+                             timeZone: TimeZone = .current, refine: Refine? = nil) throws -> Shot {
         guard let mainName = (frames.first { $0.camera.name == "main" } ?? frames.first)?.camera.name else {
             throw MosaicDNG.Failure.shape("a shot needs a frame")
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var cameras: [Shot.Camera] = []
+        var cameras: [Shot.Camera] = [], notes = notes
         for f in frames {
             let w = f.camera.width, h = f.camera.height
             guard f.packed.count >= f.bytesPerRow * h, f.bytesPerRow >= w * 3 / 2 else {
@@ -83,10 +118,13 @@ public enum ShotWriter {
             var camera = f.camera
             camera.file = Shot.fileName(f.camera.name, takenAt: date, timeZone: timeZone)
             if f.camera.name == mainName, let depth {
-                // Onto the frame's view, as DNG asks (DepthRegister.swift).
-                let ref = depth.referenceWidth.flatMap { w in depth.referenceHeight.map { (width: w, height: $0) } }
-                dng.depth = depth.map.registered(toFrame: w, h, frameIntrinsics: f.camera.intrinsics,
-                                                 intrinsics: depth.intrinsics, reference: ref)
+                let map = depth.onto(f.camera)
+                if let better = refine?(dng, map, f.camera, depth) {
+                    dng.depth = better.map
+                    notes.append(better.note)
+                } else {
+                    dng.depth = map
+                }
             }
             try dng.write(to: folder.appendingPathComponent(camera.file))
             cameras.append(camera)
@@ -94,10 +132,9 @@ public enum ShotWriter {
         var shot = Shot(taken: ISO8601DateFormatter().string(from: date), together: frames.count == 1 ? .single : together,
                         cameras: cameras)
         if let depth, let main = cameras.first(where: { $0.name == mainName }) {
-            var d = Shot.Depth(file: main.file, width: depth.map.width, height: depth.map.height, time: depth.time)
-            (d.intrinsics, d.referenceWidth, d.referenceHeight, d.confidence) =
-                (depth.intrinsics, depth.referenceWidth, depth.referenceHeight, depth.confidence)
-            shot.depth = d
+            let reading = Shot.readingName(takenAt: date, timeZone: timeZone)
+            try depth.bytes.write(to: folder.appendingPathComponent(reading))
+            shot.depth = depth.said(in: main.file, reading: reading)
         }
         shot.notes = notes
         try shot.write(folder)
@@ -106,7 +143,8 @@ public enum ShotWriter {
 
     /// A bracket's or a burst's frames into `folder`, one at a time: a frame's DNG is written when it is added, so
     /// the camera may let each frame go once it is written (eight of the main camera's are 150 MB as they came).
-    /// `finish` writes `shot.json`.
+    /// `finish` writes `shot.json`. With `depthToCome` the first frame waits for `finish`, to be written with the depth
+    /// taken after the last one inside it, as a single photo's is.
     public struct Series {
         public let kind: Shot.Series
         public let folder: URL
@@ -114,10 +152,14 @@ public enum ShotWriter {
         let orientation: UInt16
         let model: String
         let timeZone: TimeZone
+        let depthToCome: Bool
         public private(set) var frames: [Shot.Camera] = []
+        /// The first frame, not yet written.
+        private var held: Frame?
 
         public init(_ kind: Shot.Series, into folder: URL, date: Date, orientation: UInt16, model: String = "iPhone",
-                    timeZone: TimeZone = .current) throws {
+                    timeZone: TimeZone = .current, depthToCome: Bool = false) throws {
+            self.depthToCome = depthToCome
             (self.kind, self.folder, self.date, self.orientation, self.model, self.timeZone) = (kind, folder, date, orientation, model, timeZone)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
@@ -132,18 +174,31 @@ public enum ShotWriter {
             var camera = f.camera
             camera.file = Shot.fileName(f.camera.name, frame: frames.count + 1, takenAt: date, timeZone: timeZone)
             camera.step = step
-            try ShotWriter.dng(f, orientation: orientation, date: date, model: model, timeZone: timeZone)
-                .write(to: folder.appendingPathComponent(camera.file))
+            if depthToCome, frames.isEmpty { held = f } else { try write(f, camera.file) }
             frames.append(camera)
         }
 
-        /// Writes `shot.json`: the frames in the order added, and `reference` of them as the shot's own frame, what
-        /// it is until it is merged.
-        public func finish(reference: Int = 0, notes: [String] = []) throws -> Shot {
+        private func write(_ f: Frame, _ file: String, depth: DepthMap? = nil) throws {
+            var dng = ShotWriter.dng(f, orientation: orientation, date: date, model: model, timeZone: timeZone)
+            dng.depth = depth
+            try dng.write(to: folder.appendingPathComponent(file))
+        }
+
+        /// Writes the first frame, if it waited, with `depth` where one came (as the scanner had it: the merge makes it better,
+        /// from every frame), then `shot.json`: the frames in the order
+        /// added, and `reference` of them as the shot's own frame, what it is until it is merged.
+        public func finish(reference: Int = 0, depth: Depth? = nil, notes: [String] = []) throws -> Shot {
             guard frames.indices.contains(reference) else { throw MosaicDNG.Failure.shape("a \(kind.rawValue) needs a frame") }
+            guard depth == nil || held != nil else { throw MosaicDNG.Failure.shape("a depth this \(kind.rawValue) was not told would come") }
+            if let held { try write(held, frames[0].file, depth: depth?.onto(frames[0])) }
             var shot = Shot(taken: ISO8601DateFormatter().string(from: date), together: .single, cameras: [frames[reference]])
             shot.series = kind
             shot.frames = frames
+            if let depth {
+                let reading = Shot.readingName(takenAt: date, timeZone: timeZone)
+                try depth.bytes.write(to: folder.appendingPathComponent(reading))
+                shot.depth = depth.said(in: frames[0].file, reading: reading)
+            }
             shot.notes = notes
             try shot.write(folder)
             return shot

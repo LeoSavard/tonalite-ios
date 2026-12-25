@@ -74,7 +74,7 @@ let package = Package(
         .executableTarget(name: "panorama-merge", dependencies: ["Stitch", "Still"], swiftSettings: optimised),
         // Merges of frames of one view (tonality-editor's crates/merge): a bracket into one radiance picture, a focus
         // stack into one sharp one; each one linear DNG.
-        .target(name: "MultiFrame", dependencies: ["Develop", "Still"], swiftSettings: optimised),
+        .target(name: "MultiFrame", dependencies: ["Develop", "Still", "RawDecode"], swiftSettings: optimised),
         .target(name: "PhotoMerge", dependencies: ["Decode", "Stitch", "Still", "MultiFrame"], swiftSettings: optimised),
         // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
         .target(name: "Cut", dependencies: ["Develop"]),
@@ -92,7 +92,7 @@ let package = Package(
         // HLG frames, movies, and what a screen shows of them.
         .target(name: "Video", dependencies: ["MetalKernels"]),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
-        .target(name: "Capture", dependencies: ["MetalKernels", "RawIngest", "Video", "Still"], swiftSettings: swift5),
+        .target(name: "Capture", dependencies: ["MetalKernels", "RawDecode", "RawIngest", "Video", "Still"], swiftSettings: swift5),
         // The develop as a Mac command (a take, or 'btp2' frames, to a movie).
         .executableTarget(name: "take-develop", dependencies: ["MetalKernels", "RawIngest", "Video", "Capture"],
                           swiftSettings: swift5),
@@ -105,11 +105,11 @@ let package = Package(
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
         .testTarget(name: "ServerTests", dependencies: ["Server", "RawDecode"]),
-        .testTarget(name: "StillTests", dependencies: ["Still"]),
+        .testTarget(name: "StillTests", dependencies: ["Still", "RawDecode"]),
         .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still", "RawIngest", "MetalKernels"], resources: [.copy("Fixtures")],
                     swiftSettings: optimised),
         // Optimised: the contract's pictures are loops over every pixel.
-        .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still"], swiftSettings: optimised),
+        .testTarget(name: "StitchTests", dependencies: ["Stitch", "Still", "RawDecode"], swiftSettings: optimised),
         // Optimised: its made-up photos are loops over every pixel.
         .testTarget(name: "MultiFrameTests", dependencies: ["MultiFrame", "Still"], swiftSettings: optimised),
         .testTarget(name: "CutTests", dependencies: ["Cut", "Develop"]),

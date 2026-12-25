@@ -14,6 +14,7 @@ import CoreImage.CIFilterBuiltins
 import Develop
 import Metal
 import ImageIO
+import RawDecode
 import Render
 import UniformTypeIdentifiers
 
@@ -56,6 +57,9 @@ public struct DecodedImage: @unchecked Sendable {
     /// For a RAW decoded from a file: which decode made the picture (MosaicDecode.swift). Nil for a developed file,
     /// and for a server's proxy, which is the server's decode by its nature.
     public var rawDecode: RawDecodeKind?
+    /// A RAW's camera, where it is known: its own file's colour (`RawFile.camera`) or the server's. With it the working
+    /// image can be taken back to the photosites' red, green and blue (`DevelopParameters.sites`).
+    public var camera: CameraColor?
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -76,12 +80,15 @@ public final class ImageDecoder: @unchecked Sendable {
 
     /// Decodes `url`, reduced so that its long edge is at most `maxDimension` pixels (never enlarged). With
     /// `toneMap`, a file that carries its own local tone map has it applied (`DecodedImage.carriesToneMap`). With
-    /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`).
+    /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`). Never wider or higher
+    /// than a texture holds: a panorama all the way round is.
     public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false, skyMatte: Bool = false) throws -> DecodedImage {
-        let ((image, isRAW, fullSize, asShot, carries), rawDecode) = try Self.loadTelling(url, maxDimension: CGFloat(maxDimension), toneMap: toneMap)
+        let ((image, isRAW, fullSize, asShot, carries), rawDecode) = try Self.loadTelling(
+            url, maxDimension: CGFloat(min(maxDimension, Pane.longestSide)), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
         var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
         decoded.rawDecode = rawDecode
+        if isRAW { decoded.camera = MosaicDecode.camera(url) }
         if skyMatte, let matte = Self.appleSkyMatte(url) {
             decoded.skyMatte = try render(matte, label: "Apple's sky matte", format: .r8Unorm, managed: false)
         }
@@ -266,8 +273,13 @@ public final class ImageDecoder: @unchecked Sendable {
     public static let standInBaselineEV = 1.15
 
     /// The stops the decode brightens a RAW's values by: the BaselineExposure it states when it is a linear DNG the
-    /// server decodes itself (ProRAW, a merge), the stand-in for any other. A RAW's white decodes to 2 to this.
-    public static func baselineExposure(_ url: URL) -> Double { LinearDNG.baselineExposure(url) ?? standInBaselineEV }
+    /// server decodes itself (ProRAW, a merge) or a photo of Tonalité's own camera, which opens as its preview showed it;
+    /// the stand-in for any other. A RAW's white decodes to 2 to this.
+    public static func baselineExposure(_ url: URL) -> Double {
+        if let stated = LinearDNG.baselineExposure(url) { return stated }
+        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe) else { return standInBaselineEV }
+        return DNGFile.ownExposure(file) ?? standInBaselineEV
+    }
 
     /// The BaselineExposure a DNG states, whether the decode takes it or not: what its values still want of gain, which
     /// a camera may give each frame of a bracket another of.

@@ -132,7 +132,7 @@ struct MaskOverlay: View {
             .gesture(drag(handle, shown: shown, rect: rect))
             .accessibilityLabel(label)
             .accessibilityHint("Drag to move it")
-            .accessibilityIdentifier("gradient.\(handle)")
+            .identified("gradient.\(handle)")
     }
 
     private func drag(_ handle: String, shown: SIMD2<Double>, rect: CGRect) -> some Gesture {

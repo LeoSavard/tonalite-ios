@@ -30,7 +30,7 @@ struct CameraProfileRow: View {
                 .padding(.vertical, 6)
             } else {
                 Caption(text: "This file carries the camera profile “\(name)”. It renders for a photo on your server only: this iPhone’s RAW decoder doesn’t give the camera’s own colours the profile is read over.")
-                    .accessibilityIdentifier("profile.unavailable")
+                    .identified("profile.unavailable")
                     .padding(.vertical, 6)
             }
         }
@@ -40,6 +40,6 @@ struct CameraProfileRow: View {
         Button(name, action: choose)
             .chip(pressed: on)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier(id)
+            .identified(id)
     }
 }

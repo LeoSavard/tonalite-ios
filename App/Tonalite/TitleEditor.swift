@@ -26,29 +26,29 @@ struct TitleEditor: View {
                 Section("Words") {
                     TextField("Title", text: $title.text, axis: .vertical)
                         .lineLimit(1...5)
-                        .accessibilityIdentifier("title.text")
+                        .identified("title.text")
                 }
                 Section {
                     Picker("Style", selection: Binding(get: { title.style }, set: { restyle($0) })) {
                         ForEach(Project.Title.Style.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
-                    .accessibilityIdentifier("title.style")
+                    .identified("title.style")
                     LabeledContent("Size") {
                         Slider(value: $title.size, in: 0.02...0.25)
                             .accessibilityValue("\(Int((title.size * 100).rounded())) % of the frame's height")
-                            .accessibilityIdentifier("title.size")
+                            .identified("title.size")
                     }
                     ColorPicker("Colour", selection: Binding(get: { colour }, set: { setColour($0) }), supportsOpacity: false)
-                        .accessibilityIdentifier("title.colour")
-                    Toggle("Box behind", isOn: $title.box).accessibilityIdentifier("title.box")
-                    Toggle("Bold", isOn: $title.bold).accessibilityIdentifier("title.bold")
+                        .identified("title.colour")
+                    Toggle("Box behind", isOn: $title.box).identified("title.box")
+                    Toggle("Bold", isOn: $title.bold).identified("title.bold")
                     Picker("Alignment", selection: $title.align) {
                         Text("Left").tag(Project.Title.Align.leading)
                         Text("Centre").tag(Project.Title.Align.centre)
                         Text("Right").tag(Project.Title.Align.trailing)
                     }
                     .pickerStyle(.segmented)
-                    .accessibilityIdentifier("title.align")
+                    .identified("title.align")
                 } header: {
                     Text("Look")
                 } footer: {
@@ -59,7 +59,7 @@ struct TitleEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("title.done")
+                    Button("Done") { dismiss() }.identified("title.done")
                 }
             }
         }

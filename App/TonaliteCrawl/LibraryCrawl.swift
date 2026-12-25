@@ -32,8 +32,104 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertTrue(shots.firstMatch.waitForExistence(timeout: 15), "the library lists nothing")
         keep(app, "the library")
         XCTAssertTrue(shots.firstMatch.label.contains("Burst"), "the newest is “\(shots.firstMatch.label)”")
-        shots.firstMatch.tap()
+        // Deleted once it is merged, after the question; the others stay.
+        let bin = app.buttons["library.delete"].firstMatch
+        XCTAssertTrue(bin.waitForExistence(timeout: 60), "no Delete")
+        let before = shots.firstMatch.label
+        try openAndBack(app, shots.firstMatch)
+        XCTAssertTrue(bin.waitForExistence(timeout: 60), "no Delete after the editor")
+        // The newest has its bin once it is merged: until then the first bin is another's.
+        let merged = Date().addingTimeInterval(90)
+        while Date() < merged, app.staticTexts["Merging"].exists || app.staticTexts["Waiting"].exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        let header = app.staticTexts["library.header"], held = Int(header.value as? String ?? "") ?? -1
+        XCTAssertGreaterThan(held, 0, "the library does not say how many it holds")
+        bin.tap()
+        let sure = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(sure.waitForExistence(timeout: 5), "deleted without a question")
+        keep(app, "the question before a deletion")
+        sure.tap()
+        // One fewer: two bursts of one minute read alike.
+        let gone = Date().addingTimeInterval(15)
+        while Date() < gone, header.value as? String != "\(held - 1)" { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        XCTAssertEqual(header.value as? String, "\(held - 1)", "“\(before)” was not deleted")
+    }
+
+    /// A photo by each lens (the owner, 2026-12-24): the library says which took it; the telephoto keeps Depth,
+    /// the ultra wide puts it out, and Depth lit again brings the main lens back.
+    @MainActor
+    func testAPhotoIsTakenWithTheLensChosen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let tele = app.buttons["photo.lens.telephoto"], main = app.buttons["photo.lens.main"], depth = app.buttons["photo.depth"]
+        XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 15), "no shutter")
+        // Whatever an earlier run left lit.
+        if app.buttons["photo.threeCameras"].isSelected { app.buttons["photo.threeCameras"].tap() }
+        let mode = app.buttons["photo.series"]
+        if mode.waitForExistence(timeout: 3), mode.label != "Mode Single" {
+            mode.tap()
+            app.buttons["photo.single"].tap()
+        }
+        XCTAssertTrue(tele.waitForExistence(timeout: 5), "no lenses on the picture")
+        XCTAssertTrue(main.isSelected, "the camera does not open on the main lens")
+        if !depth.isSelected { depth.tap() }
+        tele.tap()
+        XCTAssertTrue(tele.isSelected && !main.isSelected && depth.isSelected, "the telephoto chosen: lit \(tele.isSelected), depth \(depth.isSelected)")
+        keep(app, "the telephoto chosen")
+        app.buttons["camera.shutter"].tap()
+        XCTAssertTrue(app.buttons["photo.last"].waitForExistence(timeout: 30), "no photo came")
+        // The LiDAR sees too little of the ultra wide's picture: Depth is out with it, and lit brings the main lens back.
+        app.buttons["photo.lens.ultraWide"].tap()
+        XCTAssertTrue(!depth.isSelected, "Depth is lit with the ultra wide")
+        depth.tap()
+        XCTAssertTrue(main.isSelected && depth.isSelected, "Depth did not bring the main lens back")
+        app.buttons["camera.close"].tap()
+        app.buttons["home.photos"].tap()
+        let shot = app.buttons.matching(identifier: "library.shot").firstMatch
+        XCTAssertTrue(shot.waitForExistence(timeout: 15), "the library lists nothing")
+        XCTAssertTrue(shot.label.contains("telephoto"), "the newest is “\(shot.label)”")
+    }
+
+    /// A burst by the telephoto: the lens chosen keeps the burst, and its merge is in the library.
+    @MainActor
+    func testABurstIsTakenWithTheLensChosen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let series = app.buttons["photo.series"], tele = app.buttons["photo.lens.telephoto"]
+        XCTAssertTrue(series.waitForExistence(timeout: 15), "no series chip")
+        series.tap()
+        let burst = app.buttons["photo.burst"]
+        XCTAssertTrue(burst.waitForExistence(timeout: 5), "no Burst")
+        if burst.isSelected { series.tap() } else { burst.tap() }
+        tele.tap()
+        XCTAssertTrue(tele.isSelected && series.isSelected, "the telephoto lit \(tele.isSelected), the burst \(series.isSelected)")
+        app.buttons["camera.shutter"].tap()
+        let last = app.buttons["photo.last"]
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "no burst came")
+        let end = Date().addingTimeInterval(120)
+        while Date() < end, last.label != "Open the merged photo" { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertEqual(last.label, "Open the merged photo", "the burst did not merge")
+        // As it was, for the next.
+        series.tap()
+        if app.buttons["photo.single"].waitForExistence(timeout: 5) { app.buttons["photo.single"].tap() }
+        app.buttons["camera.close"].tap()
+    }
+
+    @MainActor
+    private func openAndBack(_ app: XCUIApplication, _ shot: XCUIElement) throws {
+        shot.tap()
         XCTAssertTrue(app.buttons["Back to Tonalité"].waitForExistence(timeout: 30), "it did not open in the editor")
+        app.buttons["Back to Tonalité"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "library.shot").firstMatch.waitForExistence(timeout: 20), "not back on the library")
     }
 
     /// A panorama of the stand-in camera merged as a sphere from the camera's menu, then again as a cylinder from the
@@ -86,6 +182,75 @@ final class LibraryCrawl: XCTestCase {
         again.tap()
         XCTAssertTrue(app.buttons["library.open.sphere"].waitForExistence(timeout: 5), "the first merge is not offered")
         keep(app, "merged twice")
+    }
+
+    /// A panorama merged as a sphere, opened in the editor and looked around in; a frame placed in the view, sized by a
+    /// corner and moved, then the result, and Reset, which gives the whole picture back (FrameOverlay.swift).
+    @MainActor
+    func testAPanoramaIsLookedAroundInAndCroppedWithAFrameInTheView() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "YES"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let status = app.staticTexts["panorama.status"], shutter = app.buttons["camera.shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        for n in 1...3 {
+            shutter.tap()
+            let came = expectation(for: NSPredicate(format: "label BEGINSWITH %@", "\(n) frame"), evaluatedWith: status)
+            wait(for: [came], timeout: 30)
+        }
+        app.buttons["panorama.done"].tap()
+        let mergeAs = app.buttons["photo.merge.as"]
+        XCTAssertTrue(mergeAs.waitForExistence(timeout: 30), "the camera offers no projection")
+        mergeAs.tap()
+        let sphere = app.buttons["merge.as.sphere"]
+        XCTAssertTrue(sphere.waitForExistence(timeout: 5), "no sphere in the menu")
+        sphere.tap()
+        let edit = app.buttons["working.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 120), "no merge within 120 s")
+        edit.tap()
+        let look = app.buttons["photo.look"]
+        XCTAssertTrue(look.waitForExistence(timeout: 60), "the editor doesn't offer to look around")
+        look.tap()
+        let photo = app.descendants(matching: .any)["photo"].firstMatch
+        let before = photo.value as? String ?? ""
+        XCTAssertTrue(before.hasPrefix("Looking"), "it says “\(before)”")
+        photo.swipeLeft()
+        XCTAssertNotEqual(photo.value as? String, before, "a drag turned nothing")
+        keep(app, "looking around")
+        app.buttons["group.crop"].tap()
+        let place = app.buttons["frame.place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 5), "no frame to place")
+        XCTAssertFalse(app.descendants(matching: .any)["frame.grip.move"].exists, "a frame nobody placed")
+        place.tap()
+        let corner = app.descendants(matching: .any)["frame.grip.se"].firstMatch
+        XCTAssertTrue(corner.waitForExistence(timeout: 5), "the frame has no corners")
+        keep(app, "a frame in the view")
+        let was = corner.frame
+        corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: corner.coordinate(withNormalizedOffset: CGVector(dx: -0.5, dy: -0.5)))
+        XCTAssertLessThan(corner.frame.midX, was.midX - 10, "the corner stayed")
+        keep(app, "the frame made smaller")
+        for shape in ["flat", "curved"] {
+            let chip = app.buttons["frame.shape.\(shape)"]
+            for _ in 0..<3 where !chip.isHittable { app.swipeUp() }
+            chip.tap()
+            XCTAssertTrue(chip.isSelected, "the frame is not \(shape)")
+            keep(app, "the frame \(shape)")
+        }
+        let result = app.buttons["frame.result"]
+        for _ in 0..<3 where !result.isHittable { app.swipeDown() }
+        result.tap()
+        XCTAssertTrue(app.buttons["crop.look"].waitForExistence(timeout: 5), "the result is not shown")
+        keep(app, "what the frame keeps")
+        let reset = app.buttons["crop.reset"]
+        XCTAssertTrue(reset.isEnabled, "nothing to reset")
+        reset.tap()
+        app.buttons["crop.look"].tap()
+        XCTAssertTrue(place.waitForExistence(timeout: 5), "the frame outlived Reset")
     }
 
     @MainActor

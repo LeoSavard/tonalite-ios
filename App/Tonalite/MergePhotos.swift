@@ -209,15 +209,15 @@ struct MergePhotosView: View {
                         ForEach(MergeKind.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .accessibilityIdentifier("merge.kind")
+                    .identified("merge.kind")
                     .disabled(model.merging != nil)
                     Text(model.kind.explanation)
                         .font(.subheadline).foregroundStyle(Color.fg2)
                     HStack(spacing: 8) {
                         button("From Photos", systemImage: "photo.on.rectangle") { choosing = true }
-                            .accessibilityIdentifier("merge.photos")
+                            .identified("merge.photos")
                         button("From Files", systemImage: "folder") { browsing = true }
-                            .accessibilityIdentifier("merge.files")
+                            .identified("merge.files")
                     }
                     .disabled(model.merging != nil)
                 }
@@ -247,7 +247,7 @@ struct MergePhotosView: View {
                             ProgressView(value: model.share)
                         }
                         .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("merge.progress")
+                        .identified("merge.progress")
                     } else {
                         Button("Merge") {
                             working = true
@@ -262,7 +262,7 @@ struct MergePhotosView: View {
                             }
                         }
                         .disabled(model.sources.count < 2 || model.fetching > 0)
-                        .accessibilityIdentifier("merge.go")
+                        .identified("merge.go")
                     }
                     if let problem = model.problem {
                         Text(problem).font(.footnote).foregroundStyle(Color.fg2)
@@ -285,7 +285,7 @@ struct MergePhotosView: View {
                               failed: model.merging == nil ? model.problem : nil,
                               note: "The screen stays on until this ends; keep Tonalité open.") {
                     WorkingButton("Back") { working = false }
-                        .accessibilityIdentifier("working.back")
+                        .identified("working.back")
                 }
             }
             .alert(partial?.leftOut.count == 1 ? "1 photo left out" : "\(partial?.leftOut.count ?? 0) photos left out",
@@ -294,7 +294,7 @@ struct MergePhotosView: View {
                     dismiss()
                     open(merged.url)
                 }
-                .accessibilityIdentifier("merge.open")
+                .identified("merge.open")
             } message: { merged in
                 Text("Nothing in \(Self.named(merged.leftOut)) was found in the other photos, so the panorama was made without \(merged.leftOut.count == 1 ? "it" : "them").")
             }
@@ -324,13 +324,13 @@ struct MergePhotosView: View {
                 Text("Automatic").tag(Projection?.none)
                 ForEach(Projection.allCases, id: \.self) { Text($0.title).tag(Projection?.some($0)) }
             }
-            .accessibilityIdentifier("merge.projection")
+            .identified("merge.projection")
             Toggle("Ignore each photo's rotation", isOn: $model.ignoreRotation)
-                .accessibilityIdentifier("merge.ignoreRotation")
+                .identified("merge.ignoreRotation")
             Toggle("Smooth tones", isOn: $model.smoothTones)
-                .accessibilityIdentifier("merge.smoothTones")
+                .identified("merge.smoothTones")
             Toggle("Cut around moving things", isOn: $model.cutSeams)
-                .accessibilityIdentifier("merge.cutSeams")
+                .identified("merge.cutSeams")
         } footer: {
             Text("A flat picture keeps straight lines straight and cuts off what is far to the sides; a cylinder or a sphere holds more and bows the lines. Automatic is flat unless that would cut off a third or more. Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
         }

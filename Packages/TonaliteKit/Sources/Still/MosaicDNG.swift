@@ -104,9 +104,7 @@ public struct MosaicDNG: Sendable {
                 }
             }
         }
-        // DNG allows no holes in a depth map: where nothing was measured, an estimate (DepthRegister.swift). 0 is then
-        // DepthNear, the nearest depth, and 65535 DepthFar, the farthest.
-        let depthBytes = depth.flatMap { $0.filled() }.flatMap { d in d.range.map { r in (d, r, Self.depthSamples(d, r)) } }
+        let depthParts = depth.flatMap { DepthDNG($0) }
 
         // IFD0: the preview, and what describes the whole photo.
         var ifd0: [TIFF.Entry] = [
@@ -125,7 +123,7 @@ public struct MosaicDNG: Sendable {
             .long(279, [UInt32(preview.rgb.count)]),
             .short(284, [1]),
             .ascii(305, software),
-            .long(330, depthBytes == nil ? [0] : [0, 0]),  // SubIFDs, placed below
+            .long(330, depthParts == nil ? [0] : [0, 0]),  // SubIFDs, placed below
             .bytes(50706, [1, 7, 1, 0]),           // DNGVersion: written to DNG 1.7.1.0
             .bytes(50707, [1, 2, 0, 0]),           // DNGBackwardVersion: 1.2 for PreviewColorSpace (DNG 1.7.1, Appendix A)
             .ascii(50708, "\(make) \(model)"),
@@ -138,15 +136,7 @@ public struct MosaicDNG: Sendable {
         if let dateTime { ifd0.append(.ascii(306, dateTime)) }
         let exifEntries = exif.entries(dateTime: dateTime)
         if !exifEntries.isEmpty { ifd0.append(.long(34665, [0])) }   // ExifIFD, placed below
-        if let (_, range, _) = depthBytes {
-            ifd0 += [
-                .short(51177, [1]),                // DepthFormat: linear
-                .rational(51178, [Double(range.near)]),
-                .rational(51179, [Double(range.far)]),
-                .short(51180, [1]),                // DepthUnits: metres
-                .short(51181, [1]),                // DepthMeasureType: along the optical axis
-            ]
-        }
+        if let depthParts { ifd0 += depthParts.main }
 
         // The mosaic.
         let mosaic: [TIFF.Entry] = [
@@ -173,21 +163,7 @@ public struct MosaicDNG: Sendable {
         ] + TIFF.Entry.resolution
 
         var ifds = [TIFF.IFD(entries: ifd0, pixels: preview.rgb), TIFF.IFD(entries: mosaic, pixels: raw)]
-        if let (d, _, samples) = depthBytes {
-            ifds.append(TIFF.IFD(entries: [
-                .long(254, [8]),
-                .long(256, [UInt32(d.width)]),
-                .long(257, [UInt32(d.height)]),
-                .short(258, [16]),
-                .short(259, [1]),
-                .short(262, [51177]),              // Depth Map
-                .long(273, [0]),
-                .short(277, [1]),
-                .long(278, [UInt32(d.height)]),
-                .long(279, [UInt32(samples.count)]),
-                .short(284, [1]),
-            ] + TIFF.Entry.resolution, pixels: samples))
-        }
+        if let depthParts { ifds.append(TIFF.IFD(entries: depthParts.directory, pixels: depthParts.samples)) }
         let subIFDs = ifds.count - 1
         if !exifEntries.isEmpty { ifds.append(TIFF.IFD(entries: exifEntries, pixels: Data())) }
         return TIFF.file(ifds) { offsets in

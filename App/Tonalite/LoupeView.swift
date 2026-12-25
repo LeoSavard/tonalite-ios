@@ -102,7 +102,7 @@ struct LoupeOverlay: View {
             // The crawl's check that a server photo's loupe is the file's (`-TonaliteLoupeDigest`).
             if let digest = model.loupeDigest {
                 Text(digest).font(.system(size: 2)).opacity(0.05)
-                    .accessibilityIdentifier("loupe.digest")
+                    .identified("loupe.digest")
             }
             #endif
             if model.loupeLoading {

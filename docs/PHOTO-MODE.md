@@ -21,6 +21,8 @@ Tonalité):
   camera (`fromMain`, `AVCaptureDevice.extrinsicMatrix`: rotation, then translation in millimetres); the depth's size,
   time, its camera's intrinsics and their reference size; and notes: what the phone could not do, and why, and its
   thermal state.
+- `<yyyyMMdd-HHmmss>-lidar.f16`, with depth: the LiDAR's own reading, 320 × 240 half floats (150 KB), metres, 0 where
+  nothing came back ("The depth's edges").
 
 A bracket or a burst is a folder of its own kind, `bracket-…` or `burst-…`, with a DNG for each frame: "Brackets and
 bursts".
@@ -38,13 +40,14 @@ Tonalité's own linear DNG writer (tonality-editor's `crates/raw/src/dng_write.r
 - Sub-IFD 1: the mosaic, 16-bit, uncompressed, CFA BGGR (`ShotWriter.pattern`), `BlackLevel` and `WhiteLevel` as the
   frame says. No lens shading correction: 'btp2' is the sensor before it, and the ultra wide's corners are far darker
   than its centre (a vignette opcode, measured per lens, is for later).
-- Sub-IFD 2 (the main camera's only): the depth map, 16-bit, `NewSubfileType` 8, `PhotometricInterpretation` Depth,
+- Sub-IFD 2 (the main camera's only; of a bracket or a burst, the first frame's): the depth map, 16-bit, `NewSubfileType` 8, `PhotometricInterpretation` Depth,
   linear from `DepthNear` (0) to `DepthFar` (65535), metres, measured along the optical axis. As DNG asks, it sees
   what the mosaic sees, pixel for pixel once scaled, and has no holes (`Still/DepthRegister.swift`): the LiDAR's
   320 × 240 map, 4:3, is resampled through both cameras' intrinsics onto the mosaic's 4224 × 3024 view (335 × 240:
   the mosaic sees a little more on each side than the depth camera), and what was not measured, there and at those
-  edges, is estimated from the measurements around it. `shot.json` keeps the depth as measured: its size and
-  intrinsics.
+  edges, is estimated from the measurements around it. A single photo's (and the main frame's of three cameras) then has
+  its edges put to the picture's, at 1056 × 756 ("The depth's edges"). `shot.json` keeps the depth as measured: its size and
+  intrinsics, and in `depth.reading` the file beside it with the LiDAR's own reading.
 
 Core Image's `CIRAWFilter` reads it (the tests decode a neutral grey and check it stays neutral), so it opens in the
 editor as any RAW does.
@@ -130,7 +133,8 @@ what each shot's notes say. What it found:
 
 - **Main camera**: 4224 × 3024 'btp2' at 30 a second (the binned open gate: no 48 MP 'btp2' format), the frame 10–33 ms
   after the shutter. In a dim room, 1/15 s at ISO 1600–2500 with the 1/15 s floor; 1/30 s at ISO 3200 without.
-- **Depth**: just after (way 3), 320 × 240, about 0.6 s after the main camera's frame. The LiDAR camera gives no
+- **Depth**: just after (way 3), 320 × 240, about 0.6 s after the main camera's frame. (With the telephoto too since
+  2026-12-24: "Depth with the telephoto" below.) The LiDAR camera gives no
   'btp2' frames and runs beside none of the cameras in 'btp2'.
 - **Three cameras**: no 'btp2' format of any lens may run beside another camera (`isMultiCamSupported`: main 0 of 3,
   ultra wide 0 of 2, telephoto 0 of 2), at any rate. The triple camera's photo output does give each lens's photo of
@@ -165,6 +169,14 @@ the first of ours has been on the screen, and says where a point of the frame is
 - The telephoto's and the ultra wide's frames start with red, the main camera's with blue (`Btp2Frame.readAsBGGR`).
 - `-photo.colour NO` leaves the camera's own preview alone.
 
+## Histogram and waveform
+
+A chip in the exposure row (the owner, 2026-12-24: "so I can tune the exposure manually if needed […] Don't load the
+monitoring tool by default"). Neither shows when the camera opens, and nothing is read for them until one is chosen; the
+lit one tapped again puts it out. `Still/SensorScope.swift` reads one block of the mosaic in 256 ten times a second: the
+scale is stops under the sensor's clip, as the video camera's waveform's, with middle grey marked, so what it says does not
+depend on the look. The waveform's left is the picture's as the phone is held.
+
 ## The library
 
 `App/Tonalite/ShotLibrary.swift`, on the Photos page under Recent: everything in the Shots folder, newest first, each with
@@ -179,6 +191,23 @@ its row of values (Final Cut Camera's two-tap menus); the chosen value tapped ag
 picture shows the exposure as it is set. A shutter alone keeps the light the camera's own exposure aimed at, by the
 ISO; an ISO alone by the shutter. "Aimed at": in the dark the camera's own exposure runs out of shutter and ISO and
 falls short, by `exposureTargetOffset` stops; the hand's exposure makes that up.
+
+## The flash
+
+A glyph on the picture (the owner, 2026-12-25: "the skin preserving multi tone flash in photo mode"): off, on when it is dark
+, on. iOS fires the flash, and mixes its warm and cool lights for the scene, only for a photo of its own
+`AVCapturePhotoOutput`; the 'btp2' frames photo mode takes otherwise have none, and the torch an app may light has one colour.
+Beside those frames iOS gives no RAW photo at all (the owner's phone, 2026-12-25), so for a lit photo the photo output takes
+their place in the running session, the camera in iOS's photo format, and the frames come back after it, as the LiDAR
+camera is swapped in for the depth (`StillCamera.flashSwappedIn`, `FlashPhoto.swift`). The photo is the sensor's Bayer RAW, or
+ProRAW where iOS offers no other, in iOS's own DNG, its `Software` made ours so that it opens at the gain it states. For a
+single photo of one lens, without depth: the flash puts Depth out, and Depth the flash. Auto fires where the camera wants more
+light than 1/15 s at ISO 1000: iOS's own judgement (`isFlashScene`) is the photo output's, which is not there to ask. The
+shot's notes say what iOS offered, whether it fired, and how long the frames were away; a photo that could not be taken says why
+on the screen. **Not tried on the phone yet.**
+
+The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
+phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.
 
 ## Long exposures
 
@@ -210,14 +239,30 @@ that leaves open is at the end ("Not tried on the phone").
 
 ### The screen
 
+**With the video camera's** (the owner, 2026-12-25). Both screens go to the display's edges. The way back is in one place, beside
+the Dynamic Island (`Capture/CameraEdges.swift`); each has the other's button at the end of the shutter's row, whose controls share
+the shutter's middle. Video's level of sound stands in the middle of the grey over the picture, "Standby" and the take's time at the
+foot of the picture, the monitoring view behind a glyph beside the light's. **Mode** is Single, HDR or Burst, one always lit, and is
+not there with Three cameras. What is set by hand (the shutter, the ISO, the histogram, video's compensation, waveform and monitoring
+view) and the last shot are kept while the app runs (`PhotoSession`, `CameraMemory`). **Back from the editor**, for a photo opened
+from the camera, is the camera (`HomeNavigation.backToCamera`). The info glyph says what is on, its name and then what it does; what
+iOS says as the camera opens is in the app's log and in `shot.json`. `CameraScreensCrawl` holds it to this; `-TonaliteVideoScreen` shows
+the video camera's real screen in the simulator, with no camera behind it.
+
+**The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
+top, near at the foot with the nearest the lens goes. It leaves after 4 s; moved, the focus is by hand until Auto or another tap.
+In video another tap only moves where the camera exposes, as before, while the focus is by hand.
+
 The exposure row has a third chip, at its far end, which says what the shutter takes: **Single**, unlit, until one of
 its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and **Burst**, with a line saying what
 each is. The lit one tapped again is a single photo as before. Lit, the chip reads HDR or Burst.
 
-- A series is the main camera's alone: while one is lit, Three cameras and Depth are there, unlit, and either one
-  tapped is a single photo again with it (they were away until 2026-12-24, and the owner could not find them). The camera is opened again for it, the main one by itself and without
-  depth, so that its frames are the full size and rate whichever way this phone gives depth; lighting HDR or Burst
-  with Depth lit (as it is at first) therefore costs the picture a moment, and so does putting it out.
+- A series is the main camera's alone: while one is lit, Three cameras is there, unlit, and tapped is a single photo
+  again with it (it was away until 2026-12-24, and the owner could not find it). The camera is opened again for a
+  series, the main one by itself, so that its frames are the full size and rate whichever way this phone gives depth;
+  lighting HDR or Burst therefore costs the picture a moment, and so does putting it out.
+- Depth goes with a series (the owner, 2026-12-24; it put the series out before), and stays as it was when one is lit:
+  "The depth of a series" below.
 - Not with a panorama: the chip is away then, and back as it was after.
 - Not with a long exposure (a shutter marked ⧗), which is neither: of the two, the one chosen last stands. HDR or
   Burst lit over a long shutter puts the shutter back to auto; a long shutter chosen puts the chip back to Single.
@@ -235,70 +280,137 @@ merge. Should the merge fail, the frames stay, with **Merge the bracket** (or **
 
 A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
 
-- `<yyyyMMdd-HHmmss>-main-1.dng`, `-2`, …: each frame in the order taken, the sensor's whole mosaic as any shot's,
-  without depth. 26 MB each from the iPhone 17 Pro's main camera: 78 MB a bracket, 207 MB a burst.
+- `<yyyyMMdd-HHmmss>-main-1.dng`, `-2`, …: each frame in the order taken, the sensor's whole mosaic as any shot's; the
+  first has the depth map inside it, if Depth was lit, as a single photo does. 26 MB each from the iPhone 17 Pro's main camera: 130 to 260 MB a bracket, 207 MB a burst.
 - `shot.json`: `series` (`bracket` or `burst`) and `frames`, each frame's file, time (the camera's clock, seconds),
-  exposure time and ISO as its own metadata says, and a bracket's `step`, the stops asked for. `cameras` has the one
+  exposure time and ISO as its own metadata says, and `step`, the stops of time and ISO asked for (0 for a bracket's
+  own; none for a burst's own). `cameras` has the one
   frame the shot is until it is merged: the first. The notes say how each frame came: what it got, how long after it
-  was asked, how many frames were let go meanwhile, what the camera's limits allowed.
+  was asked, how many frames were let go meanwhile, what the camera's limits allowed. `depth` as any shot's.
 - `merged_<the folder's name>.dng`: the merge. A linear DNG (Rec. 2020, half floats) as every merge here is, not a mosaic: the frames
   stay beside it.
+
+### A series with another lens
+
+`StillCamera.series` and the merge take the ultra wide or the telephoto in the main camera's place (`Options.lens`), its
+files under its own name, with depth for the telephoto ("Depth with the telephoto"). Their sensors begin on red where the main camera's begins on blue: a
+made-up burst and bracket of each come out equally near the scene (`aSeriesOfTheOtherLensesIsAsNearTheScene`). The
+telephoto's longer focal length allows a shorter shutter against a hand's shake, so its bursts are more often eight
+frames of the shot's own exposure. No real series of either lens has been looked at yet.
+
+### The depth of a series
+
+The LiDAR's map is always taken after the last frame here (way 3 above), whatever this phone could do for a single
+photo. Before the frames would be no faster, for the swap to the LiDAR camera and back is the same (the owner asked,
+2026-12-24), and it would put the frames that much after the press. It is taken while the last frames are written, so
+part of its time is hidden; the first frame's DNG waits for it (`ShotWriter.Series`, `depthToCome`), and is written
+without one, with a note, should none come. The camera's exposure, white and focus are set again once it is back.
+
+The merge carries a map (`Still/DepthDNG.swift`), upright and of what the picture sees, so the editor's depth works on it
+as on a single photo. It is not the LiDAR's own but made of it and of the hand's shake through the frames, finer and
+farther (docs/MERGES.md, "The depth of a series").
+
+### Depth with the telephoto
+
+The owner, 2026-12-24: "I seem to remember that the lidar can be paired with any of the three lenses, so in theory it
+should be possible to capture depth for any of them?" iOS pairs it with the main lens alone, but the map is taken by itself
+after the frame anyway, and iOS says where each lens sits against the main one (`fromMain`): the map's points are moved in
+space onto the other lens's view (`Still/DepthRegister.swift`).
+
+- **Telephoto**: the LiDAR sees all of its picture, with some 75 × 55 of its samples. Depth is lit with it as with the main
+  lens, for a single photo and for a series.
+- **Ultra wide**: the LiDAR sees the middle quarter of its picture; the rest would be guessed. No LiDAR depth: Depth goes out
+  with it, and lit again brings the main lens back.
+
+**The phone's turn between the frame and the map** is undone, for every shot with depth taken after the frame: half a degree
+in the 0.6 s is two of the LiDAR's samples. Core Motion says it (`StillCamera.turned`), `shot.json` keeps it
+(`depth.turned`), and the notes say it ("the phone turned 0.41° before the map, turned back"). How far the phone moved
+meanwhile is not known: a few millimetres, which matter only for what is very near. What moved by itself has the depth
+of where it was then.
+
+**Checked on the owner's first eight** (2026-12-25: six of the telephoto's with depth, two of three cameras). The map's
+steps lie 8 to 32 of the photo's pixels from the picture's edges, and one of the LiDAR's samples is 55 wide there. Read the
+other way round, `extrinsicMatrix` would put them 260 to 390 off; not used at all, 130 to 200; the phone's turn left in, up to
+187. So the matrix is read the right way, and the turn is undone the right way.
+
+### The depth's edges
+
+One of the LiDAR's samples is 13 of the main lens's pixels wide and 55 of the telephoto's, so the map's steps were stairs
+beside the picture's edges, plain to see in the telephoto's. As a photo is written its map is now joined with the photo
+(`PhotoDepth.refined`, which the app hands to `StillCamera`; docs/MERGES.md, "The depth of a series", steps 4 and after: what
+a series gets, without its shake): surfaces keep the LiDAR's distances, and break where the picture has an edge. On five of
+the owner's photos the stairs are gone and the steps lie on the picture's edges. 0.6 to 0.8 s on twelve cores of the Linux
+machine; the notes say how long it took on the phone. Without the intrinsics that place the map, it stays the LiDAR's. A
+series' first frame keeps the LiDAR's too: its merge makes a better one of all the frames.
+
+**Where nothing came back** (the sky, what is too far, what shines) the map is still a guess from what was measured
+around it: a soft ramp, too near for a far background. The DNG's map can't say so, as DNG allows no holes, so the phone now
+keeps the LiDAR's own reading beside the photo (`depth.reading`). Taking every such place for far was tried on maps where
+they were guessed: it puts a background behind with a clean step, but would do the same to something near that shines. To be
+settled on photos that have the reading.
 
 ### What is taken, and why
 
 `Still/Bracketing.swift` (plain Swift: the camera and the simulator's stand-in both take theirs from it), and
 `StillCamera.series`.
 
-**A bracket: three frames, at the shot's own exposure, then two stops under, then two over.**
+**What the sensor gets is not what the time and ISO say** (the owner's first two brackets and burst, 2026-12-24). The
+camera gives each frame a part of its ISO and leaves the rest to the DNG's BaselineExposure, another part from one
+exposure to the next. By itself it had left nearly two stops: the brightest thousandth of a bright scene stood at 0.22 of the
+sensor's white, and nothing was lost there. So of a bracket asked at −2 and +2 stops, the darker frame was 0.63 and 1.45
+stops darker and held nothing the first had lost, and a burst's eight frames each used a fifth of the sensor's range. Since then
+a series is exposed by **what its first frame's sensels show** (`Bracketing.Seen`: the brightest thousandth, and the
+share from 0.8 of white, where this sensor stops being linear) and what each frame after it did (`Bracketing.Plan`).
 
-- The main camera's frames are 12 bits, 4224 × 3024 at 30 a second (above). Two stops under holds highlights four
-  times brighter than the shot clips at; two over puts four times the light in the shadows, their noise halved. Four
-  stops more in all, from three frames.
-- Two stops, not three: neighbours two stops apart still expose most of a picture well together, which is what the
-  merge measures each frame's real step on and tells a thing that moved from noise by. It is also the step the
-  merge is tested at (docs/MERGES.md). Three frames, not five: each change of exposure costs the camera some frames
-  (how many is not measured yet), and the bracket is held by hand.
-- The first frame is the camera's own exposure (or the hand's), taken at the press with nothing to wait for, as a
-  photo is: the moment chosen. It is what the others are exposed from (its own metadata's time and ISO), the merge's
-  reference (the median exposure), and what the shot is until it is merged. What moved in the others is left out.
-- **Two stops by shutter and ISO are not two on the sensor** (the owner's first two brackets, 2026-12-24): the camera
-  gives each frame a gain of its own, stated only as the DNG's BaselineExposure. The frame under held highlights
-  0.63 and 1.45 stops brighter than the first did, not 2; the one over got 2.58 stops more light. The merge counts it (docs/MERGES.md); asking for
-  what the sensor gets is not built.
+**A bracket: three frames at the shot's own exposure, then a darker one or two only if something is too bright, then
+two brighter.**
+
+- **The first frame** is the camera's own exposure (or the hand's), taken at the press with nothing to wait for, as a
+  photo is: the moment chosen. It is what the others are exposed from, and what the shot is until it is merged. **The two after it**
+  cost 67 ms and no change of exposure; the merge's reference is the sharpest of the three, and frames like the
+  reference say the most about its edges (docs/MERGES.md, "From the sensels": with two brighter frames after them,
+  1.5 dB nearer the scene than one of each).
+- **A darker frame** two stops under, by what the sensor got: an exposure set gives half a stop more than was asked, until
+  one has shown what it gives. Should it still lose something, another, two stops under that, asked by what the first
+  showed. None where nothing is lost: it would hold only noise.
+- **Two brighter** by two and a half stops: six times the light in the shadows. By the shutter alone, no longer than two
+  pixels of a held phone's shake (1/30 s) nor than a frame may be. Where that is less than a stop (a dim room, where the
+  camera is there already) there are eight frames of the shot's own instead: a higher ISO is the same light.
+- Of a long exposure by hand, as many frames as 0.4 s holds, two at least.
 - **Under: the ISO lowered first, then the shutter shortened.** A lower ISO lets the same light in and clips two
   stops later, so the highlights are held with nothing lost in the shadows; a shorter shutter holds them by letting
   less in. In daylight, already at the lowest ISO, it is the shutter.
-- **Over: the shutter lengthened first, then the ISO raised.** A longer shutter is more light, which is what the
-  shadows lack. No longer than a frame may already be (1/15 s with one camera, `activeVideoMaxFrameDuration`; a
-  hand's longer shutter if set): the stream is not slowed further. In the dark, where the camera is at 1/15 s
-  already, the brighter frame is the ISO's: the same light read with a little less noise. The notes say so.
 - Each change is the camera's custom exposure (`setExposureModeCustom`), and **a frame is taken only once its own
   metadata shows the exposure asked for** (the frame's EXIF time and ISO, each within a sixth of a stop:
   `Bracketing.shows`). A frame that states no exposure is taken from the moment the camera says the change is in
   place (the call's completion time); should no frame show the exposure within 1.5 s, the first after that moment
   is taken, and the notes say what it shows. The merge measures every step on the pictures in any case.
-- The focus and the white balance are locked at the press, and the exposure too until the first frame. After the
+- The focus and the white balance are locked at the press, and the exposure too until the first change. After the
   last frame all three are as they were: the camera's own again, or the hand's.
-- Each frame is written while the camera changes to the next exposure.
+- One frame is written while the camera changes to the next exposure, the rest after the last is taken.
 
-**A burst: eight frames of one exposure, in a row.**
+**A burst: eight frames in a row, the last five brighter where there is room.**
 
-- Eight frames have one frame's noise over √8: a stop and a half less. Sixteen would gain half a stop more for
+- Eight frames have one frame's noise over √8 where each has its own: a stop and a half less. From a phone at rest they do
+  not: the camera has averaged them over time already, and the merge takes off less (docs/MERGES.md, "From the sensels"). Sixteen would gain half a stop more for
   twice the time, the files and the merge.
-- At 30 frames a second, 0.27 s from the first to the last; 0.53 s in the dark, at 15. The first is the frame after
-  the press.
-- The exposure, the focus and the white are locked at the press (a hand's exposure stays as set), and are as they
-  were after the eighth frame. The frames are written as they come: at most the eight as the camera gave them are
-  held, 153 MB.
+- Where the brightest thousandth leaves room under 0.65 of the sensor's white, and a pixel of a held phone's shake (1/60 s)
+  allows a longer shutter, five of the eight get up to that much more light, a stop at least, by the shutter alone: a third
+  less noise in the dark places. What that makes too bright, the first three hold. Not with an exposure set by hand,
+  which the whole burst then has; and not where there is no room: eight alike.
+- At 30 frames a second, 0.27 s from the first to the last; 0.53 s in the dark, at 15. A change of exposure adds a tenth or so. The first is
+  the frame after the press.
+- The focus and the white are locked at the press, the exposure until it is changed (a hand's stays as set), and are as
+  they were after the eighth frame. At most the eight as the camera gave them are held, 153 MB.
 
 ### The merge
 
 `PhotoMerge.series(folder)` reads `shot.json`'s frames and merges them with the HDR merge (docs/MERGES.md), each
-frame decoded as the editor decodes it. Frames of one exposure are a burst there, with rules of their own: the
-reference is the sharpest of the first three frames, every other frame is aligned and compared to it, and a sample
-too far from the reference's for their noise is left out (something moved), in one pass.
+frame demosaicked as the editor does it: the reference is the sharpest of the first three frames, every other frame is
+aligned and compared to it, and a sample too far from the reference's for their noise is left out (something moved).
+Then the picture is corrected twice by the frames' own sensels (docs/MERGES.md, "From the sensels").
 
-On the Mac (an Intel MacBook Pro, a debug build), on made-up frames:
+On the Mac (an Intel MacBook Pro, a debug build), on made-up frames, before the merge from the sensels:
 
 | | |
 |---|---|
@@ -316,7 +428,7 @@ last frame is written, when the camera holds none.
 ### The simulator
 
 No camera: the shutter writes the chart's bracket or burst (`TestChart.series`), exposed by `Bracketing` within a
-made-up camera's limits (the under frame at ISO 25, the over at 1/15 s, clipped at the sensor's white), a burst's
+made-up camera's limits (the under frame at ISO 25, the two over at 1/15 s, clipped at the sensor's white), a burst's
 frames each a pixel or two off the first with a sensor's noise of their own. They merge as the camera's would.
 dev/crawl takes one of each and opens each merge in the editor, then tries a series beside a long exposure;
 `TONALITE_CRAWL_ONLY=SeriesCrawl dev/crawl` walks those steps alone.
@@ -334,8 +446,13 @@ shows of it is for the phone.
   the bracket's notes in `shot.json` say both for every shot. If the frames state none, they are taken on the
   camera's word (above), and that is to be checked against the pictures: the merge's notes give each step as
   measured beside the step by EXIF.
-- **How long a bracket takes** (three frames and two changes of exposure), and whether the picture shows the
-  exposures changing meanwhile.
+- **How long a series takes now**: 0.35 s for the bracket of before, three frames and two changes of 0.13 s each; and whether
+  the picture shows the exposures changing meanwhile.
+- **Frames exposed by the plan**: what an exposure set gives was seen on two brackets only; the notes say what each got.
+- **The depth after a series** (2026-12-24): that the camera comes back from it with its exposure, white and focus, how
+  much longer the series is for it, and how far the hand moves before it.
+- **What the LiDAR's map says past its range**, of a far wall and of the sky: the merge takes a reading past five metres for "at
+  least so far" (docs/MERGES.md, "The depth of a series"), and has seen none.
 - **The memory on the phone**, where Core Image decodes on the GPU: 504 MB is the Mac's.
 - **The time**: a frame written, and the merge.
 - **Core Image's own noise reduction** on these DNGs. On the made-up ones a decoded frame's grain is the sensor's

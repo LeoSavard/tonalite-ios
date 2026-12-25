@@ -48,7 +48,7 @@ struct TimelineSettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("timeline.done")
+                    Button("Done") { dismiss() }.identified("timeline.done")
                 }
             }
         }
@@ -64,17 +64,17 @@ struct TimelineSettingsView: View {
                 ForEach(Project.Shape.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .onChange(of: shape) { _, new in applyShape(new) }
-            .accessibilityIdentifier("timeline.shape")
+            .identified("timeline.shape")
             if shape == .custom {
                 LabeledContent("Width") {
                     TextField("Width", text: $width).keyboardType(.numberPad).multilineTextAlignment(.trailing)
-                        .onSubmit(applyCustom).accessibilityIdentifier("timeline.width")
+                        .onSubmit(applyCustom).identified("timeline.width")
                 }
                 LabeledContent("Height") {
                     TextField("Height", text: $height).keyboardType(.numberPad).multilineTextAlignment(.trailing)
-                        .onSubmit(applyCustom).accessibilityIdentifier("timeline.height")
+                        .onSubmit(applyCustom).identified("timeline.height")
                 }
-                Button("Apply the size") { applyCustom() }.accessibilityIdentifier("timeline.applySize")
+                Button("Apply the size") { applyCustom() }.identified("timeline.applySize")
             } else {
                 Picker("Long edge", selection: Binding(get: { project.longEdge }, set: { setLongEdge($0) })) {
                     ForEach(Self.longEdges, id: \.0) { Text($0.1).tag($0.0) }
@@ -82,7 +82,7 @@ struct TimelineSettingsView: View {
                         Text("\(project.longEdge)").tag(project.longEdge)
                     }
                 }
-                .accessibilityIdentifier("timeline.longEdge")
+                .identified("timeline.longEdge")
             }
             Picker("Frames a second", selection: Binding(get: { project.fpsNum }, set: { fps in model.update { $0.fpsNum = fps; $0.fpsDen = 1 } })) {
                 ForEach(Project.frameRates, id: \.self) { Text("\($0)").tag($0) }
@@ -90,12 +90,12 @@ struct TimelineSettingsView: View {
                     Text(project.fps.formatted()).tag(project.fpsNum)
                 }
             }
-            .accessibilityIdentifier("timeline.fps")
+            .identified("timeline.fps")
             Picker("Clips of another shape", selection: encoding.fill) {
                 Text("Fit, black around").tag(false)
                 Text("Fill, cropped").tag(true)
             }
-            .accessibilityIdentifier("timeline.fill")
+            .identified("timeline.fill")
         } header: {
             Text("Frame")
         } footer: {
@@ -134,17 +134,17 @@ struct TimelineSettingsView: View {
             Picker("Colour", selection: encoding.colour) {
                 ForEach(ColourSpace.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            .accessibilityIdentifier("timeline.colour")
+            .identified("timeline.colour")
             Picker("Video", selection: encoding.video) {
                 ForEach(VideoCodec.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            .accessibilityIdentifier("timeline.videoCodec")
+            .identified("timeline.videoCodec")
             if encoding.wrappedValue.video.hasBitRate {
                 Picker("Bit rate", selection: encoding.videoMbps) {
                     Text("Automatic (\(Encoding.automaticMbps(width: project.width, height: project.height, fps: project.fps, codec: project.encoding.video)) Mb/s)").tag(0)
                     ForEach(Encoding.videoMbpsChoices, id: \.self) { Text("\($0) Mb/s").tag($0) }
                 }
-                .accessibilityIdentifier("timeline.videoMbps")
+                .identified("timeline.videoMbps")
             }
             if encoding.wrappedValue.colour.isHDR {
                 // The owner's A/B (2026-12-17): how SDR clips, pictures and titles sit in this HDR timeline.
@@ -152,7 +152,7 @@ struct TimelineSettingsView: View {
                     Text("A: as converted").tag(false)
                     Text("B: as on an SDR screen").tag(true)
                 }
-                .accessibilityIdentifier("timeline.sdrAB")
+                .identified("timeline.sdrAB")
             }
         } header: {
             Text("Picture")
@@ -172,16 +172,16 @@ struct TimelineSettingsView: View {
             Picker("Audio", selection: encoding.audio) {
                 ForEach(AudioCodec.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            .accessibilityIdentifier("timeline.audioCodec")
+            .identified("timeline.audioCodec")
             Picker("Sample rate", selection: encoding.sampleRate) {
                 ForEach(Encoding.sampleRates, id: \.self) { Text("\(Double($0) / 1000, format: .number) kHz").tag($0) }
             }
-            .accessibilityIdentifier("timeline.sampleRate")
+            .identified("timeline.sampleRate")
             if encoding.wrappedValue.audio == .aac {
                 Picker("Bit rate", selection: encoding.audioKbps) {
                     ForEach(Encoding.audioKbpsChoices, id: \.self) { Text("\($0) kb/s").tag($0) }
                 }
-                .accessibilityIdentifier("timeline.audioKbps")
+                .identified("timeline.audioKbps")
             }
         } header: {
             Text("Sound")

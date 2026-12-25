@@ -34,7 +34,7 @@ struct IncompleteEdit: View {
                                 Text("\(Text("The file’s camera profile").bold()): it couldn’t be read from your server. \(failure)")
                                 Button("Try again") { model.askCameraProfile() }
                                     .chip()
-                                    .accessibilityIdentifier("incomplete.profile")
+                                    .identified("incomplete.profile")
                             } else {
                                 Text("\(Text("The file’s camera profile").bold()): reading it from your server…")
                             }
@@ -43,7 +43,7 @@ struct IncompleteEdit: View {
                                 Text("\(Text("The film stock “\(id)”").bold()): it couldn’t be read from your server. \(failure)")
                                 Button("Try again") { model.askFilmStock() }
                                     .chip()
-                                    .accessibilityIdentifier("incomplete.slide")
+                                    .identified("incomplete.slide")
                             } else {
                                 Text("\(Text("The film stock “\(id)”").bold()): reading it from your server…")
                             }
@@ -51,16 +51,16 @@ struct IncompleteEdit: View {
                             Text("The LUT \(Text("“\(name)”").bold()): it isn’t on this iPhone.")
                             Button("Import its .cube file…") { importing = (id, name) }
                                 .chip()
-                                .accessibilityIdentifier("incomplete.lut")
+                                .identified("incomplete.lut")
                         case .stock(let id):
                             Text("The film stock \(Text("“\(id)”").bold()): it isn’t on this iPhone.")
                             HStack(spacing: 6) {
                                 Button("Import its stock file…") { importingStock = id }
                                     .chip()
-                                    .accessibilityIdentifier("incomplete.stock")
+                                    .identified("incomplete.stock")
                                 Button("How to get a stock file") { stocksHelp = true }
                                     .controlButton(.quiet)
-                                    .accessibilityIdentifier("incomplete.stockHelp")
+                                    .identified("incomplete.stockHelp")
                             }
                         }
                     }
@@ -74,7 +74,7 @@ struct IncompleteEdit: View {
                 }
                 Button(missing.count == 1 ? "Edit without it" : "Edit without them") { model.editWithout() }
                     .chip(.primary)
-                    .accessibilityIdentifier("incomplete.without")
+                    .identified("incomplete.without")
                 Caption(text: "Takes those parts out and keeps the rest of the edit, as a new version: the one with them stays in History.")
             }
             .padding(14)

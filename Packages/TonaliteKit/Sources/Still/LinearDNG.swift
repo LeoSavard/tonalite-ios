@@ -52,13 +52,18 @@ public final class LinearDNGWriter {
     /// `subsecond` and `focalLength35` are EXIF's SubsecTimeOriginal and FocalLenIn35mmFilm, for a photo rather
     /// than a merge (a test set's, `docs/PANORAMA.md`); `uniqueCameraModel` DNG's, "Tonalité merge" for a merge.
     /// `userCrop`: the file keeps a place for DefaultUserCrop, the whole picture until `finish(userCrop:)` says less.
+    /// `depth`: a map of what the picture sees, as it is stored, carried as a camera's DNG carries one (DepthDNG.swift).
     public init(url: URL, width: Int, height: Int, baselineExposure: Float, orientation: UInt16 = 1,
                 make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil, previewEdge: Int = 512,
                 subsecond: String? = nil, focalLength35: Int? = nil, uniqueCameraModel: String = "Tonalité merge",
-                userCrop: Bool = false) throws {
+                userCrop: Bool = false, depth: DepthMap? = nil) throws {
         guard width > 0, height > 0, width * height * 6 + width * height / 4 < Int(UInt32.max) else {
             throw MosaicDNG.Failure.shape("a picture of \(width) × \(height) is beyond what a TIFF can address")
         }
+        if let d = depth, d.metres.count != d.width * d.height || d.width < 1 || d.height < 1 {
+            throw MosaicDNG.Failure.shape("the depth map is \(d.width) × \(d.height) with \(d.metres.count) values")
+        }
+        let depth = depth.flatMap { DepthDNG($0) }
         (self.width, self.height, self.url) = (width, height, url)
         previewStep = max(1, Int((Double(max(width, height)) / Double(previewEdge)).rounded(.up)))
         previewWidth = max(1, width / previewStep)
@@ -89,7 +94,7 @@ public final class LinearDNGWriter {
             .long(323, [UInt32(edge)]),            // TileLength
             .long(324, [UInt32](repeating: 0, count: tiles)),  // TileOffsets, filled in at the end
             .long(325, [UInt32](repeating: 0, count: tiles)),  // TileByteCounts, likewise
-            .long(330, [0]),                       // SubIFDs: the preview, placed below
+            .long(330, depth == nil ? [0] : [0, 0]),  // SubIFDs: the preview and the depth, placed below
             .short(339, [3, 3, 3]),                // SampleFormat: IEEE float
             .bytes(50706, [1, 7, 1, 0]),           // DNGVersion: written to DNG 1.7.1.0
             .bytes(50707, [1, 4, 0, 0]),           // DNGBackwardVersion: 1.4 for floats and Deflate (DNG 1.7.1, Appendix A)
@@ -109,6 +114,7 @@ public final class LinearDNGWriter {
         if let make { ifd0.append(.ascii(271, make)) }
         if let notes { ifd0.append(.ascii(270, notes)) }
         // DefaultUserCrop (DNG 1.4): top, left, bottom, right as shares of the picture; 0, 0, 1, 1 is all of it.
+        if let depth { ifd0 += depth.main }
         if userCrop { ifd0.append(.fractions(Self.userCropTag, [(0, 1), (0, 1), (1, 1), (1, 1)])) }
         let previewIFD: [TIFF.Entry] = [
             .long(254, [1]),
@@ -125,10 +131,12 @@ public final class LinearDNGWriter {
             TIFF.Entry.previewSRGB,
         ] + TIFF.Entry.resolution
         var dirs: [(entries: [TIFF.Entry], pixels: Int)] = [(ifd0, 0), (previewIFD, preview.count)]
+        if let depth { dirs.append((depth.directory, depth.samples.count)) }
+        let subs = dirs.count - 1
         if !exif.isEmpty { dirs.append((exif, 0)) }
         let (head, strips) = TIFF.head(dirs) { at in
-            var links: [TIFF.Entry] = [.long(330, [UInt32(at[1])])]
-            if !exif.isEmpty { links.append(.long(34665, [UInt32(at[2])])) }
+            var links: [TIFF.Entry] = [.long(330, at[1...subs].map(UInt32.init))]
+            if !exif.isEmpty { links.append(.long(34665, [UInt32(at[subs + 1])])) }
             return [0: links]
         }
         previewStart = strips[1]
@@ -138,12 +146,14 @@ public final class LinearDNGWriter {
         guard let o = d0[324], let c = d0[325] else { throw MosaicDNG.Failure.shape("no tile tables") }
         (offsetsAt, countsAt) = (o.at, c.at)
         userCropAt = d0[Self.userCropTag]?.at
-        at = previewStart + preview.count
+        // The tiles after the preview, or after the depth map that follows it.
+        at = depth.map { strips[2] + $0.samples.count } ?? previewStart + preview.count
         at += at % 2
         FileManager.default.createFile(atPath: url.path, contents: nil)
         handle = try FileHandle(forWritingTo: url)
         var start = head
         start.count = at                           // the preview's place, written at the end
+        if let depth { start.replaceSubrange(strips[2]..<(strips[2] + depth.samples.count), with: depth.samples) }
         try handle.write(contentsOf: start)
     }
 

@@ -113,7 +113,7 @@ struct VersionTreeList<Document: HistoryDocument, Actions: View>: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(current ? [.isSelected, .isButton] : .isButton)
             .accessibilityHint("Opens this version. Press and hold for what can be done with it.")
-            .accessibilityIdentifier("version.row")
+            .identified("version.row")
             Menu {
                 actions(node)
             } label: {
@@ -121,7 +121,7 @@ struct VersionTreeList<Document: HistoryDocument, Actions: View>: View {
             }
             .controlButton(.quiet)
             .accessibilityLabel("What to do with \(name)")
-            .accessibilityIdentifier("version.menu")
+            .identified("version.menu")
         }
         .frame(height: Self.row)
         .background(current ? Color.raised.opacity(0.6) : Color.clear, in: .rect(cornerRadius: 6))

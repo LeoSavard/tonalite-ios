@@ -79,6 +79,11 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     public var asShot: Chromaticity = WhitePoint.d65 { didSet { developedFor = nil; view?.requestDraw() } }
     /// Whether the photo is a RAW (scene-referred) rather than a developed file.
     public var isRAW = false { didSet { developedFor = nil; view?.requestDraw() } }
+    /// The photo's camera, where it is known (`DecodedImage.camera`): what the channels' tool reaches the photosites
+    /// with. nil has it change the finished picture's channels instead.
+    public var sensor: CameraColor? {
+        didSet { if sensor != oldValue { developedFor = nil; view?.requestDraw() } }
+    }
     /// The photo's camera and the profile its file carries, where both are known (a photo from the server): an edit
     /// that asks for the file's profile (`EditRecipe.cameraProfile`) renders with it. nil renders with the camera's
     /// matrix alone.
@@ -95,6 +100,8 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     /// The crop, straighten, keystone and turns the view shows (`Geometry`): the shown edit's, or in the crop tool
     /// the whole picture around the crop. Nil shows the picture as developed. The map it makes is applied by the
     /// present pass, as Tonalité's view pass applies it, so the developed texture is never resampled on the way.
+    /// Its pane, for a panorama looked at from inside or cropped there, is applied there too: looking around only
+    /// presents again.
     public var geometry: Geometry? { didSet { if geometry != oldValue { view?.requestDraw() } } }
     /// Another version, left of a vertical line `at` this share of the view's width; the edit is right of it.
     public var split: (recipe: EditRecipe, at: Double)? { didSet { view?.requestDraw() } }
@@ -121,10 +128,10 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         }
         return CGSize(width: size.x, height: size.y)
     }
-    /// Output (0…1) → the developed texture's uv, for the present pass.
+    /// Output (0…1) → the developed texture's uv, for the present pass; or, with a pane, the pane's.
     private var shownMap: Matrix3 {
         guard let size = pictureSize, let geometry, !geometry.isIdentity else { return .identity }
-        return geometry.toPicture(Double(size.x) / Double(max(1, size.y)))
+        return geometry.toPicture(geometry.seenAspect(size))
     }
     /// Show each image pixel as a sharp square when the image is enlarged (the loupe), rather than smoothed.
     public var pixelated = false { didSet { view?.requestDraw() } }
@@ -451,6 +458,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 of: shownSize ?? CGSize(width: image.width, height: image.height),
                 in: CGSize(width: target.width, height: target.height)).rect
             let map = shownMap
+            let pane = geometry?.pane?.map
             let levels = HistogramKernel.thresholds(headroom: headroom)
             let clip = Clipping(
                 high: showClipping.high, low: showClipping.low, highLevel: levels.high, lowLevel: levels.low)
@@ -465,15 +473,17 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 develop(split.recipe, from: otherSource, into: other, headroom: headroom, lensed: true, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
-                    into: commands, source: other, destination: target, placement: placement, geometry: map,
-                    background: background, clip: clip, nearest: pixelated, columns: 0..<line, focus: peaking)
+                    into: commands, source: other, destination: target, placement: placement, geometry: map, pane: pane,
+                    background: background, clip: clip, nearest: pixelated, columns: 0..<line, focus: peaking,
+                    transparent: split.recipe.channels?.isTransparent == true)
                 columns = line..<Float(target.width)
             }
             present.encode(
-                into: commands, source: developed, destination: target, placement: placement, geometry: map,
+                into: commands, source: developed, destination: target, placement: placement, geometry: map, pane: pane,
                 background: background, clip: clip, nearest: pixelated, columns: columns,
                 mask: develops ? maskShown(headroom: headroom, size: SIMD2(developed.width, developed.height), commands: commands) : nil,
-                focus: peaking.map { focusThroughLens($0, for: recipe, commands: commands) })
+                focus: peaking.map { focusThroughLens($0, for: recipe, commands: commands) },
+                transparent: develops && recipe.channels?.isTransparent == true)
             if develops, histogramDue { countTones(developed, headroom: headroom, into: commands) }
             if Self.diary {
                 commands.addCompletedHandler { b in
@@ -805,7 +815,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard let image, let source else { return }
         let parameters = DevelopParameters(
             recipe, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
-            slide: slideStock)
+            slide: slideStock, sensor: sensor, opaque: false)
         // The loupe's tile is part of a larger frame: its grain is the frame's, where the tile sits in it, and its
         // density map the whole photo's.
         let frame = partOf.map { (origin: $0.origin, longEdge: max($0.frame.x, $0.frame.y)) }
@@ -851,7 +861,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard let i = shownMask, recipe.masks.indices.contains(i) else { return nil }
         let parameters = DevelopParameters(
             recipe, asShot: asShot, headroom: headroom, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
-            slide: slideStock)
+            slide: slideStock, sensor: sensor)
         let whole = partOf?.whole ?? self
         // Over the picture shown, which went through the lens correction.
         guard let texture = whole.maskTexture(for: recipe, whiteBalance: parameters.whiteBalance, lensed: true, commands: commands) else { return nil }
@@ -1015,7 +1025,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
         let parameters = DevelopParameters(
             recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
-            slide: slideStock)
+            slide: slideStock, sensor: sensor)
         // The photo through the edit's chain before the develop (spots, detail, lens, depth), as the screen shows it.
         let source = developSource(for: recipe, commands: commands) ?? image
         developKernel.encode(
@@ -1055,7 +1065,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         guard let target = gpu.device.makeTexture(descriptor: d) else { return nil }
         let parameters = DevelopParameters(
             recipe, asShot: asShot, headroom: 1, isRAW: isRAW, stock: stock(for: recipe), camera: cameraProfile,
-            slide: slideStock)
+            slide: slideStock, sensor: sensor)
         developKernel.encode(
             into: commands, source: image, destination: target, parameters: parameters,
             region: parameters.needsLocalMap ? regionMap() : nil, haze: parameters.needsHazeMap ? hazeMap(parameters) : nil)

@@ -61,6 +61,11 @@ public struct Plan: Sendable {
     /// TIFF's orientation for the result.
     public var orientation: UInt16 = 1
 
+    /// How its picture lies around the camera.
+    public var place: PanoramaPlace? {
+        PanoramaPlace(projection: projection.rawValue, focal: focal, origin: origin, width: width, height: height)
+    }
+
     /// The world direction of a pixel's centre.
     @inline(__always)
     func direction(_ x: Int, _ y: Int) -> (Double, Double, Double)? {
@@ -162,7 +167,7 @@ public enum Stitcher {
     @discardableResult
     public static func render(_ frames: [Frame], plan: Plan, photometric: Photometric, baselineExposure: Float, to url: URL,
                               make: String? = "Apple", model: String = "iPhone", dateTime: String? = nil, notes: String? = nil,
-                              seams: Seams? = nil, headroom decided: Float? = nil,
+                              seams: Seams? = nil, headroom decided: Float? = nil, depth: DepthMap? = nil,
                               progress: (Double) -> Void = { _ in }) throws -> Result {
         // The brightest a corrected frame can be: its brightest pixel (the sensor's white, or a decoded photo's
         // highlights) over its smallest correction.
@@ -175,9 +180,12 @@ public enum Stitcher {
             }
         }
         let headroom = decided ?? brightest * 1.02
+        // The file says how it lies around the camera, for whoever looks around in it (`PanoramaPlace`).
+        let lies = plan.orientation == 1 ? plan.place?.said : nil
         let writer = try LinearDNGWriter(url: url, width: plan.width, height: plan.height,
                                          baselineExposure: baselineExposure + Steady.log2(headroom), orientation: plan.orientation,
-                                         make: make, model: model, dateTime: dateTime, notes: notes, userCrop: true)
+                                         make: make, model: model, dateTime: dateTime,
+                                         notes: [notes, lies].compactMap { $0 }.joined(separator: "; "), userCrop: true, depth: depth)
         // Each frame's rows of the result, from its outline.
         let spans: [(Int, Int)] = frames.map { v in
             guard let b = Plan.bounds(v, projection: plan.projection, middle: plan.middle, steps: 32) else { return (Int.max, Int.min) }
