@@ -121,7 +121,8 @@ were cut to the web's short words where the web has the same line, or moved:
   what is asked before something is deleted.
 
 **Retouch** keeps its fuller words, a tap away: the owner had found one line too vague (2026-11-19). `StyleTests` holds captions and
-hints to 15 words. The web's own Retouch text is long again on its main, with no reason given; its session has been told.
+hints to 15 words. The web had kept its
+long text for the same reason, and takes this form too.
 
 
 ## Style
