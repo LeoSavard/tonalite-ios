@@ -92,7 +92,7 @@ let package = Package(
         // HLG frames, movies, and what a screen shows of them.
         .target(name: "Video", dependencies: ["MetalKernels"]),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
-        .target(name: "Capture", dependencies: ["MetalKernels", "RawIngest", "Video", "Still"], swiftSettings: swift5),
+        .target(name: "Capture", dependencies: ["MetalKernels", "RawDecode", "RawIngest", "Video", "Still"], swiftSettings: swift5),
         // The develop as a Mac command (a take, or 'btp2' frames, to a movie).
         .executableTarget(name: "take-develop", dependencies: ["MetalKernels", "RawIngest", "Video", "Capture"],
                           swiftSettings: swift5),
