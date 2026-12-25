@@ -384,6 +384,12 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                        several.hardwareCost, several.systemPressureCost))
         }
         telemetry = Telemetry(log: events, folder: dir, session: session) { [weak self] in self?.tickState() ?? [:] }
+        if onLens != nil {
+            button = HardwareButton(on: session, bias: biasRange, now: { (cam.exposureTargetBias, cam.lensPosition) }, onBias: { [weak self] v in
+                self?.setBias(v)
+                self?.onBias?(v)
+            }, onLens: { [weak self] v in self?.onLens?(v) }, say: say)
+        }
         session.startRunning()
         if settings.motion {
             let m = MotionLog()
@@ -822,6 +828,12 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     public func focus(at point: CGPoint, hold: Bool = false) { cameraControl?.focus(at: point, hold: hold) }
 
     public func setBias(_ stops: Float) { cameraControl?.setBias(stops) }
+
+    /// Told that Camera Control moved the compensation, or the lens, which the screen's controls then set (HardwareButton.swift). Set
+    /// before `open`: without them there is no such control.
+    public var onBias: (@Sendable (Float) -> Void)?
+    public var onLens: (@Sendable (Float) -> Void)?
+    private var button: HardwareButton?
 
     /// The shutter, ISO, white balance, focus, and how the next take is turned and plays.
     public func setControls(_ c: CameraControls) { cameraControl?.apply(c) }

@@ -204,7 +204,7 @@ ProRAW where iOS offers no other, in iOS's own DNG, its `Software` made ours so 
 single photo of one lens, without depth: the flash puts Depth out, and Depth the flash. Auto fires where the camera wants more
 light than 1/15 s at ISO 1000: iOS's own judgement (`isFlashScene`) is the photo output's, which is not there to ask. The
 shot's notes say what iOS offered, whether it fired, and how long the frames were away; a photo that could not be taken says why
-on the screen. **Not tried on the phone yet.**
+on the screen. It works on the owner's phone (2026-12-25).
 
 The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
 phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.
@@ -252,6 +252,18 @@ the video camera's real screen in the simulator, with no camera behind it.
 **The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
 top, near at the foot with the nearest the lens goes. It leaves after 4 s; moved, the focus is by hand until Auto or another tap.
 In video another tap only moves where the camera exposes, as before, while the focus is by hand.
+
+**Held sideways** (the owner, 2026-12-25: a picture no larger than a stamp; then "not making great use of the extra space to the
+right"), the picture lies as the sensor does and takes the height, the controls in a column at the hand's edge: the modes and the
+scope, Shutter, ISO and Mode, then the lenses one over the other beside the shutter, where the thumb is, with the last shot and
+video under it. iOS keeps as much clear at the edge without the island as at the one with it; at the right both cameras take that
+strip back (`CameraEdges.used`). `testPhotoModeSideways` holds it to this, turned both ways.
+
+**Camera Control**, the button on the phone's side (`Capture/HardwareButton.swift`; the owner, 2026-12-25), in photo and in video: a
+light press shows Exposure (the compensation, three stops either way) or Focus (as the focus slider), a slide on it moves the one
+shown, and a press is the shutter, as the volume buttons are (in video not while the sound is heard in headphones, whose volume
+they are). In photo mode a compensation shows on the picture while there is one, and a tap there takes it back. Settings, Camera
+has it off. The simulator has no such button: **not tried on the phone yet**.
 
 The exposure row has a third chip, at its far end, which says what the shutter takes: **Single**, unlit, until one of
 its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and **Burst**, with a line saying what

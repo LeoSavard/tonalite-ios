@@ -5,6 +5,7 @@
 
 #if os(iOS)  // the cameras' screens: the iPhone only (on Linux there is no SwiftUI, docs/CI.md)
 import SwiftUI
+import UIKit
 
 public enum CameraEdges {
     /// The way back, a 44-point button: its middle 38 points in and 34 down, level with the Dynamic Island and inside the
@@ -15,6 +16,18 @@ public enum CameraEdges {
     public static let bottom: CGFloat = 24
     /// Where what is under the island and the way back begins.
     public static func top(_ edges: EdgeInsets) -> CGFloat { max(edges.top, backTop + 44) + 2 }
+    /// The edges as the cameras' screens keep them. Held sideways, iOS leaves as much clear at the edge without the island as at the
+    /// one with it: at the right, that strip is taken back, clear only of the corners' curve (the owner, 2026-12-25: "not making
+    /// great use of the extra space to the right"); at the left the way back stands in it.
+    @MainActor public static func used(_ edges: EdgeInsets) -> EdgeInsets {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        // The phone's top, and the island with it, is at the left when the Home indicator's edge is at the right.
+        guard scene?.effectiveGeometry.interfaceOrientation == .landscapeRight else { return edges }
+        var e = edges
+        e.trailing = min(e.trailing, 24)
+        return e
+    }
+
     /// The foot of the island or the notch, where there is one, from which free ground begins.
     public static func islandFoot(_ edges: EdgeInsets) -> CGFloat { edges.top >= 40 ? edges.top - 10 : 0 }
 }

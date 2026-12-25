@@ -294,6 +294,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         say("photo: " + cameras.map(\.label).joined(separator: ", ") + "; depth " + way.rawValue)
         let main = devices[.main]!
         rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
+        attachButton()
         session.startRunning()
         lock.withLock { running = true }
         watchSession()
@@ -324,6 +325,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                             zooms[.telephoto]!, zooms[.main]!))
         say("photo: the triple camera; depth " + depth.rawValue)
         rotation = AVCaptureDevice.RotationCoordinator(device: t, previewLayer: nil)
+        attachButton()
         session.startRunning()
         lock.withLock { running = true }
         watchSession()
@@ -583,6 +585,36 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         dev.unlockForConfiguration()
     }
 
+    // MARK: Exposure compensation, and Camera Control
+
+    /// Told, from the button's queue, that Camera Control moved the compensation or the lens (HardwareButton.swift).
+    public var onBias: (@Sendable (Float) -> Void)?
+    public var onLens: (@Sendable (Float) -> Void)?
+    private var button: HardwareButton?
+    /// The compensation asked for, in stops, set again after a shot that took the camera's format away. Under `lock`.
+    private var bias: Float = 0
+
+    /// Brighter or darker than the camera would expose by itself, in stops; with a shutter and an ISO held by hand it has no say.
+    public func setBias(_ stops: Float) {
+        lock.withLock { bias = stops }
+        guard let dev = triple ?? devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+        dev.setExposureTargetBias(min(max(stops, dev.minExposureTargetBias), dev.maxExposureTargetBias))
+        dev.unlockForConfiguration()
+    }
+
+    private func attachButton() {
+        guard let dev = triple ?? devices[.main] else { return }
+        button = HardwareButton(on: session, bias: dev.minExposureTargetBias...dev.maxExposureTargetBias,
+                                now: { [weak self] in (self?.lock.withLock { self?.bias } ?? 0, dev.lensPosition) },
+                                onBias: { [weak self] v in
+                                    self?.setBias(v)
+                                    self?.onBias?(v)
+                                }, onLens: { [weak self] v in
+                                    self?.focus(lens: v)
+                                    self?.onLens?(v)
+                                }, say: { say("photo: " + $0) })
+    }
+
     /// The lens where a hand put it, until a tap focuses again. Under `lock`.
     private var handLens: Float?
 
@@ -592,8 +624,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         refocus()
     }
 
-    /// The hand's focus set again: a format given back to a camera, after the depth or the flash, takes it away.
+    /// The hand's focus and the compensation set again: a format given back to a camera, after the depth or the flash, takes it away.
     public func refocus() {
+        let stops = lock.withLock { bias }
+        if stops != 0 { setBias(stops) }
         guard let lens = lock.withLock({ handLens }), let dev = devices[.main], dev.isLockingFocusWithCustomLensPositionSupported,
               (try? dev.lockForConfiguration()) != nil else { return }
         dev.setFocusModeLocked(lensPosition: min(max(lens, 0), 1))
