@@ -70,7 +70,7 @@ public struct ControlButtonStyle: ButtonStyle {
             .lineLimit(1)
             .fixedSize(horizontal: chip, vertical: false)
             .padding(.horizontal, chip ? 12 : 0)
-            .foregroundStyle(Color.fg)
+            .foregroundStyle(tone == .primary && !pressed ? Color.ground : Color.fg)
             .frame(minWidth: Metrics.control, minHeight: Metrics.control)
             .background {
                 let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
@@ -81,7 +81,8 @@ public struct ControlButtonStyle: ButtonStyle {
                     case .quiet: Color.clear
                     case .panel: shape.fill(Color.raised).strokeBorder(Color.line, lineWidth: 1)
                     case .overPicture: shape.fill(Color.ground.opacity(0.55)).background(.ultraThinMaterial, in: shape)
-                    case .primary: shape.fill(Color.pickGround).strokeBorder(Color.pick, lineWidth: 1)
+                    // White is what to press, the blue only what is chosen (the owner, 2026-12-25).
+                    case .primary: shape.fill(Color.fg)
                     }
                 }
             }

@@ -71,9 +71,11 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Glossary", systemImage: "book") { glossary = true }
+                        .tint(Color.fg)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") }
+                        .tint(Color.fg)
                 }
             }
         }

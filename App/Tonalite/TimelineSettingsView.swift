@@ -49,6 +49,7 @@ struct TimelineSettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.identified("timeline.done")
+                        .tint(Color.fg)
                 }
             }
         }

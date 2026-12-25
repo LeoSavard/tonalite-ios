@@ -66,6 +66,7 @@ struct ExportSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(phase == .running ? "Hide" : "Close") { dismiss() }
+                        .tint(Color.fg)
                 }
                 if phase == .idle || isFailed {
                     ToolbarItem(placement: .confirmationAction) {

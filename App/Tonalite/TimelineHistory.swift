@@ -37,7 +37,7 @@ struct TimelineHistorySheet: View {
             .background(Color.ground)
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(Color.fg) } }
             .alert("Name this version", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
                 TextField("Name", text: $name)
                 Button("Save") { if let naming { library.labelVersion(model.project.id, node: naming.id, name) } }

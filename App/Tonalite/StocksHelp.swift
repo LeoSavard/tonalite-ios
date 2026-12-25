@@ -40,7 +40,7 @@ struct StocksHelp: View {
             .navigationTitle("Film stocks")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.tint(Color.fg) }
             }
         }
         .identified("help.stocks")

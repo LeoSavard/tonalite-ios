@@ -42,7 +42,7 @@ struct ConflictTimelineSheet: View {
             .navigationTitle("Changed in two places")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() }.tint(Color.fg) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saving ? "Keeping…" : "Keep") {
                         saving = true
@@ -52,6 +52,7 @@ struct ConflictTimelineSheet: View {
                         }
                     }
                     .disabled(saving)
+                        .tint(Color.fg)
                 }
             }
         }

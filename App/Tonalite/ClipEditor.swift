@@ -286,6 +286,7 @@ struct ClipEditorView: View {
                         Button("Delete this video", systemImage: "trash", role: .destructive) { deleting = true }
                     } label: { Label("Clip", systemImage: "ellipsis.circle") }
                     .identified("clip.menu")
+                        .tint(Color.fg)
                 }
             }
             if model.clip?.onServer == true {
@@ -294,6 +295,7 @@ struct ClipEditorView: View {
                         Button("Remove from this iPhone", systemImage: "minus.circle", role: .destructive) { removing = true }
                     } label: { Label("Clip", systemImage: "ellipsis.circle") }
                     .identified("clip.menu")
+                        .tint(Color.fg)
                 }
             }
         }

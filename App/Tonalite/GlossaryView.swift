@@ -69,7 +69,7 @@ struct GlossaryView: View {
             .navigationTitle("Glossary")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.tint(Color.fg) }
             }
             .navigationDestination(for: Glossary.Entry.self) { e in
                 GlossaryEntryView(entry: e) { id in

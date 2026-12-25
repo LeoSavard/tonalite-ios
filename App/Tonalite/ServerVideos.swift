@@ -409,7 +409,7 @@ struct ServerVideoBrowser: View {
             .navigationDestination(for: ServerBrowser.Place.self) { place in
                 ServerVideoFolderView(place: place, client: client, opener: opener) { open($0) }
             }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { opener.cancel(); dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { opener.cancel(); dismiss() }.tint(Color.fg) } }
             .alert("Can’t open the clip", isPresented: Binding(get: { opener.failure != nil }, set: { if !$0 { opener.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(opener.failure ?? "") }

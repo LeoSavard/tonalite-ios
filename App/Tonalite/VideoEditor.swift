@@ -1247,6 +1247,7 @@ struct VideoEditorView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { settings = true } label: { Label("Timeline settings", systemImage: "gearshape") }
                     .identified("video.settings")
+                    .tint(Color.fg)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -1260,6 +1261,7 @@ struct VideoEditorView: View {
                     Label("Timeline", systemImage: "ellipsis.circle")
                 }
                 .identified("video.project")
+                    .tint(Color.fg)
             }
         }
         .alert("Name of the timeline", isPresented: $naming) {
@@ -1298,7 +1300,7 @@ struct VideoEditorView: View {
                 .background(Color.ground)
                 .navigationTitle("Not on your server yet")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMissing = false } } }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMissing = false }.tint(Color.fg) } }
             }
             .presentationDetents([.medium, .large])
         }
@@ -1526,7 +1528,7 @@ struct ExportsSheet: View {
             .background(Color.ground)
             .navigationTitle("Exports")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(Color.fg) } }
             .sheet(item: Binding(get: { sharing.map(SharedFile.init) }, set: { sharing = $0?.url })) { file in
                 ShareSheet(url: file.url).presentationDetents([.medium, .large])
             }
@@ -1664,7 +1666,7 @@ struct ClipPicker: View {
             .navigationTitle(keys.isEmpty ? "Your clips" : "Your clips · \(keys.count) in the storyline")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(Color.fg) }
             }
             .task { await library.rescan() }
         }

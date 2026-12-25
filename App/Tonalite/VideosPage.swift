@@ -28,22 +28,16 @@ struct VideosPage: View {
                 Text("Develop your takes: the camera keeps each take as it was recorded, and Takes develops it into a film. Then cut films and other videos into a timeline, and edit each clip on its own: its grade, sound and steadying apply wherever it is used.")
                     .font(.subheadline).foregroundStyle(Color.fg2)
                 HStack(spacing: 8) {
-                    NavigationLink(value: HomePage.takes) { buttonLabel("Takes", systemImage: "film.stack", filled: true) }
+                    NavigationLink(value: HomePage.takes) { WideButtonLabel(title: "Takes", systemImage: "film.stack") }
                         .buttonStyle(.plain)
                         .identified("home.takes")
-                    Button { newName = "New timeline"; naming = true } label: {
-                        buttonLabel("New timeline", systemImage: "plus.rectangle.on.rectangle", filled: true)
-                    }
-                    .buttonStyle(.plain)
+                    WideButton("New timeline", systemImage: "plus.rectangle.on.rectangle") { newName = "New timeline"; naming = true }
                     .identified("videos.newTimeline")
                 }
                 .padding(.top, 16)
                 // Your server's clips, when it lets this phone in (ServerVideos.swift: library mode).
                 if server.hasVideoLibrary {
-                    Button { browsingServer = true } label: {
-                        buttonLabel("From your server", systemImage: "externaldrive", filled: true)
-                    }
-                    .buttonStyle(.plain)
+                    WideButton("From your server", systemImage: "externaldrive") { browsingServer = true }
                     .accessibilityHint("Your server’s videos, to open and edit on their previews")
                     .identified("videos.server")
                     .padding(.top, 8)
@@ -92,14 +86,6 @@ struct VideosPage: View {
             await library.load()
             await TimelineSync.shared.syncAll()
         }
-    }
-
-    private func buttonLabel(_ title: String, systemImage: String, filled: Bool) -> some View {
-        Label(title, systemImage: systemImage)
-            .font(.subheadline.weight(.medium))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(filled ? Color.ground : Color.fg)
-            .background(filled ? Color.fg : Color.clear, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
     }
 
     private func sectionTitle(_ title: String) -> some View {

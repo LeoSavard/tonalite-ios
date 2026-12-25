@@ -214,9 +214,10 @@ struct MergePhotosView: View {
                     Hint(model.kind.explanation, more: model.kind.details)
                         .id(model.kind)
                     HStack(spacing: 8) {
-                        button("From Photos", systemImage: "photo.on.rectangle") { choosing = true }
+                        // White while choosing is what comes next; then Merge is.
+                        WideButton("From Photos", systemImage: "photo.on.rectangle", quiet: enough) { choosing = true }
                             .identified("merge.photos")
-                        button("From Files", systemImage: "folder") { browsing = true }
+                        WideButton("From Files", systemImage: "folder", quiet: enough) { browsing = true }
                             .identified("merge.files")
                     }
                     .disabled(model.merging != nil)
@@ -249,7 +250,7 @@ struct MergePhotosView: View {
                         .accessibilityElement(children: .combine)
                         .identified("merge.progress")
                     } else {
-                        Button("Merge") {
+                        WideButton("Merge", systemImage: "rectangle.split.3x1", quiet: !enough) {
                             working = true
                             model.merge { url, leftOut in
                                 working = false
@@ -261,7 +262,7 @@ struct MergePhotosView: View {
                                 }
                             }
                         }
-                        .disabled(model.sources.count < 2 || model.fetching > 0)
+                        .disabled(!enough || model.fetching > 0)
                         .identified("merge.go")
                     }
                     if let problem = model.problem {
@@ -276,6 +277,7 @@ struct MergePhotosView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }.disabled(model.merging != nil)
+                        .tint(Color.fg)
                 }
             }
             .fullScreenCover(isPresented: $working) {
@@ -339,6 +341,9 @@ struct MergePhotosView: View {
         .disabled(model.merging != nil)
     }
 
+    /// Photos enough to merge.
+    private var enough: Bool { model.sources.count >= 2 }
+
     /// What the options are now, for the row that folds them.
     private var lit: String {
         ([model.projection?.title ?? "Automatic"] + [model.ignoreRotation ? "rotation ignored" : nil, model.smoothTones ? "smooth tones" : nil,
@@ -353,16 +358,5 @@ struct MergePhotosView: View {
             }
         }
         .identified(id)
-    }
-
-    private func button(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.medium))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(Color.ground)
-                .background(Color.fg, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 }

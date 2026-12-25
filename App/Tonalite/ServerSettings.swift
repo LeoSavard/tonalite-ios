@@ -155,7 +155,7 @@ struct PairSheet: View {
             .navigationTitle("Your server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(Color.fg) }
             }
         }
         .presentationDetents([.large])

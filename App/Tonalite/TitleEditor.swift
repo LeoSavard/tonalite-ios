@@ -55,6 +55,7 @@ struct TitleEditor: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.identified("title.done")
+                        .tint(Color.fg)
                 }
             }
         }

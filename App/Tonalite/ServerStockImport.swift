@@ -49,7 +49,7 @@ struct ServerStockImport: View {
             .navigationTitle("From the server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.tint(Color.fg) }
             }
             .task { await list() }
         }

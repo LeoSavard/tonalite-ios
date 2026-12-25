@@ -77,7 +77,7 @@ struct ControlButtonStyle: ButtonStyle {
             .lineLimit(1)
             .fixedSize(horizontal: chip, vertical: false)
             .padding(.horizontal, chip ? 12 : 0)
-            .foregroundStyle(Color.fg)
+            .foregroundStyle(tone == .primary && !pressed ? Color.ground : Color.fg)
             .frame(minWidth: Metrics.control, minHeight: Metrics.control)
             .background {
                 let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
@@ -88,7 +88,8 @@ struct ControlButtonStyle: ButtonStyle {
                     case .quiet: Color.clear
                     case .panel: shape.fill(Color.raised).strokeBorder(Color.line, lineWidth: 1)
                     case .overPhoto: shape.fill(Color.ground.opacity(0.55)).background(.ultraThinMaterial, in: shape)
-                    case .primary: shape.fill(Color.pickGround).strokeBorder(Color.pick, lineWidth: 1)
+                    // White is what to press, the blue only what is chosen (the owner, 2026-12-25).
+                    case .primary: shape.fill(Color.fg)
                     }
                 }
             }
@@ -127,6 +128,41 @@ extension View {
     /// Tonalité's Chip: a word button, pressed (a toggle) or checked (one of several).
     func chip(_ tone: ControlButtonStyle.Tone = .panel, pressed: Bool = false) -> some View {
         buttonStyle(ControlButtonStyle(tone: tone, pressed: pressed, chip: true))
+    }
+}
+
+/// A page's or a sheet's main action, as wide as its place and 44 points tall: white; `quiet`, outlined, beside one.
+struct WideButton: View {
+    let title: String
+    let systemImage: String
+    var quiet = false
+    let action: () -> Void
+
+    init(_ title: String, systemImage: String, quiet: Bool = false, action: @escaping () -> Void) {
+        (self.title, self.systemImage, self.quiet, self.action) = (title, systemImage, quiet, action)
+    }
+
+    var body: some View {
+        Button(action: action) { WideButtonLabel(title: title, systemImage: systemImage, quiet: quiet) }.buttonStyle(.plain)
+    }
+}
+
+/// `WideButton`'s look, for a link that is one.
+struct WideButtonLabel: View {
+    let title: String
+    let systemImage: String
+    var quiet = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+        Label(title, systemImage: systemImage)
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(quiet ? Color.fg : Color.ground)
+            .background { shape.fill(quiet ? Color.clear : Color.fg).strokeBorder(quiet ? Color.line : Color.clear, lineWidth: 1) }
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.4)
     }
 }
 

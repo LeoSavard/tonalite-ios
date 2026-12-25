@@ -346,7 +346,7 @@ struct ServerExportSheet: View {
             .background(Color.ground)
             .navigationTitle("Export on your server")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(Color.fg) } }
             .task { await onServer.check(model.project) }
         }
         .presentationDetents([.medium, .large])

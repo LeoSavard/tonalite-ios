@@ -133,7 +133,7 @@ struct ServerBrowser: View {
             .navigationDestination(for: PanoramasPlace.self) { _ in
                 ServerPanoramas { key, name in open(key, name); dismiss() } openFile: { url in openFile(url); dismiss() }
             }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.tint(Color.fg) } }
             .task { await load() }
         }
         .tint(Color.pick)
@@ -335,10 +335,12 @@ struct ConflictSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Later") { model.keepConflictLater(); dismiss() }
                         .accessibilityHint("Keeps your version as a branch; the next save stays on it")
+                        .tint(Color.fg)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Keep these") { model.resolveConflict(yours: yours); dismiss() }
                         .identified("conflict.keep")
+                        .tint(Color.fg)
                 }
             }
         }
