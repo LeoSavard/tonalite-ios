@@ -178,6 +178,7 @@ private extension EditRecipe {
         set {
             var c = channels ?? Channels()
             c.background = Backdrop(hue: newValue.hue, saturation: newValue.saturation, luminance: newValue.luminance)
+                .picked(over: c.background)
             channels = c.isAtRest ? nil : c
         }
     }

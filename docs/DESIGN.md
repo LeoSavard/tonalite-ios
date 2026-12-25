@@ -465,6 +465,8 @@ one's choice or by nothing (`EditRecipe.channels`, `Develop/Channels.swift`), ov
   needs the camera's colour (`DecodedImage.camera`): any DNG's own tags, a maker's file the phone unpacks, or the server's
   for its photos. Without it (a RAW only Core Image reads) the panel offers the finished picture alone, and an edit that
   asks for the photosites renders on the finished picture.
+- **The background** starts black, and black and white hold no colour: a colour picked on the wheel while Luminance is at
+  either end takes it to 50 (`Backdrop.picked(over:)`; the owner, 2026-12-25; the server's S-66).
 - **Transparency**: the develop's alpha is the picture's opacity. The screen shows a board of two greys behind it
   (`Present.metal`), a TIFF keeps it, and what holds none is over black (`DevelopParameters(opaque:)`): a JPEG, a HEIC for
   Photos, a thumbnail, a film's frame.
