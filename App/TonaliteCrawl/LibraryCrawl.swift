@@ -69,6 +69,11 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 15), "no shutter")
         // Whatever an earlier run left lit.
         if app.buttons["photo.threeCameras"].isSelected { app.buttons["photo.threeCameras"].tap() }
+        let mode = app.buttons["photo.series"]
+        if mode.waitForExistence(timeout: 3), mode.label != "Mode Single" {
+            mode.tap()
+            app.buttons["photo.single"].tap()
+        }
         XCTAssertTrue(tele.waitForExistence(timeout: 5), "no lenses on the picture")
         XCTAssertTrue(main.isSelected, "the camera does not open on the main lens")
         if !depth.isSelected { depth.tap() }
