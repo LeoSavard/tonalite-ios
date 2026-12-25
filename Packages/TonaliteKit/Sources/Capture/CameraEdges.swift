@@ -3,6 +3,7 @@
 // Where the two cameras' screens, photo and video, keep what they share: to the screen's edges, the way back in the same
 // place beside the Dynamic Island, the shutter's row at the same height (the owner, 2026-12-25).
 
+#if os(iOS)  // the cameras' screens: the iPhone only (on Linux there is no SwiftUI, docs/CI.md)
 import SwiftUI
 
 public enum CameraEdges {
@@ -17,3 +18,4 @@ public enum CameraEdges {
     /// The foot of the island or the notch, where there is one, from which free ground begins.
     public static func islandFoot(_ edges: EdgeInsets) -> CGFloat { edges.top >= 40 ? edges.top - 10 : 0 }
 }
+#endif
