@@ -71,6 +71,9 @@ final class ScreensCrawl: XCTestCase {
         XCTAssertTrue(app.buttons["video.item.3"].waitForExistence(timeout: 5), "the clip let go on the storyline isn't in it")
         XCTAssertGreaterThan(s.clock()?.length ?? 0, length, "the timeline isn't longer with a fourth clip")
 
+        // Others wait: the timeline stays where it is, for the next one to be let go where it is seen.
+        XCTAssertEqual(s.element("video.timeline").frame, timeline, "the timeline moved with clips still waiting")
+
         // Over it: on the ruler, a lane of its own above the others.
         carry(s, to: CGPoint(x: timeline.midX + 30, y: timeline.minY + 6))
         XCTAssertEqual(s.count("video.overlay."), 4, "the clip let go above the lanes isn't an overlay")
