@@ -120,7 +120,7 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertEqual(last.label, "Open the merged photo", "the burst did not merge")
         // As it was, for the next.
         series.tap()
-        if burst.waitForExistence(timeout: 5), burst.isSelected { burst.tap() }
+        if app.buttons["photo.single"].waitForExistence(timeout: 5) { app.buttons["photo.single"].tap() }
         app.buttons["camera.close"].tap()
     }
 
