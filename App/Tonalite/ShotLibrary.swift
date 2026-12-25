@@ -129,6 +129,8 @@ struct ShotLibraryGrid: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Library").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityValue("\(library.items.count)")
+                .accessibilityIdentifier("library.header")
             if let problem = library.problem { Text(problem).font(.footnote).foregroundStyle(Color.warning) }
             if library.read, library.items.isEmpty {
                 Text("What you take with Tonalité’s camera shows here.").font(.footnote).foregroundStyle(Color.fg2)

@@ -41,14 +41,17 @@ final class LibraryCrawl: XCTestCase {
         // The newest has its bin once it is merged: until then the first bin is another's.
         let merged = Date().addingTimeInterval(90)
         while Date() < merged, app.staticTexts["Merging"].exists || app.staticTexts["Waiting"].exists { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        let header = app.staticTexts["library.header"], held = Int(header.value as? String ?? "") ?? -1
+        XCTAssertGreaterThan(held, 0, "the library does not say how many it holds")
         bin.tap()
         let sure = app.buttons["Delete"].firstMatch
         XCTAssertTrue(sure.waitForExistence(timeout: 5), "deleted without a question")
         keep(app, "the question before a deletion")
         sure.tap()
+        // One fewer: two bursts of one minute read alike.
         let gone = Date().addingTimeInterval(15)
-        while Date() < gone, shots.firstMatch.exists, shots.firstMatch.label == before { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
-        XCTAssertFalse(shots.firstMatch.exists && shots.firstMatch.label == before, "still there: “\(before)”")
+        while Date() < gone, header.value as? String != "\(held - 1)" { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        XCTAssertEqual(header.value as? String, "\(held - 1)", "“\(before)” was not deleted")
     }
 
     /// A photo by each lens (the owner, 2026-12-24): the lens chosen puts Depth out, the library says which took it, and
