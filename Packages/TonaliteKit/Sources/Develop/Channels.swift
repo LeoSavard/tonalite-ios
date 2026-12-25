@@ -53,6 +53,15 @@ public struct Backdrop: Codable, Sendable, Hashable {
         luminance = try c.decodeIfPresent(Double.self, forKey: .luminance) ?? 0
     }
 
+    /// This background, as changed from `was` by its wheel or slider (the web's `pickBackdrop`). Black and white hold no
+    /// colour, and the background starts black: a colour picked there would stay black whatever it was (the owner,
+    /// 2026-12-25), so it takes Luminance to the middle. Only a pick does: the slider goes to either end and stays.
+    public func picked(over was: Backdrop) -> Backdrop {
+        var next = self
+        if saturation > 0, hue != was.hue || saturation != was.saturation, luminance <= 0 || luminance >= 100 { next.luminance = 50 }
+        return next
+    }
+
     /// The colour, sRGB-encoded (the server's `Backdrop::srgb`): saturation a share of the most OKLab chroma sRGB holds
     /// at this hue and lightness (24 halvings from 0.4, past any), so none is clipped.
     public var srgb: RGB {

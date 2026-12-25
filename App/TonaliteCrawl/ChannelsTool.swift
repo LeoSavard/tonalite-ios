@@ -68,6 +68,15 @@ final class ChannelsTool: XCTestCase {
             XCTAssertTrue(sites.isSelected, "Photosites wasn't chosen")
             shot(app, "Channels, on the photosites")
         }
+
+        // Reset puts everything back in one step, and has nothing to do after.
+        let reset = app.buttons["channels.reset"]
+        block("green").tap()
+        XCTAssertTrue(reset.isEnabled, "Reset is greyed out with Green off")
+        reset.tap()
+        XCTAssertEqual(sentence.label, "Every channel in its own place", "Reset left the channels moved")
+        XCTAssertFalse(reset.isEnabled, "Reset is offered with nothing to put back")
+        if sites.exists { XCTAssertFalse(sites.isSelected, "Reset left the change on the photosites") }
     }
 
     @MainActor private func shot(_ app: XCUIApplication, _ name: String) {

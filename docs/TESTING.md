@@ -217,10 +217,17 @@ rounding of half precision on a light grey being up to 0.09; a sample over it is
 
 The seventh group, `channels` (2026-12-24), is the channels' tool on the photosites and on the finished picture, over a
 colour and over nothing, its opacity compared too. Its limits are 0.15 and 0.025: the server makes that picture in a pass
-of its own, so it is rounded to half precision twice. The other files were kept as they were when it was added
-(`server-commit` moved to the commit that has the tool): made again there, they differ slightly, the ingest's enough to
-fail `IngestReferenceTests`, by what the server's `main` changed since 69fab25, not by the tool (made at 5598057 and at
-the tool's commit, all fourteen are the same to the digit).
+of its own, so it is rounded to half precision twice. The other files were kept as they
+were when it was added (`server-commit` moved to the commit that has the tool). Made again there, they change for two
+reasons, neither of them the tool (made at 5598057 and at the tool's commit, all fourteen are the same to the digit):
+
+- `ingest-*`, `slide-*` and `local-contrast-grid`: the GPU they are made on. On an NVIDIA card under Vulkan they come out
+  the same at 69fab25 and at 5598057, and differ from the kept ones by rounding (the ingest's by one half-float step at
+  most; proxies 0.02 ΔE2000 on average). That is enough to fail `IngestReferenceTests`, whose limit on a proxy's mean is
+  0.001, so make those three where the kept ones were made (a Mac, by the server session's account, 2026-12-25).
+- `develop-*`: the server's default for Out-of-gamut colour, 100 at 69fab25 and 0 since 2dde5b9 (the owner's "Clip by
+  default"). An edit here that doesn't name it renders its colours beyond the display differently; the phone follows, and
+  its test passes on either set.
 
 | Vectors (server 69fab25, NVIDIA RTX 4000 Ada, Vulkan) | Values | Max / mean ΔE2000 | Worst sample |
 |---|---|---|---|

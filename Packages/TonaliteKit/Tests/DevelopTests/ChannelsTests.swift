@@ -120,6 +120,21 @@ struct ChannelsTests {
         #expect(Self.near(ChannelFinish.toSRGB * out.colour, RGB(1, 0.4, 0.6), 1e-6))
     }
 
+    @Test("A background colour picked while Luminance is at black or white is seen, and the slider still reaches both")
+    func picked() {
+        let black = Backdrop()
+        // The app's wheel sets the hue, then the saturation, each over the last.
+        let turned = Backdrop(hue: 140, saturation: 0, luminance: 0).picked(over: black)
+        #expect(turned.luminance == 0)
+        let green = Backdrop(hue: 140, saturation: 60, luminance: 0).picked(over: turned)
+        #expect(green.luminance == 50 && green.srgb.y > green.srgb.x + 0.1)
+        #expect(Backdrop(hue: 30, saturation: 60, luminance: 100).picked(over: Backdrop(luminance: 100)).luminance == 50)
+        // A chosen luminance is kept, and the slider taken to an end stays there.
+        #expect(Backdrop(hue: 10, saturation: 60, luminance: 20).picked(over: Backdrop(hue: 140, saturation: 60, luminance: 20)).luminance == 20)
+        #expect(Backdrop(hue: 140, saturation: 60, luminance: 0).picked(over: green).luminance == 0)
+        #expect(Backdrop(hue: 0, saturation: 0, luminance: 0).picked(over: Backdrop(hue: 140, saturation: 60, luminance: 0)).luminance == 0)
+    }
+
     @Test("Stored and read back; what is absent is at rest")
     func stored() throws {
         var r = EditRecipe()
