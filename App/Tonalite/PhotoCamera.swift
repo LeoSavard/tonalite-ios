@@ -1196,8 +1196,7 @@ struct PhotoModeView: View {
 
     /// The panorama's lens, in the top row: each by its factor as Apple's camera writes it (0.5×, 1×, 4×), the lit one
     /// with its whole name under its factor (the owner, 2026-12-23: "if icons or short labels are confusing, focus on
-    /// the selected mode and show its whole name"), at every text size. One is always lit: the main lens unless another
-    /// is (a tap again on another goes back to it). VoiceOver reads the whole name always.
+    /// the selected mode and show its whole name"), at every text size. One is always lit. VoiceOver reads the whole name always.
     private var lenses: some View {
         lensRow(panoramaLens, tone: tone, id: "panorama.lens") { panoramaLens = $0.rawValue }
             .disabled(!model.panorama.isEmpty || model.state == .starting)
@@ -1218,7 +1217,7 @@ struct PhotoModeView: View {
             ForEach([CaptureCamera.ultraWide, .main, .telephoto]) { lens in
                 let on = chosen == lens.rawValue
                 Button {
-                    pick(on ? .main : lens)
+                    pick(lens)
                 } label: {
                     VStack(spacing: 1) {
                         Text(Self.lensFactors[lens] ?? "").font(.system(size: 15, weight: .semibold))

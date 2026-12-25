@@ -126,6 +126,30 @@ extension View {
     }
 }
 
+/// One of a few, always one: equal chips side by side, the lit one in the one blue (docs/STYLE.md, "Selected, or on"), as
+/// every chosen thing is. In the place of iOS's segmented control, whose chosen part is a grey among greys.
+struct ChoiceRow<Value: Hashable>: View {
+    let name: String
+    let all: [Value]
+    let chosen: Value
+    let label: (Value) -> String
+    var id: ((Value) -> String)?
+    let pick: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(all, id: \.self) { v in
+                Button { pick(v) } label: { Text(label(v)).minimumScaleFactor(0.8).padding(.horizontal, 4).frame(maxWidth: .infinity) }
+                    .controlButton(pressed: v == chosen)
+                    .accessibilityAddTraits(v == chosen ? .isSelected : [])
+                    .identified(id?(v) ?? name + "." + label(v))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
+    }
+}
+
 /// Tonalité's `flex flex-wrap`: its views side by side, at their own widths, onto the next line when the row is full.
 struct Wrap: Layout {
     var spacing: CGFloat = 8

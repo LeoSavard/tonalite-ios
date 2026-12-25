@@ -295,9 +295,11 @@ final class OwnerNotes: XCTestCase {
         XCTAssertEqual(grain.value as? String, "0")
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         shot("cyanotype")
-        // Black & white chosen again: a second choice turns it off, back to No film.
+        // Black & white chosen again stays (2026-12-25): No film is one of the menu's.
         XCTAssertTrue(app.chooseFilmType("Black & white"))
-        XCTAssertEqual(app.filmType, "No film", "Black & white chosen again isn't No film")
+        XCTAssertEqual(app.filmType, "Black & white", "Black & white chosen again isn't kept")
+        XCTAssertTrue(app.chooseFilmType("No film"))
+        XCTAssertEqual(app.filmType, "No film")
         XCTAssertFalse(app.buttons["film.panchromatic"].waitForExistence(timeout: 1), "No film takes black and white away")
         XCTAssertTrue(grain.exists, "grain stays, in colour too")
     }

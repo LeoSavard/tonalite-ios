@@ -1739,9 +1739,8 @@ final class EditorModel {
 
     /// One of the Film type menu's options: one change, one undo step. Film negative starts a negative over the look
     /// as it is; the others take the negative off (its white balance back to as shot, as `setNegative`) and set the
-    /// look. The chosen option chosen again goes back to No film (a second tap turns it off).
+    /// look. The chosen option chosen again stays: No film is one of them.
     func setFilmType(_ type: FilmType) {
-        let type = type == filmType ? .none : type
         guard type != filmType else { return }
         if type == .negative { return setNegative(true) }
         pickingBase = false

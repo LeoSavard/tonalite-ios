@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Photo mode's exposure by hand (docs/PHOTO-MODE.md, "Exposure by hand"). No web counterpart. Two chips, Shutter and
-// ISO, each opening its row of values, as Final Cut Camera's two-tap menus do; a value tapped again is the camera's
-// own again, and so is Auto, the first of each row (the owner, 2026-12-24: "it's not as obvious in this context"). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
+// ISO, each opening its row of values, as Final Cut Camera's two-tap menus do; Auto, the first of
+// each row, is the camera's own (the owner, 2026-12-24: "it's not as obvious in this context"), and what is lit stays lit
+// when tapped (docs/UX-REVIEW.md, "Switches and choices"). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
 // shutter. A shutter longer than one frame may be is a long exposure: its frames are added while the picture shows the
 // sum growing brighter, and the shutter button stops it short. A chip at the row's far end, Mode, says what the shutter
 // takes: a single photo, HDR (a bracket) or a burst ("Brackets and bursts"). One of the three always is, so none is
@@ -80,7 +81,7 @@ struct ExposureControls: View {
                 values(HandExposure.shutters, chosen: seconds, label: { s in
                     HandExposure.label(seconds: s) + (s > longestFrame * 1.01 ? " ⧗" : "")
                 }, id: { "photo.shutterSpeed." + HandExposure.label(seconds: $0) }, auto: ("photo.shutterSpeed.auto", { seconds = nil; open = nil })) { s in
-                    seconds = seconds == s ? nil : s
+                    seconds = s
                     open = nil
                 }
                 if let s = seconds, s > longestFrame * 1.01 {
@@ -90,7 +91,7 @@ struct ExposureControls: View {
             case .iso:
                 values(HandExposure.isos.filter { isoRange.contains($0) }, chosen: iso, label: HandExposure.label(iso:),
                        id: { "photo.iso." + HandExposure.label(iso: $0) }, auto: ("photo.iso.auto", { iso = nil; open = nil })) { i in
-                    iso = iso == i ? nil : i
+                    iso = i
                     open = nil
                 }
             case .series:
@@ -106,9 +107,10 @@ struct ExposureControls: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             case .scope:
-                // The lit one tapped again: neither, and nothing is read for them.
-                values(ScopeTool.allCases, chosen: scope, label: \.label, id: { "photo.scope." + $0.rawValue }) { t in
-                    scope = scope == t ? nil : t
+                // None first: nothing is read for them then.
+                values([nil] + ScopeTool.allCases.map(Optional.some), chosen: .some(scope), label: { $0?.label ?? "None" },
+                       id: { "photo.scope." + ($0?.rawValue ?? "none") }) { t in
+                    scope = t
                     open = nil
                 }
             case nil:

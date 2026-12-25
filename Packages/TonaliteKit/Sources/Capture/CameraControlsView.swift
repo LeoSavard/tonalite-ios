@@ -206,10 +206,8 @@ public struct CameraControlPanel: View {
     @ViewBuilder private var content: some View {
             switch panel {
             case .shutter:
-                Picker("Shutter", selection: binding(\.shutter)) {
-                    Text("Auto").tag(ShutterMode.auto); Text("Angle").tag(ShutterMode.angle); Text("Speed").tag(ShutterMode.speed)
-                }
-                .pickerStyle(.segmented)
+                ChoiceRow(name: "Shutter", all: [ShutterMode.auto, .angle, .speed], chosen: c.shutter,
+                          label: { $0 == .auto ? "Auto" : $0 == .angle ? "Angle" : "Speed" }) { m in set { $0.shutter = m } }
                 switch c.shutter {
                 case .auto:
                     note("The camera's choice. Hold the shutter at an angle of the frame's time, or at a speed; with the ISO on auto, it then follows the meter.")
@@ -228,10 +226,8 @@ public struct CameraControlPanel: View {
                      : c.iso == 0 && c.shutter != .auto ? "Shutter held: the ISO follows the meter, exposure compensation and all."
                      : String(format: "The meter is %+.1f stops from its target.", s.offset))
             case .whiteBalance:
-                Picker("White balance", selection: binding(\.whiteBalance)) {
-                    Text("Auto").tag(WhiteBalanceMode.auto); Text("Manual").tag(WhiteBalanceMode.kelvin)
-                }
-                .pickerStyle(.segmented)
+                ChoiceRow(name: "White balance", all: [WhiteBalanceMode.auto, .kelvin], chosen: c.whiteBalance,
+                          label: { $0 == .auto ? "Auto" : "Manual" }) { m in set { $0.whiteBalance = m } }
                 if c.whiteBalance == .kelvin {
                     values(CameraControls.kelvins, chosen: c.kelvin, label: { "\($0)" }) { k in set { $0.kelvin = k } }
                     HStack {
@@ -252,10 +248,8 @@ public struct CameraControlPanel: View {
                     }
                 }
             case .focus:
-                Picker("Focus", selection: binding(\.focus)) {
-                    Text("Auto").tag(FocusMode.auto); Text("Manual").tag(FocusMode.manual)
-                }
-                .pickerStyle(.segmented)
+                ChoiceRow(name: "Focus", all: [FocusMode.auto, .manual], chosen: c.focus,
+                          label: { $0 == .auto ? "Auto" : "Manual" }) { m in set { $0.focus = m } }
                 if c.focus == .manual {
                     HStack {
                         Text("near").font(.subheadline).foregroundStyle(Color.fg2)

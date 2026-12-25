@@ -188,17 +188,17 @@ final class OnThePhoto: XCTestCase {
         if !app.buttons["group.light"].isSelected { app.buttons["group.light"].tap() }
         let tab = app.buttons["tab.light"]
         if tab.exists, !tab.isSelected { tab.tap() }
-        let on = app.buttons["toneMap.on"], off = app.buttons["toneMap.off"]
-        guard on.waitForExistence(timeout: 5) else { throw XCTSkip("this DNG carries no tone map") }
+        let map = app.buttons["toneMap"]
+        guard map.waitForExistence(timeout: 5) else { throw XCTSkip("this DNG carries no tone map") }
         // From the photo as it opened, the other way and back: each turn decodes the RAW again, so the histogram is
         // read once it has its answer, not at the tap (which read the photo before the turn, 2026-12-16).
-        let (first, second) = on.isSelected ? (off, on) : (on, off)
+        let was = map.isSelected
         let start = histogram.value as? String
-        first.tap()
-        XCTAssertTrue(wait(10) { first.isSelected }, "\(first.identifier) is chosen")
+        map.tap()
+        XCTAssertTrue(wait(10) { map.isSelected != was }, "the tone map's switch did not turn")
         XCTAssertTrue(wait(30) { histogram.value as? String != start }, "the tone map changes the photo: \(start ?? "")")
         add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
-        second.tap()
+        map.tap()
         XCTAssertTrue(wait(30) { histogram.value as? String == start }, "and back, it is as it was: \(start ?? "")")
     }
 
@@ -305,20 +305,23 @@ final class Crawler {
             for id in ["merge.photos", "merge.files"] where !app.buttons[id].exists {
                 problem("Merge photos", "content", "\(id) is missing")
             }
-            if !app.switches["merge.ignoreRotation"].exists || !app.switches["merge.smoothTones"].exists {
+            // A panorama's options, folded behind a row that says what they are.
+            let options = app.descendants(matching: .any)["merge.options"].firstMatch
+            if !options.exists { problem("Merge photos", "content", "the options' row is missing") }
+            tapIfThere(options)
+            if !app.switches["merge.ignoreRotation"].waitForExistence(timeout: 3) || !app.switches["merge.smoothTones"].exists {
                 problem("Merge photos", "content", "the options are missing")
             }
             // The kinds: a panorama's options for a panorama alone.
-            let kinds = app.segmentedControls["merge.kind"]
-            if !kinds.exists { problem("Merge photos", "content", "the choice of kind is missing") }
-            for kind in ["HDR", "Focus stack"] where kinds.buttons[kind].exists {
-                kinds.buttons[kind].tap()
+            if !app.buttons["merge.kind.panorama"].exists { problem("Merge photos", "content", "the choice of kind is missing") }
+            for (kind, id) in [("HDR", "merge.kind.hdr"), ("Focus stack", "merge.kind.focusStack")] where app.buttons[id].exists {
+                app.buttons[id].tap()
                 look("Merge photos, \(kind)")
-                if app.switches["merge.ignoreRotation"].exists { problem("Merge photos", "state", "\(kind) shows the panorama's options") }
+                if options.exists { problem("Merge photos", "state", "\(kind) shows the panorama's options") }
                 if app.buttons["merge.go"].isEnabled { problem("Merge photos", "state", "Merge is on with no photos chosen (\(kind))") }
             }
-            if kinds.buttons["Panorama"].exists { kinds.buttons["Panorama"].tap() }
-            if !app.switches["merge.ignoreRotation"].waitForExistence(timeout: 2) {
+            tapIfThere(app.buttons["merge.kind.panorama"])
+            if !options.waitForExistence(timeout: 2) {
                 problem("Merge photos", "state", "Panorama's options did not come back")
             }
             tap("Close", at: "Merge photos")

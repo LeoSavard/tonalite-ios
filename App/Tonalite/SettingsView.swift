@@ -110,12 +110,15 @@ struct SettingsView: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label).font(.subheadline.weight(.medium))
-                Text(blurb).font(.caption).foregroundStyle(on ? Color.ground.opacity(0.7) : Color.fg2)
+                Text(blurb).font(.caption).foregroundStyle(Color.fg2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .foregroundStyle(on ? Color.ground : Color.fg)
-            .background(on ? Color.fg : Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .foregroundStyle(Color.fg)
+            .background {
+                RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+                    .fill(on ? Color.pickGround : Color.raised).strokeBorder(on ? Color.pick : Color.line, lineWidth: 1)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])

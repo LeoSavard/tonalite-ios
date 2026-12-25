@@ -20,10 +20,7 @@ struct CameraProfileRow: View {
                 Wrap {
                     Text("Profile").font(.subheadline).foregroundStyle(Color.fg2)
                     chip("Camera matrix", on: !fromFile, id: "profile.matrix") { model.setCameraProfile(fromFile: false) }
-                    // The file's profile tapped again goes back to the camera matrix (a second tap turns it off).
-                    chip("\(name) (from the file)", on: fromFile, id: "profile.file") {
-                        model.setCameraProfile(fromFile: !fromFile)
-                    }
+                    chip("\(name) (from the file)", on: fromFile, id: "profile.file") { model.setCameraProfile(fromFile: true) }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Camera profile")

@@ -24,8 +24,8 @@ struct LutPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Menu {
-                    Button("None") { choose(nil) }
-                    ForEach(library.luts) { l in Button(l.name) { choose(l) } }
+                    item("None", on: lut == nil) { choose(nil) }
+                    ForEach(library.luts) { l in item(l.name, on: lut?.id == l.id) { choose(l) } }
                 } label: {
                     HStack {
                         Text(lut.map { library.isMissing($0.id) ? "\($0.name) (not on this iPhone)" : $0.name } ?? "None")
@@ -102,6 +102,11 @@ struct LutPanel: View {
                 self.error = "\(error)"
             }
         }
+    }
+
+    /// The menu's line, ticked where it is what stands.
+    private func item(_ name: String, on: Bool, choose: @escaping () -> Void) -> some View {
+        Button(action: choose) { if on { Label(name, systemImage: "checkmark") } else { Text(name) } }
     }
 
     /// The web's `choose`: a LUT keeps the amount and space the edit had for the one before.

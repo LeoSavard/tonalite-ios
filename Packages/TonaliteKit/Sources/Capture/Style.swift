@@ -111,6 +111,30 @@ extension View {
     }
 }
 
+/// One of a few, always one: equal chips side by side, the lit one in the one blue (docs/STYLE.md, "Selected, or on"), as
+/// every chosen thing is. In the place of iOS's segmented control, whose chosen part is a grey among greys.
+struct ChoiceRow<Value: Hashable>: View {
+    let name: String
+    let all: [Value]
+    let chosen: Value
+    let label: (Value) -> String
+    var id: ((Value) -> String)?
+    let pick: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(all, id: \.self) { v in
+                Button { pick(v) } label: { Text(label(v)).minimumScaleFactor(0.8).padding(.horizontal, 4).frame(maxWidth: .infinity) }
+                    .controlButton(pressed: v == chosen)
+                    .accessibilityAddTraits(v == chosen ? .isSelected : [])
+                    .identified(id?(v) ?? name + "." + label(v))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
+    }
+}
+
 /// A control's identifier, and the same name behind it while the app records how it is used (Settings → Usage recording;
 /// the app's UsageLog.swift reads it): an empty view whose layer has the name.
 struct Identified: ViewModifier {

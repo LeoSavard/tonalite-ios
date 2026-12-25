@@ -4,7 +4,7 @@
 // "Negatives"): inverted by its density, its base picked from the rebate, its contrast γ. Shown under B&W and film's
 // Film type menu when Film negative is chosen there (the owner, 2026-12-21: the web's Film negative chip and its "This
 // photo is a scan of a negative" row folded into the menu). The edit keeps a negative apart from the look, so a negative
-// is rendered in colour, as colour film or as black and white: chosen here, a second tap going back to colour. A RAW
+// is rendered in colour, as colour film or as black and white: chosen here. A RAW
 // only; the menu doesn't offer it for a developed file, as the web shows nothing for one.
 
 import Develop
@@ -34,13 +34,13 @@ struct NegativeSection: View {
                 .padding(.top, 6)
             SectionLabel(text: "Rendered as")
             Wrap {
-                chip("Colour film", on: look == .film, id: "negative.look.film") { model.setLook(look == .film ? .colour : .film) }
-                chip("Black & white", on: look == .mono, id: "negative.look.mono") { model.setLook(look == .mono ? .colour : .mono) }
+                chip("Colour", on: look == .colour, id: "negative.look.colour") { model.setLook(.colour) }
+                chip("Colour film", on: look == .film, id: "negative.look.film") { model.setLook(.film) }
+                chip("Black & white", on: look == .mono, id: "negative.look.mono") { model.setLook(.mono) }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Rendered as")
             .padding(.vertical, 4)
-            Caption(text: "Neither chosen, the negative is inverted to colour as it is.")
         }
     }
 

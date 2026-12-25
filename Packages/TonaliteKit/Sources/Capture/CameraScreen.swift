@@ -354,10 +354,10 @@ public final class CameraModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.routeChanged() }
     }
 
-    /// Records this microphone; the chosen one again, iOS's choice. Between takes.
-    public func chooseMicrophone(_ m: Microphone) {
+    /// Records this microphone; nil, the one iOS chooses. Between takes.
+    public func chooseMicrophone(_ m: Microphone?) {
         guard state == .standby, let sound else { return }
-        let id = chosenMicrophone == m.id ? nil : m.id
+        let id = m?.id
         guard sound.choose(id) else { return }
         chosenMicrophone = id
         UserDefaults.standard.set(id, forKey: SoundMonitor.microphoneKey)
@@ -1297,9 +1297,12 @@ public struct CameraView: View {
                     Text(model.headphones ?? "none connected").font(.caption).foregroundStyle(Color.muted)
                 }
                 toolRow("Sound") {
+                    // Automatic says which it is: the one plugged in, else the phone's.
+                    let automatic = model.chosenMicrophone == nil
+                    choice("Automatic" + (automatic ? model.microphone.map { ": " + $0.name } ?? "" : ""), automatic) { model.chooseMicrophone(nil) }
+                        .identified("camera.microphone.automatic")
                     ForEach(model.microphones) { m in
-                        // Lit: the one recorded now.
-                        choice(m.name, model.microphone?.id == m.id) { model.chooseMicrophone(m) }
+                        choice(m.name, model.chosenMicrophone == m.id) { model.chooseMicrophone(m) }
                             .identified("camera.microphone.\(m.builtIn ? "phone" : "external")")
                     }
                 }

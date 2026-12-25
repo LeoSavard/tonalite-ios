@@ -27,10 +27,12 @@ struct ColourStockSection: View {
         SectionLabel(text: "Colour stock")
         if stocks.isPaired {
             Wrap {
-                // No None chip (the owner, 2026-12-21): the chosen stock tapped again goes back to none.
+                // None first, as black and white's stocks have it (docs/UX-REVIEW.md, "Switches and choices"; without it from
+                // 2026-12-21 to 25, when the chosen stock tapped again was none).
+                chip("None", on: named == nil, id: "colourStock.none") { model.setColourStock(nil) }
                 ForEach(stocks.stocks) { s in
                     chip(s.name, on: named == s.id, id: "colourStock.\(s.id)") {
-                        model.setColourStock(named == s.id ? nil : s.id)
+                        model.setColourStock(s.id)
                     }
                 }
             }
@@ -79,11 +81,7 @@ struct ColourStockSection: View {
             SectionLabel(text: "The scene's light")
             Wrap {
                 ForEach(MonoPanel.lights, id: \.id) { l in
-                    let on = film.light == l.id
-                    // The chosen light tapped again goes back to Daylight, the default.
-                    chip(l.label, on: on, id: "colourStock.light.\(l.id)") {
-                        model.setFilmLight(on ? "daylight" : l.id)
-                    }
+                    chip(l.label, on: film.light == l.id, id: "colourStock.light.\(l.id)") { model.setFilmLight(l.id) }
                 }
             }
             .accessibilityElement(children: .contain)

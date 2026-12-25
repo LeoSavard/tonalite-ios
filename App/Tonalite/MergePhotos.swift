@@ -27,24 +27,24 @@ enum MergeKind: String, CaseIterable, Identifiable {
         }
     }
 
-    /// What to choose, and what is done with it.
+    /// What to do next, in a few words.
     var explanation: String {
         switch self {
         case .panorama:
-            "Choose two or more photos that overlap, taken from one place while turning the camera. They are placed by what they show, their light matched, and merged into one DNG in Shots; then it opens here to edit."
+            "Choose photos that overlap, taken from one place."
         case .hdr:
-            "Choose two or more photos of one view at different exposures, on a tripod or held steady. They are lined up, each place taken from the photos that measured it best, what moved between them taken from fewer, and merged into one DNG in Shots that keeps the light of all; then it opens here to edit."
+            "Choose photos of one view at different exposures."
         case .focusStack:
-            "Choose two or more photos of one view focused at different distances. They are lined up, each place taken from the photo sharpest there, and merged into one DNG in Shots, cropped to what every photo saw; then it opens here to edit."
+            "Choose photos of one view, focused at different distances."
         }
     }
 
-    /// What decides the order, and which photo the others are lined up to.
-    var order: String {
+    /// What is done with them, for who asks: how they are joined, what decides the order, where it goes.
+    var details: String {
         switch self {
-        case .panorama: "Merged in the order they were taken, where every photo says when; otherwise as chosen."
-        case .hdr: "The others are lined up to the photo of the middle exposure."
-        case .focusStack: "In the order they were taken, where every photo says when, otherwise as chosen; the others are lined up to the middle one."
+        case .panorama: "They are placed by what they show and their light is matched, in the order they were taken where every photo says when, otherwise as chosen. The merge is one DNG in Shots, and opens here to edit."
+        case .hdr: "On a tripod or held steady. The others are lined up to the photo of the middle exposure; each place comes from the photos that measured it best, and what moved from fewer. The merge is one DNG in Shots that keeps the light of all, and opens here to edit."
+        case .focusStack: "The others are lined up to the middle one, in the order they were taken where every photo says when, otherwise as chosen; each place comes from the photo sharpest there. The merge is one DNG in Shots, cropped to what every photo saw, and opens here to edit."
         }
     }
 
@@ -198,6 +198,8 @@ struct MergePhotosView: View {
     @Environment(\.dismiss) private var dismiss
     /// The merge on its own low-energy screen with the screen kept on (WorkingScreen.swift; the owner, 2026-12-19).
     @State private var working = false
+    /// A panorama's options, folded.
+    @State private var optionsOpen = false
     /// A panorama merged without some of its photos: said before it opens.
     @State private var partial: (url: URL, leftOut: [String])?
 
@@ -205,14 +207,12 @@ struct MergePhotosView: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("What to make", selection: $model.kind) {
-                        ForEach(MergeKind.allCases) { Text($0.title).tag($0) }
+                    ChoiceRow(name: "What to make", all: MergeKind.allCases, chosen: model.kind, label: \.title, id: { "merge.kind." + $0.rawValue }) {
+                        model.kind = $0
                     }
-                    .pickerStyle(.segmented)
-                    .identified("merge.kind")
                     .disabled(model.merging != nil)
-                    Text(model.kind.explanation)
-                        .font(.subheadline).foregroundStyle(Color.fg2)
+                    Hint(model.kind.explanation, more: model.kind.details)
+                        .id(model.kind)
                     HStack(spacing: 8) {
                         button("From Photos", systemImage: "photo.on.rectangle") { choosing = true }
                             .identified("merge.photos")
@@ -267,8 +267,6 @@ struct MergePhotosView: View {
                     if let problem = model.problem {
                         Text(problem).font(.footnote).foregroundStyle(Color.fg2)
                     }
-                } footer: {
-                    Text(model.kind.order)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -320,21 +318,41 @@ struct MergePhotosView: View {
     /// A panorama's own choices.
     private var panoramaOptions: some View {
         Section {
-            Picker("Projection", selection: $model.projection) {
-                Text("Automatic").tag(Projection?.none)
-                ForEach(Projection.allCases, id: \.self) { Text($0.title).tag(Projection?.some($0)) }
+            // Folded behind one row, which says what is lit, as the camera's panorama has its own (docs/UX-REVIEW.md).
+            DisclosureGroup(isExpanded: $optionsOpen) {
+                Picker("Projection", selection: $model.projection) {
+                    Text("Automatic").tag(Projection?.none)
+                    ForEach(Projection.allCases, id: \.self) { Text($0.title).tag(Projection?.some($0)) }
+                }
+                .identified("merge.projection")
+                option("Ignore each photo's rotation", "For photos taken straight up or down.", $model.ignoreRotation, id: "merge.ignoreRotation")
+                option("Smooth tones", "Evens out the light where the photos meet.", $model.smoothTones, id: "merge.smoothTones")
+                option("Cut around moving things", "Nobody who walked by shows twice.", $model.cutSeams, id: "merge.cutSeams")
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Options").foregroundStyle(Color.fg)
+                    if !optionsOpen { Text(lit).font(.footnote).foregroundStyle(Color.fg2) }
+                }
             }
-            .identified("merge.projection")
-            Toggle("Ignore each photo's rotation", isOn: $model.ignoreRotation)
-                .identified("merge.ignoreRotation")
-            Toggle("Smooth tones", isOn: $model.smoothTones)
-                .identified("merge.smoothTones")
-            Toggle("Cut around moving things", isOn: $model.cutSeams)
-                .identified("merge.cutSeams")
-        } footer: {
-            Text("A flat picture keeps straight lines straight and cuts off what is far to the sides; a cylinder or a sphere holds more and bows the lines. Automatic is flat unless that would cut off a third or more. Ignore rotation when the phone pointed up or down: it can't tell which way it is held there, and may say it turned between photos when it didn't. Smooth tones evens out the light where the photos meet, past what one brightness for each can. Cut around moving things takes each place from one photo, the seams where the photos agree, so that branches or people that moved don't show twice.")
+            .identified("merge.options")
         }
         .disabled(model.merging != nil)
+    }
+
+    /// What the options are now, for the row that folds them.
+    private var lit: String {
+        ([model.projection?.title ?? "Automatic"] + [model.ignoreRotation ? "rotation ignored" : nil, model.smoothTones ? "smooth tones" : nil,
+                                                    model.cutSeams ? "cut around moving things" : nil].compactMap { $0 }).joined(separator: ", ")
+    }
+
+    private func option(_ title: String, _ what: String, _ on: Binding<Bool>, id: String) -> some View {
+        Toggle(isOn: on) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(what).font(.footnote).foregroundStyle(Color.fg2)
+            }
+        }
+        .identified(id)
     }
 
     private func button(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {

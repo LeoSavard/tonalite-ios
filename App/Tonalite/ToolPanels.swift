@@ -48,13 +48,12 @@ private struct CameraToneMapRow: View {
 
     var body: some View {
         Wrap {
-            Text("ProRAW tone map").font(.subheadline).foregroundStyle(Color.fg2)
-            ForEach([false, true], id: \.self) { on in
-                Button(on ? "On" : "Off") { model.setCameraToneMap(on) }
-                    .chip(pressed: model.cameraToneMap == on)
-                    .accessibilityAddTraits(model.cameraToneMap == on ? .isSelected : [])
-                    .identified(on ? "toneMap.on" : "toneMap.off")
-            }
+            // A switch: one chip, lit while it is on (docs/UX-REVIEW.md, "Switches and choices").
+            let on = model.cameraToneMap
+            Button("ProRAW tone map") { model.setCameraToneMap(!on) }
+                .chip(pressed: on)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .identified("toneMap")
             InfoButton(term: "camera-tone-map", label: "ProRAW tone map")
         }
         .accessibilityElement(children: .contain)
@@ -145,13 +144,10 @@ struct LensPanel: View {
         let on = model.recipe.lens != nil
         if let profile = model.lensProfile {
             Wrap {
-                Text("Lens correction").font(.subheadline).foregroundStyle(Color.fg2)
-                ForEach([false, true], id: \.self) { value in
-                    Button(value ? "On" : "Off") { model.setLens(value) }
-                        .chip(pressed: on == value)
-                        .accessibilityAddTraits(on == value ? .isSelected : [])
-                        .identified(value ? "lens.on" : "lens.off")
-                }
+                Button("Lens correction") { model.setLens(!on) }
+                    .chip(pressed: on)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .identified("lens.correction")
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Lens correction")
@@ -213,6 +209,32 @@ struct Caption: View {
     let text: String
     var body: some View {
         Text(text).font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A few words, and the rest behind a glyph beside them, as the cameras' screens explain themselves (docs/UX-REVIEW.md,
+/// "Words"): for what no glossary entry says. What a term means is the glossary's: an `InfoButton` beside the control.
+struct Hint: View {
+    let text: String
+    let more: String
+    @State private var open = false
+
+    init(_ text: String, more: String) { (self.text, self.more) = (text, more) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+                Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                    Image(systemName: open ? "info.circle.fill" : "info.circle")
+                        .frame(width: 44, height: 44).contentShape(Rectangle()).padding(-12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(open ? "Less about this" : "More about this")
+            }
+            if open { Text(more).fixedSize(horizontal: false, vertical: true) }
+        }
+        .font(.footnote).foregroundStyle(Color.fg2)
     }
 }
 

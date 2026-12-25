@@ -97,7 +97,7 @@ struct ExportSheet: View {
 
     @ViewBuilder private var choices: some View {
         group("Format") {
-            row(ExportSettings.Format.allCases, label: { $0 == .jpeg ? "JPEG" : "TIFF, 16-bit" }, \.format)
+            row("Format", ExportSettings.Format.allCases, label: { $0 == .jpeg ? "JPEG" : "TIFF, 16-bit" }, \.format)
         }
         if settings.format == .jpeg {
             VStack(alignment: .leading, spacing: 4) {
@@ -111,24 +111,19 @@ struct ExportSheet: View {
             }
         }
         group("Size") {
-            HStack(spacing: 6) {
-                ForEach(Self.sizes, id: \.0) { label, value in
-                    pill(label, on: settings.longEdge == value) { settings.longEdge = value }
-                }
+            ChoiceRow(name: "Size", all: Self.sizes.map(\.1), chosen: settings.longEdge, label: { v in Self.sizes.first { $0.1 == v }?.0 ?? "" }) {
+                settings.longEdge = $0
             }
         }
         group("Colour") {
-            row(ExportSettings.Space.allCases, label: { [.srgb: "sRGB", .displayP3: "Display P3", .rec2020: "Rec.2020"][$0]! }, \.colorSpace)
+            row("Colour", ExportSettings.Space.allCases, label: { [.srgb: "sRGB", .displayP3: "Display P3", .rec2020: "Rec.2020"][$0]! }, \.colorSpace)
             if settings.colorSpace == .rec2020 {
                 Text("The widest of the three, for further editing or print. No screen shows all of it, and it shows its full range only where the file is opened colour-managed; a 16-bit TIFF keeps the most.")
                     .font(.caption).foregroundStyle(Color.fg2)
             }
         }
         group("Save to") {
-            HStack(spacing: 6) {
-                pill("Photos", on: destination == .photos) { destination = .photos }
-                pill("Share", on: destination == .share) { destination = .share }
-            }
+            ChoiceRow(name: "Save to", all: Destination.allCases, chosen: destination, label: { $0 == .photos ? "Photos" : "Share" }) { destination = $0 }
             Text(destination == .photos
                  ? "Added to your Photos library as a photo of its own, beside the original."
                  : "The share sheet opens as soon as it’s ready: Save to Files, AirDrop, Mail or another app.")
@@ -267,23 +262,8 @@ struct ExportSheet: View {
         }
     }
 
-    private func row<T: Hashable>(_ values: [T], label: @escaping (T) -> String, _ path: WritableKeyPath<ExportSettings, T>) -> some View {
-        HStack(spacing: 6) {
-            ForEach(values, id: \.self) { v in
-                pill(label(v), on: settings[keyPath: path] == v) { settings[keyPath: path] = v }
-            }
-        }
-    }
-
-    private func pill(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label).font(.caption)
-                .frame(maxWidth: .infinity, minHeight: 40)
-                .foregroundStyle(on ? Color.ground : Color.fg)
-                .background(on ? Color.fg : Color.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
+    private func row<T: Hashable>(_ name: String, _ values: [T], label: @escaping (T) -> String, _ path: WritableKeyPath<ExportSettings, T>) -> some View {
+        ChoiceRow(name: name, all: values, chosen: settings[keyPath: path], label: label) { settings[keyPath: path] = $0 }
     }
 
     // MARK: Remembered choices

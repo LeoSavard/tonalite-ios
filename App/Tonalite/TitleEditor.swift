@@ -42,14 +42,9 @@ struct TitleEditor: View {
                         .identified("title.colour")
                     Toggle("Box behind", isOn: $title.box).identified("title.box")
                     Toggle("Bold", isOn: $title.bold).identified("title.bold")
-                    Picker("Alignment", selection: $title.align) {
-                        Text("Left").tag(Project.Title.Align.leading)
-                        Text("Centre").tag(Project.Title.Align.centre)
-                        Text("Right").tag(Project.Title.Align.trailing)
-                    }
-                    .pickerStyle(.segmented)
-                    .identified("title.align")
-                } header: {
+                    ChoiceRow(name: "Alignment", all: [Project.Title.Align.leading, .centre, .trailing], chosen: title.align,
+                              label: { $0 == .leading ? "Left" : $0 == .centre ? "Centre" : "Right" }, id: { "title.align.\($0)" }) { title.align = $0 }
+                    } header: {
                     Text("Look")
                 } footer: {
                     Text("Move, scale and turn it on the picture with the Transform tool.")
