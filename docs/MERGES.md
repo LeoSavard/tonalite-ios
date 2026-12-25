@@ -393,11 +393,24 @@ real map.**
 The owner, 2026-12-25: "the individual pictures have a depth map, but as soon as they are merged, the depth editor is no longer
 available, it should be either or". The merge has one (`Stitch/MergedDepth.swift`). The LiDAR's map is the main camera's: where the
 merge shows what that camera saw, it is that map, moved by the same placing as the picture. The ultra wide's rim, some two
-thirds of the merge, was measured by nothing: there the inverse distance goes on from the map's edge, each place the mean of its
-neighbours counted by how alike they look in the ultra wide's picture, so that it runs along a surface and stops at an edge.
-That is an estimate, and the notes say how much of the map it is. On the owner's two shots (a cat wheel before a window, a ball
-beside it; 0.65 to 2.3 m) the ring, the curtain and the ball are the LiDAR's, and the rim goes on from them without a step;
-nothing measured says how right it is there. The map is stored as a series' is, and adds under a second to the merge.
+thirds of the merge, was measured by nothing: there the inverse distance goes on from the map's edge, more easily between places that look alike
+in the ultra wide's picture, so that it runs along a surface and stops at an edge. That is an estimate, and the notes say how
+much of the map it is. The map is stored as a series' is, and adds under a second to the merge.
+
+**The slope goes on too** (since later the same day). At first each place was the mean of its neighbours, so a floor stayed at
+the distance it had at the map's edge. But a flat surface's inverse distance is linear across a picture: now its slope is
+carried on as well, and let go slowly (`MergedDepth.spread`: a quadratic in the distance and its slopes, by conjugate
+gradients from coarse to fine; no place over twice as near as the nearest known, or as far as the farthest). How right it is can be
+measured where the LiDAR did see: of five of its real maps of the main lens, the middle 57 % each way was kept, as much as the
+main camera has of a merge, and the rim made from it.
+
+| Error of the rim, median / mean | the middle kept | the middle, and each side in turn |
+|---|---|---|
+| The mean of the neighbours | 22 / 30 % | 37 / 44 % |
+| At the slope it had | 7 / 15 % | 27 / 33 % |
+
+(In the logarithm of the distance.) Five maps of few places: the measure
+says which is better, not how right the rim of a given photo is. It takes some 0.3 s on one core of the Linux machine.
 
 ## What the bracket's ghosts were (2026-12-24)
 
