@@ -255,6 +255,14 @@ A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
 - `merged_<the folder's name>.dng`: the merge. A linear DNG (Rec. 2020, half floats) as every merge here is, not a mosaic: the frames
   stay beside it.
 
+### A series with another lens
+
+`StillCamera.series` and the merge take the ultra wide or the telephoto in the main camera's place (`Options.lens`), its
+files under its own name and without depth. Their sensors begin on red where the main camera's begins on blue: a
+made-up burst and bracket of each come out equally near the scene (`aSeriesOfTheOtherLensesIsAsNearTheScene`). The
+telephoto's longer focal length allows a shorter shutter against a hand's shake, so its bursts are more often eight
+frames of the shot's own exposure. Not tried on the phone with either lens.
+
 ### The depth of a series
 
 The LiDAR's map is always taken after the last frame here (way 3 above), whatever this phone could do for a single

@@ -28,7 +28,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         /// The one lens to open in the main camera's place (a panorama's, or a photo's): the ultra wide or the telephoto
         /// alone, with neither depth nor the other cameras. Its photo is saved under its own name.
         public var lens: CaptureCamera
-        /// For brackets and bursts (`series`): the main camera alone at its full size and rate, whichever way this phone
+        /// For brackets and bursts (`series`): the main camera, or `lens`, alone at its full size and rate, whichever way this phone
         /// gives depth, which is then taken after the last frame.
         public var series: Bool
 
@@ -862,8 +862,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds,
             longest: max(seconds, min(format.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds)))
         let seen = Bracketing.Seen(first.frame)
-        // The main lens's 24 mm in a frame's pixels, where the frame does not say.
-        let focal = first.frame.camera.intrinsics?.first ?? 0.7 * Double(first.frame.camera.width)
+        // The lens's focal length in a frame's pixels: what the frame says, else from its length on 35 mm film (the main
+        // lens's 24 mm is 0.7 of a frame's width), else the lens's own.
+        let film = first.frame.camera.focalLength35 ?? (options.lens == .ultraWide ? 13 : options.lens == .telephoto ? 100 : 24)
+        let focal = first.frame.camera.intrinsics?.first ?? 0.7 * film / 24 * Double(first.frame.camera.width)
         var plan = Bracketing.Plan(kind, seconds: seconds, iso: iso, recorded: first.frame.recorded ?? seconds * iso, seen: seen, limits: limits,
                                    focal: focal, byHand: before.exposure == .custom)
         let own = run.settle(plan.own)
@@ -875,7 +877,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         func write(_ most: Int) throws {
             for f in ready.prefix(most) {
                 progress(min(max(run.count, written + 1), plan.count), written, plan.count)
-                try writer.add(f.frame, step: f.step)
+                // One lens alone in the main camera's place: the files are that lens's.
+                var frame = f.frame
+                if options.lens != .main { frame.camera.name = options.lens.rawValue }
+                try writer.add(frame, step: f.step)
                 written += 1
                 progress(min(max(run.count, written), plan.count), written, plan.count)
             }
