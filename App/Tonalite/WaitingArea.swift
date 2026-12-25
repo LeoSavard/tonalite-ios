@@ -26,28 +26,28 @@ struct ImportMenu: View {
         Menu {
             Button("Import from Photos", systemImage: "photo.on.rectangle") { choosing = true }
                 .accessibilityHint("Photos and videos")
-                .accessibilityIdentifier("video.import.photos")
+                .identified("video.import.photos")
             Button("Import from takes", systemImage: "film.stack") { pickingTakes = true }
                 .accessibilityHint("The takes and videos on this iPhone")
-                .accessibilityIdentifier("video.import.takes")
+                .identified("video.import.takes")
             Button("Import from Files", systemImage: "folder") { browsing = true }
-                .accessibilityIdentifier("video.import.files")
+                .identified("video.import.files")
             if server.hasVideoLibrary {
                 Button("Import from your server", systemImage: "server.rack") { browsingServer = true }
-                    .accessibilityIdentifier("video.import.server")
+                    .identified("video.import.server")
             }
             // Words: one entry; the style is chosen on the title itself, with Edit clip (the owner, 2026-12-17: "fold all 4
             // text options into a single Aa icon").
             Button("Text", systemImage: "textformat") { model.waitTitle(.plain) }
                 .accessibilityHint("A title, to drag onto the timeline; its style is chosen with Edit clip")
-                .accessibilityIdentifier("video.title")
+                .identified("video.title")
         } label: {
             Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
         }
         .buttonStyle(ControlButtonStyle(tone: .primary))
         .accessibilityLabel("Import")
         .accessibilityHint("What is chosen waits above the timeline, to be dragged onto it")
-        .accessibilityIdentifier("video.addVideo")
+        .identified("video.addVideo")
         .photosPicker(isPresented: $choosing, selection: $picked, matching: .any(of: [.videos, .images]), photoLibrary: .shared())
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
@@ -90,14 +90,14 @@ struct WaitingArea: View {
                 Button("Clear") { for w in model.waiting { model.unwait(w.id) } }
                     .font(.caption)
                     .accessibilityLabel("Clear the waiting area")
-                    .accessibilityIdentifier("video.waiting.clear")
+                    .identified("video.waiting.clear")
             }
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(Array(model.waiting.enumerated()), id: \.element.id) { n, w in
                         WaitingPiece(model: model, piece: w)
                             .opacity(model.carrying?.id == w.id ? 0.35 : 1)
-                            .accessibilityIdentifier("video.waiting.\(n)")
+                            .identified("video.waiting.\(n)")
                     }
                 }
             }

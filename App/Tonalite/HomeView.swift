@@ -108,7 +108,7 @@ struct HomeView: View {
                         HomeNavigation.shared.path = Array(path.prefix { $0 != .timeline(id) })
                     }
                     .buttonStyle(ControlButtonStyle())
-                    .accessibilityIdentifier("gone.back")
+                    .identified("gone.back")
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
@@ -140,7 +140,7 @@ struct HomeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("home.\(title.lowercased())")
+        .identified("home.\(title.lowercased())")
     }
 }
 
@@ -165,7 +165,7 @@ struct SectionCameraButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Camera, \(mode.label.lowercased())")
         .accessibilityHint("Opens the camera in \(mode.label.lowercased()) mode")
-        .accessibilityIdentifier("\(mode == .photo ? "photos" : "videos").camera")
+        .identified("\(mode == .photo ? "photos" : "videos").camera")
         .padding(16)
     }
 }

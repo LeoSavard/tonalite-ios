@@ -160,6 +160,7 @@ private func decodedByCoreImage(_ url: URL) throws -> (w: Int, h: Int, rgb: [Flo
         // `neutral`: what the sensor reads of a white thing (the camera's white balance divides by it); a colour
         // here is as balanced, the sensel that times the neutral, clipped at the sensor's white.
         dng.asShotNeutral = neutral
+        dng.software = "A camera"  // not the phone's own, which opens at the gain it states
         for y in 0..<h {
             for x in 0..<w {
                 let p = colours[x / pw]

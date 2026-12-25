@@ -51,7 +51,7 @@ struct FullScreenPlayer: View {
                 .accessibilityElement()
                 .accessibilityLabel(model.take ? "The clip's picture" : "The timeline's picture")
                 .accessibilityValue("\(model.playing ? "Playing" : "Paused") at \(VideoModel.time(model.time))")
-                .accessibilityIdentifier("fullscreen.picture")
+                .identified("fullscreen.picture")
         }
         .ignoresSafeArea()
         .overlay {
@@ -78,7 +78,7 @@ struct FullScreenPlayer: View {
                 }
                 .buttonStyle(ControlButtonStyle(tone: .overPhoto))
                 .accessibilityLabel("Leave full screen")
-                .accessibilityIdentifier("fullscreen.close")
+                .identified("fullscreen.close")
                 Spacer()
             }
             Spacer()
@@ -90,11 +90,11 @@ struct FullScreenPlayer: View {
             .buttonStyle(ControlButtonStyle(tone: .overPhoto))
             .disabled(model.project.length == 0)
             .accessibilityLabel(model.playing ? "Pause" : "Play")
-            .accessibilityIdentifier("fullscreen.play")
+            .identified("fullscreen.play")
             Spacer()
             HStack(spacing: 10) {
                 Text(VideoModel.time(model.time))
-                    .accessibilityIdentifier("fullscreen.time")
+                    .identified("fullscreen.time")
                 Slider(value: Binding(get: { min(model.time, length) }, set: { model.scrub(to: $0) }), in: 0...length) { editing in
                     if editing {
                         scrubbing = model.playing
@@ -109,9 +109,9 @@ struct FullScreenPlayer: View {
                 .tint(Color.pick)
                 .accessibilityLabel("Playhead")
                 .accessibilityValue("\(VideoModel.time(model.time)) of \(VideoModel.time(model.project.length))")
-                .accessibilityIdentifier("fullscreen.scrubber")
+                .identified("fullscreen.scrubber")
                 Text(VideoModel.time(model.project.length))
-                    .accessibilityIdentifier("fullscreen.length")
+                    .identified("fullscreen.length")
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(Color.fg)

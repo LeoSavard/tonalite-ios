@@ -444,13 +444,13 @@ struct TakesView: View {
                     } label: {
                         Text(develop.takes.isEmpty ? "Develop" : "Develop (\(develop.takes.count) to develop)")
                     }
-                    .accessibilityIdentifier("takes.develop")
+                    .identified("takes.develop")
                     if develop.running {
                         Text(develop.line).font(.footnote.monospacedDigit())
                         ProgressView(value: develop.fraction)
                         // A long develop watched on the low-energy screen (WorkingScreen.swift; the owner, 2026-12-19).
                         Button("Watch on a dark screen") { watching = true }
-                            .accessibilityIdentifier("takes.develop.watch")
+                            .identified("takes.develop.watch")
                     }
                 } footer: {
                     Text("Develop makes each take's movie on the phone, beside its mosaic: Settings → Camera says how.")
@@ -481,7 +481,7 @@ struct TakesView: View {
                           fraction: develop.running ? develop.fraction : nil,
                           note: "The screen stays on while the develop runs; keep Tonalité open.") {
                 WorkingButton("Back to Takes") { watching = false }
-                    .accessibilityIdentifier("working.back")
+                    .identified("working.back")
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -525,16 +525,16 @@ private struct ServerSection: View {
                         Text("Sending…").font(.footnote)
                     }
                     Button("Stop sending") { model.stop() }
-                        .accessibilityIdentifier("takes.stop")
+                        .identified("takes.stop")
                 } else {
                     Button("Send all to your server") { sendAll() }
                         .disabled(model.takes.isEmpty)
-                        .accessibilityIdentifier("takes.send")
+                        .identified("takes.send")
                 }
                 if let left = c.footageLeft {
                     LabeledContent("Room for footage there", value: ByteCountFormatter.string(fromByteCount: left, countStyle: .file))
                         .font(.footnote).foregroundStyle(Color.fg2)
-                        .accessibilityIdentifier("takes.room")
+                        .identified("takes.room")
                 }
             case .ready:
                 Text("Your server doesn’t take footage: turn on its videos folder ([devices] videos) to send takes to it.")
@@ -579,7 +579,7 @@ private struct TakeRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("take.\(take.name)")
+        .identified("take.\(take.name)")
     }
 }
 
@@ -620,10 +620,10 @@ struct TakeView: View {
                             } else {
                                 if let why = take.developFailed {
                                     Text("The last develop failed: \(why)").font(.footnote).foregroundStyle(Color.danger)
-                                        .accessibilityIdentifier("take.develop.failed")
+                                        .identified("take.develop.failed")
                                 }
                                 Button(take.developFailed == nil ? "Develop this take" : "Develop again") { developWhereChosen(take) }
-                                    .accessibilityIdentifier("take.develop")
+                                    .identified("take.develop")
                             }
                         } else {
                             Text("Not developed on this iPhone.").foregroundStyle(Color.fg2)
@@ -649,19 +649,19 @@ struct TakeView: View {
                             if Conditions.shared.onWiFi { Task { await model.send([take]) } } else { mobileData = model.toSend([take]) }
                         }
                         .disabled(noRoom != nil)
-                        .accessibilityIdentifier("take.send")
+                        .identified("take.send")
                         if let noRoom {
                             Text(noRoom).font(.footnote).foregroundStyle(Color.warning)
-                                .accessibilityIdentifier("take.noRoom")
+                                .identified("take.noRoom")
                         }
                     }
                     if model.canFree(take) {
                         Button("Free up space") { freeing = true }
-                            .accessibilityIdentifier("take.free")
+                            .identified("take.free")
                     }
                     Button("Delete from this iPhone", role: .destructive) { deleting = take }
                         .foregroundStyle(Color.danger)
-                        .accessibilityIdentifier("take.delete")
+                        .identified("take.delete")
                 } footer: {
                     Text(model.canFree(take)
                          ? "Free up space: your server has this take, checked file by file; the phone’s copies of what it has go, the take and what was developed stay."
@@ -697,14 +697,14 @@ struct TakeView: View {
             HStack(spacing: 8) {
                 NavigationLink { FilmView(film: film) } label: { Text("Play").fixedSize() }
                     .buttonStyle(ControlButtonStyle(tone: .panel))
-                    .accessibilityIdentifier("take.play")
+                    .identified("take.play")
                 ShareLink(item: film) { Text("Share").fixedSize() }
                     .buttonStyle(ControlButtonStyle(tone: .panel))
                 Button { Task { await model.saveToPhotos(film) } } label: { Text("Save to Photos").fixedSize() }
                     .buttonStyle(ControlButtonStyle(tone: .panel))
             }
         }
-        .accessibilityIdentifier("take.film.\(film.lastPathComponent)")
+        .identified("take.film.\(film.lastPathComponent)")
     }
 
     /// Whether your server can develop this take now: it develops takes, and has every file of this one.
@@ -718,16 +718,16 @@ struct TakeView: View {
         if serverCanDevelop(take) {
             let job = jobs.job(for: .develop(take: take.id))
             if let job, job.isActive {
-                Text(job.line).font(.footnote.monospacedDigit()).accessibilityIdentifier("take.server.line")
+                Text(job.line).font(.footnote.monospacedDigit()).identified("take.server.line")
                 ProgressView(value: job.done)
             } else {
                 if let job, job.state == .failed {
-                    Text(job.line).font(.footnote).foregroundStyle(Color.danger).accessibilityIdentifier("take.server.failed")
+                    Text(job.line).font(.footnote).foregroundStyle(Color.danger).identified("take.server.failed")
                 }
                 Button(take.serverFilms.isEmpty ? "Develop on your server" : "Develop on your server again") {
                     Task { await developOnServer(take, force: !take.serverFilms.isEmpty) }
                 }
-                .accessibilityIdentifier("take.server.develop")
+                .identified("take.server.develop")
             }
         }
     }

@@ -60,7 +60,7 @@ struct GlossaryView: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                    .accessibilityIdentifier("glossary.\(i)")
+                    .identified("glossary.\(i)")
                     .listRowBackground(Color.panel)
                 }
             }

@@ -72,6 +72,6 @@ struct RetouchOverlay: View {
                     .onEnded { _ in model.commit() })
             .accessibilityLabel(source ? "Spot \(i + 1)'s source" : "Spot \(i + 1)")
             .accessibilityHint("Drag to move it")
-            .accessibilityIdentifier("spot.\(i).\(source ? "from" : "at")")
+            .identified("spot.\(i).\(source ? "from" : "at")")
     }
 }

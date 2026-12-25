@@ -1850,6 +1850,7 @@ final class EditorModel {
 
     func commit() {
         if recipe != committed {
+            UsageLog.shared.step("edit", Setting.summary(from: committed, to: recipe))
             undoStack.append(committed)
             redoStack.removeAll()
             committed = recipe
@@ -1859,6 +1860,7 @@ final class EditorModel {
 
     func undo() {
         guard let previous = undoStack.popLast() else { return }
+        UsageLog.shared.step("undo", Setting.summary(from: previous, to: recipe))
         redoStack.append(recipe)
         recipe = previous
         committed = previous
@@ -1867,6 +1869,7 @@ final class EditorModel {
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
+        UsageLog.shared.step("redo", Setting.summary(from: recipe, to: next))
         undoStack.append(recipe)
         recipe = next
         committed = next

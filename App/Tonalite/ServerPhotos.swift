@@ -85,7 +85,7 @@ struct ServerBrowser: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(r.fileName)
                                 .accessibilityHint("Opens it")
-                                .accessibilityIdentifier("server.recent.\(r.fileName)")
+                                .identified("server.recent.\(r.fileName)")
                                 .contextMenu {
                                     // As the phone's Recent offers it (the server's S-16): off the server's Recent too.
                                     Button("Remove from Recent", systemImage: "minus.circle") {
@@ -106,7 +106,7 @@ struct ServerBrowser: View {
                             Label("Panoramas", systemImage: "pano")
                         }
                         .accessibilityHint("The panoramas on your server, and those on this phone that can go there")
-                        .accessibilityIdentifier("server.panoramas")
+                        .identified("server.panoramas")
                     }
                 }
                 Section("Folders") {
@@ -116,7 +116,7 @@ struct ServerBrowser: View {
                             NavigationLink(value: Place(root: root, dir: "")) {
                                 Label(root.name, systemImage: "folder")
                             }
-                            .accessibilityIdentifier("server.root.\(root.name)")
+                            .identified("server.root.\(root.name)")
                         }
                     } else if let failure {
                         Text(failure).foregroundStyle(Color.warning)
@@ -184,7 +184,7 @@ struct ServerFolderView: View {
                     NavigationLink(value: ServerBrowser.Place(root: place.root, dir: place.dir.isEmpty ? folder : place.dir + "/" + folder)) {
                         Label(folder, systemImage: "folder")
                     }
-                    .accessibilityIdentifier("server.folder.\(folder)")
+                    .identified("server.folder.\(folder)")
                 }
                 ForEach(listing.files) { file in
                     Button { openFile(file.name) } label: {
@@ -207,7 +207,7 @@ struct ServerFolderView: View {
                     }
                     .disabled(opening != nil)
                     .accessibilityLabel(file.edited ? "\(file.name), edited, \(Self.details(file))" : "\(file.name), \(Self.details(file))")
-                    .accessibilityIdentifier("server.file.\(file.name)")
+                    .identified("server.file.\(file.name)")
                 }
                 if listing.truncated {
                     Text("This folder holds more than can be listed; the first 5,000 are shown.").font(.footnote).foregroundStyle(Color.fg2)
@@ -338,7 +338,7 @@ struct ConflictSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Keep these") { model.resolveConflict(yours: yours); dismiss() }
-                        .accessibilityIdentifier("conflict.keep")
+                        .identified("conflict.keep")
                 }
             }
         }

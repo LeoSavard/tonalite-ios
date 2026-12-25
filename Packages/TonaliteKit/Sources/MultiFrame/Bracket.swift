@@ -55,8 +55,9 @@ public enum Bracket {
         var toRec2020: [Float]
         /// TIFF's orientation of the frames.
         var orientation: UInt16
-        /// The value the editor's decode gives the reference's white: the merge opens as bright.
-        var white: Float
+        /// The value the editor's decode gives the white of the reference, by its place among the frames: the merge opens
+        /// as bright.
+        var white: (Int) -> Float
         /// The part of a frame the editor's decode shows (`Ingest.phase`), which the merge is written as, so that it is
         /// the size its frames open at: all of it for a pattern that begins on red, a sensel in for the phone's.
         var shown: (x: Int, y: Int, width: Int, height: Int)?
@@ -397,7 +398,7 @@ public enum Bracket {
         // The file's white, 1.0, is the reference's white, or more when the merge holds more (`headroom`);
         // BaselineExposure brings the reference's white back to where its own decode has it, so the merge opens as
         // bright as its reference does in the editor.
-        let white = max(finish?.white ?? photos[reference].white, 1e-6)
+        let white = max(finish?.white(reference) ?? photos[reference].white, 1e-6)
         let headroom = Bracket.headroom(peak: peak, white: white)
         let baseline = log2(white * headroom)
         if dropped > 0 {

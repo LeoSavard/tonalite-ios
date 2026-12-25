@@ -27,6 +27,8 @@ enum PhotoOptions {
     static let depthKey = "photo.depth"
     /// The series the shutter takes: `bracket` (HDR), `burst`, or none.
     static let seriesKey = "photo.series"
+    /// The flash (`FlashChoice`).
+    static let flashKey = "photo.flash"
 }
 
 @MainActor
@@ -156,10 +158,12 @@ final class PhotoModel {
 
     /// Opens the camera: with `panoramaLens`, that lens alone for a panorama; with `series`, for brackets and bursts; else a
     /// photo's, with `lens`.
-    func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Bool = false, panoramaLens: CaptureCamera? = nil) {
+    func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Bool = false, flash: FlashChoice = .off,
+               panoramaLens: CaptureCamera? = nil) {
         state = .starting
         notes = []
         lost = nil
+        self.flash = flash
         #if targetEnvironment(simulator)
         if let lens = panoramaLens {
             summary = "Stand-in camera: a made-up world all around, the \(lens.label) lens"
@@ -172,13 +176,14 @@ final class PhotoModel {
         #else
         // Not a closure made here: it would be the main actor's, and the camera calls it from its own queue.
         let options = panoramaLens.map { StillCamera.Options(threeCameras: false, depth: false, lens: $0) }
-            ?? .init(threeCameras: threeCameras, depth: depth, lens: lens, series: series)
+            ?? .init(threeCameras: threeCameras, depth: depth, lens: lens, series: series, flash: flash)
         let cam = StillCamera(options: options, say: PhotoModel.log)
         cam.onLost = Self.lostHandler(self, cam)
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
                 camera = cam
+                cam.setFlash(self.flash)
                 let layer = cam.previewLayer()
                 // The whole frame, a panorama's too: as wide as the screen, nothing of it cut off.
                 layer.videoGravity = .resizeAspect
@@ -199,6 +204,8 @@ final class PhotoModel {
                 let names = cam.cameras.map(\.label).joined(separator: ", ")
                 summary = names + (cam.depthWay == .none ? "" : ", depth " + Self.depthLabel(cam.depthWay))
                 notes = cam.notes
+                // Asked for and not to be had: said at once, not after a photo in the dark.
+                if flash != .off, panoramaLens == nil, !cam.hasFlash { problem = cam.notes.first { $0.hasPrefix("No flash") } }
                 longestFrame = cam.longestFrame
                 isoRange = cam.isoRange
                 if let lens = panoramaLens {
@@ -279,6 +286,14 @@ final class PhotoModel {
         cam.show(nil)
         Task.detached { cam.close() }
     }
+
+    func setFlash(_ f: FlashChoice) {
+        flash = f
+        camera?.setFlash(f)
+    }
+
+    /// The flash as last chosen: it may change while the camera opens.
+    private var flash = FlashChoice.off
 
     /// The exposure by hand (nil and nil: the camera's own), shown in the picture as it is set.
     func expose(seconds: Double?, iso: Float?) {
@@ -605,6 +620,7 @@ struct PhotoModeView: View {
     @AppStorage(PhotoOptions.threeCamerasKey) private var threeCameras = false
     @AppStorage(PhotoOptions.depthKey) private var depth = true
     @AppStorage(PhotoOptions.seriesKey) private var seriesChoice = ""
+    @AppStorage(PhotoOptions.flashKey) private var flashChoice = FlashChoice.off.rawValue
     @AppStorage(PanoramaOptions.onKey) private var panoramaOn = false
     @AppStorage(PanoramaOptions.lensKey) private var panoramaLens = CaptureCamera.main.rawValue
     @AppStorage(PanoramaOptions.holdKey) private var hold = true
@@ -646,8 +662,12 @@ struct PhotoModeView: View {
     /// or a burst the main camera alone (its frames at their full size and rate, whichever way this phone gives depth),
     /// and the depth after them if Depth is lit; else as Three cameras and Depth say.
     private var opened: String {
-        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(depth) \(lens.rawValue)" : "\(threeCameras) \(depth) \(lens.rawValue)"
+        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(depth) \(lens.rawValue)" : "\(threeCameras) \(depth) \(lens.rawValue) \(flash != .off)"
     }
+
+    /// The flash, for a single photo of one lens; it is kept, and out, meanwhile.
+    private var flash: FlashChoice { flashOffered ? FlashChoice(rawValue: flashChoice) ?? .off : .off }
+    private var flashOffered: Bool { !panoramaOn && series == nil && !threeCameras && !long }
 
     @AppStorage(PhotoOptions.lensKey) private var photoLens = CaptureCamera.main.rawValue
     /// The LiDAR sees all of the main lens's picture and of the telephoto's; of the ultra wide's, the middle quarter.
@@ -680,13 +700,13 @@ struct PhotoModeView: View {
                         merging = false
                         edit(last.edit)
                     }
-                    .accessibilityIdentifier("working.edit")
+                    .identified("working.edit")
                 }
                 WorkingButton("Back to the camera") {
                     merging = false
                     start()
                 }
-                .accessibilityIdentifier("working.camera")
+                .identified("working.camera")
             }
         }
         .onChange(of: opened) { restart() }
@@ -697,6 +717,7 @@ struct PhotoModeView: View {
         // A merge behind the camera waits while it takes something (MergeQueue.swift).
         .onChange(of: model.state == .taking || model.state == .exposing || model.panorama.taking) { _, on in MergeGate.shared.capturing(on) }
         .onChange(of: scope) { model.watch(scope != nil) }
+        .onChange(of: flash) { model.setFlash(flash) }
         .onChange(of: long) { if long { seriesChoice = "" } }
         // Auto: the model says when a direction is due (`due` goes up); the screen does not follow the phone's motion.
         .onChange(of: model.panorama.due) {
@@ -758,6 +779,7 @@ struct PhotoModeView: View {
             HStack(alignment: .top) {
                 if let scope { ScopePanel(tool: scope, scope: model.scope) }
                 Spacer(minLength: 0)
+                if flashOffered { flashButton }
                 Button { notesOpen.toggle() } label: {
                     Image(systemName: notesOpen ? "info.circle.fill" : "info.circle").font(.system(size: 18))
                         .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
@@ -766,7 +788,7 @@ struct PhotoModeView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("What the camera runs")
                 .accessibilityValue(model.summary)
-                .accessibilityIdentifier("photo.info")
+                .identified("photo.info")
             }
             if notesOpen {
                 VStack(alignment: .leading, spacing: 6) {
@@ -781,6 +803,30 @@ struct PhotoModeView: View {
             }
         }
         .padding(10)
+    }
+
+    /// The flash, a glyph on the picture: off, on when it is dark, on. Depth goes out for it.
+    private var flashButton: some View {
+        Button {
+            let next: FlashChoice = switch flash {
+            case .off: .auto
+            case .auto: .on
+            case .on: .off
+            }
+            model.problem = nil
+            flashChoice = next.rawValue
+            if next != .off { depth = false }
+        } label: {
+            Image(systemName: flash == .off ? "bolt.slash" : flash == .auto ? "bolt.badge.automatic.fill" : "bolt.fill").font(.system(size: 18))
+                .foregroundStyle(flash == .off ? Color.fg : Color.pick).shadow(color: .black.opacity(0.7), radius: 2)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // From Auto to On the camera stays as it is; the others open it again.
+        .disabled(model.state != .ready && !(flash == .auto && model.state == .starting))
+        .accessibilityLabel("Flash")
+        .accessibilityValue(flash == .off ? "Off" : flash == .auto ? "Auto" : "On")
+        .identified("photo.flash")
     }
 
     @ViewBuilder private var overFoot: some View {
@@ -799,7 +845,7 @@ struct PhotoModeView: View {
                         }
                         .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: false, chip: true))
                         .accessibilityLabel(Self.mergeTitle(last.kind))
-                        .accessibilityIdentifier("photo.merge")
+                        .identified("photo.merge")
                     }
                     Spacer(minLength: 0)
                 }
@@ -843,10 +889,10 @@ struct PhotoModeView: View {
     /// What went wrong, and the way back from a camera that stopped.
     @ViewBuilder private var trouble: some View {
         if let lost = model.lost {
-            overPicture(Text(lost).font(.caption).foregroundStyle(Color.danger)).accessibilityIdentifier("photo.lost")
+            overPicture(Text(lost).font(.caption).foregroundStyle(Color.danger)).identified("photo.lost")
             Button("Start the camera again") { restart() }
                 .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
-                .accessibilityIdentifier("photo.restart")
+                .identified("photo.restart")
         } else if let problem = (panoramaOn ? model.panorama.problem : nil) ?? model.problem
                     ?? model.last.flatMap({ MergeQueue.shared.failures[$0.folder.lastPathComponent] }) {
             overPicture(Text(problem).font(.caption).foregroundStyle(Color.danger))
@@ -874,7 +920,7 @@ struct PhotoModeView: View {
                     .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: false, chip: true))
                     .frame(minWidth: 60, minHeight: 60)
                     .accessibilityLabel("End the panorama")
-                    .accessibilityIdentifier("panorama.done")
+                    .identified("panorama.done")
                     .disabled(model.panorama.taking)
             } else {
                 Button { mode = .video } label: {
@@ -882,7 +928,7 @@ struct PhotoModeView: View {
                         .font(.system(size: 20, weight: .medium)).frame(width: 60, height: 60)
                 }
                 .accessibilityLabel("Video mode")
-                .accessibilityIdentifier("camera.mode.video")
+                .identified("camera.mode.video")
             }
         }
     }
@@ -896,7 +942,7 @@ struct PhotoModeView: View {
 
     private func start() {
         focused = nil
-        model.start(threeCameras: series == nil && threeCameras, depth: depth && lidarSees, lens: lens, series: series != nil,
+        model.start(threeCameras: series == nil && threeCameras, depth: depth && lidarSees, lens: lens, series: series != nil, flash: flash,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
 
@@ -911,7 +957,7 @@ struct PhotoModeView: View {
                 .font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44)
                 .shadow(color: .black.opacity(panoramaOn ? 0.6 : 0), radius: 3)
         }
-        .accessibilityIdentifier("camera.close")
+        .identified("camera.close")
     }
 
     /// Which chips of the top row show their word under the symbol: all, the lit ones, or none.
@@ -932,7 +978,7 @@ struct PhotoModeView: View {
     /// A chip lit is on; a tap again turns it off.
     private func panoramaChip(words: Words) -> some View {
         modeChip("Panorama", symbol: "pano", on: panoramaOn, words: words) { panoramaOn.toggle() }
-            .accessibilityIdentifier("photo.panorama")
+            .identified("photo.panorama")
     }
 
     /// The chips beside Panorama. With it lit, one: Options, which opens the panorama's own and the exposure by hand
@@ -943,7 +989,7 @@ struct PhotoModeView: View {
                 panoramaOptions.toggle()
             }
             .accessibilityValue(optionsLit)
-            .accessibilityIdentifier("photo.panorama.options")
+            .identified("photo.panorama.options")
         } else {
             // A bracket or a burst is the main camera's alone: Three cameras is unlit while one is, and tapped is a
             // single photo again with it. It was away then, and the owner could not find it (2026-12-24). Depth goes
@@ -952,12 +998,13 @@ struct PhotoModeView: View {
                 threeCameras = series != nil || !threeCameras
                 seriesChoice = ""
             }
-                .accessibilityIdentifier("photo.threeCameras")
+                .identified("photo.threeCameras")
             modeChip("Depth", symbol: "cube.transparent", on: depth && lidarSees, words: words) {
                 // With the ultra wide it is out, and lit again brings the main lens back.
                 if !lidarSees { (depth, photoLens) = (true, CaptureCamera.main.rawValue) } else { depth.toggle() }
+                if depth { flashChoice = FlashChoice.off.rawValue }
             }
-                .accessibilityIdentifier("photo.depth")
+                .identified("photo.depth")
         }
     }
 
@@ -999,7 +1046,7 @@ struct PhotoModeView: View {
                 Text("Each direction is exposed for what it sees; the merge evens them out. Focus and white stay the first photo's.")
                     .font(.caption).foregroundStyle(Color.fg2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("panorama.varies")
+                    .identified("panorama.varies")
             }
             ExposureControls(seconds: $seconds, iso: $iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange,
                              open: $exposureMenu, scope: $scope)
@@ -1007,7 +1054,7 @@ struct PhotoModeView: View {
             if let plan = panoramaPlan {
                 Text(plan).font(.caption).foregroundStyle(Color.fg2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("panorama.plan")
+                    .identified("panorama.plan")
             }
         }
         .padding(12)
@@ -1033,18 +1080,18 @@ struct PhotoModeView: View {
         // camera's as it goes. Vary holds the focus and the white itself, and tapped again goes back to Hold.
         chip("Hold", on: hold && !varies) { (hold, vary) = varies ? (true, false) : (!hold, false) }
             .accessibilityLabel("Hold one exposure for all")
-            .accessibilityIdentifier("photo.panorama.hold")
+            .identified("photo.panorama.hold")
             .disabled(!model.panorama.isEmpty)
         chip("Vary", on: varies) { (hold, vary) = (true, !varies) }
             .accessibilityLabel("Expose each direction on its own")
-            .accessibilityIdentifier("photo.panorama.vary")
+            .identified("photo.panorama.vary")
             .disabled(!model.panorama.isEmpty || seconds != nil || iso != nil)
         chip("Auto", on: auto) { auto.toggle() }
             .accessibilityLabel("Take frames by themselves")
-            .accessibilityIdentifier("photo.panorama.auto")
+            .identified("photo.panorama.auto")
         chip("Keep frames", on: keepFrames) { keepFrames.toggle() }
             .accessibilityLabel("Keep the sensor's frames of each direction, for a server")
-            .accessibilityIdentifier("photo.panorama.keepFrames")
+            .identified("photo.panorama.keepFrames")
             .disabled(!model.panorama.frames.isEmpty)
     }
 
@@ -1087,7 +1134,7 @@ struct PhotoModeView: View {
                 .fixedSize()
                 .accessibilityLabel("The \(lens.label) lens")
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("\(id).\(lens.rawValue)")
+                .identified("\(id).\(lens.rawValue)")
             }
         }
     }
@@ -1174,7 +1221,7 @@ struct PhotoModeView: View {
                 Text(panoramaStatus)
                     .font((taken ? Font.caption : .subheadline).weight(.medium).monospacedDigit())
                     .accessibilityLabel(panoramaSpoken)
-                    .accessibilityIdentifier("panorama.status")
+                    .identified("panorama.status")
             }
             .padding(.horizontal, taken ? PanoramaMap.margin : 14).padding(.vertical, PanoramaMap.margin)
             .frame(minWidth: taken ? 72 : nil)
@@ -1184,7 +1231,7 @@ struct PhotoModeView: View {
                 Button(model.panorama.surveying ? "End survey" : "Survey") { model.panoramaSurvey(vary: varies) }
                     .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: model.panorama.surveying, chip: true))
                     .accessibilityLabel(model.panorama.surveying ? "End the survey and hold what it found" : "Survey the scene before the first photo")
-                    .accessibilityIdentifier("panorama.survey")
+                    .identified("panorama.survey")
                     .disabled(model.state != .ready)
             }
         }
@@ -1198,25 +1245,25 @@ struct PhotoModeView: View {
                 Text(what + "…").font(.footnote).foregroundStyle(Color.fg2)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("photo.merging")
+            .identified("photo.merging")
         } else if let last = model.last, MergeQueue.shared.has(last.folder) {
             HStack(spacing: 8) {
                 ProgressView(value: MergeQueue.shared.share(last.folder) ?? 0).tint(Color.fg).frame(width: 80)
                 Text("Merging, you can go on").font(.footnote).foregroundStyle(Color.fg2)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("photo.merging.behind")
+            .identified("photo.merging.behind")
         } else if let last = model.last, model.panorama.isEmpty, last.mergeable {
             HStack(spacing: 8) {
                 Button(Self.mergeTitle(last.kind)) { merge() }
                     .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
-                    .accessibilityIdentifier("photo.merge")
+                    .identified("photo.merge")
                 if last.kind == .panorama, !last.choices.isEmpty {
                     Menu("Merge as…") { ProjectionItems(choices: last.choices, automatic: true) { merge(as: $0) } }
                         .menuStyle(.button)
                         .buttonStyle(ControlButtonStyle(tone: tone, pressed: false, chip: true))
                         .accessibilityLabel("Merge the panorama as a flat picture, a cylinder or a sphere")
-                        .accessibilityIdentifier("photo.merge.as")
+                        .identified("photo.merge.as")
                 }
             }
         }
@@ -1259,7 +1306,7 @@ struct PhotoModeView: View {
                     .background(Color.ground.opacity(0.7), in: Capsule())
                     .offset(y: 52)
                     .allowsHitTesting(false)
-                    .accessibilityIdentifier("panorama.waiting")
+                    .identified("panorama.waiting")
             }
         }
     }
@@ -1298,7 +1345,7 @@ struct PhotoModeView: View {
                              + (model.seriesTaken >= model.seriesOf ? ", \(model.seriesWritten) saved" : ""))
                             .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
                             .background(Color.ground.opacity(0.7), in: Capsule())
-                            .accessibilityIdentifier("photo.frames")
+                            .identified("photo.frames")
                     }
                     .padding(10)
                 } else {
@@ -1314,7 +1361,7 @@ struct PhotoModeView: View {
                                 HandExposure.label(seconds: model.exposingSeconds), model.exposingFrames))
                         .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Color.ground.opacity(0.7), in: Capsule())
-                        .accessibilityIdentifier("photo.exposing")
+                        .identified("photo.exposing")
                 }
                 .padding(10)
             case .ready: EmptyView()
@@ -1334,7 +1381,7 @@ struct PhotoModeView: View {
                 }
             }
             .accessibilityLabel("Stop the long exposure")
-            .accessibilityIdentifier("camera.shutter")
+            .identified("camera.shutter")
         } else {
             Button {
                 closeMenus()
@@ -1352,7 +1399,7 @@ struct PhotoModeView: View {
             .disabled(model.state != .ready || model.panorama.taking || model.merging != nil)
             .accessibilityLabel(panoramaOn ? "Take a panorama's frame" : long ? "Take a long exposure"
                                 : series == .bracket ? "Take an HDR bracket" : series == .burst ? "Take a burst" : "Take a photo")
-            .accessibilityIdentifier("camera.shutter")
+            .identified("camera.shutter")
         }
     }
 
@@ -1384,7 +1431,7 @@ struct PhotoModeView: View {
             }
             .accessibilityLabel(last.merged ? "Open the merged photo" : "Open the last photo")
             .accessibilityValue(MergeQueue.shared.has(last.folder) ? "Merging" : "")
-            .accessibilityIdentifier("photo.last")
+            .identified("photo.last")
         } else {
             Color.clear.frame(width: 60, height: 60)
         }

@@ -62,7 +62,7 @@ struct CropOverlay: View {
                         .offset(x: frame.minX, y: frame.minY)
                         .gesture(gesture(.move, rect: rect))
                         .accessibilityLabel("Crop: drag to move")
-                        .accessibilityIdentifier("crop.move")
+                        .identified("crop.move")
                     ForEach(Grip.allCases.filter { $0 != .move }, id: \.rawValue) { grip in
                         let c = center(of: grip, frame)
                         let r = grip.isCorner ? 9.0 : 7.0
@@ -76,7 +76,7 @@ struct CropOverlay: View {
                         .position(c)
                         .gesture(gesture(grip, rect: rect))
                         .accessibilityLabel("Crop \(grip.rawValue) edge")
-                        .accessibilityIdentifier("crop.grip.\(grip.rawValue)")
+                        .identified("crop.grip.\(grip.rawValue)")
                     }
                 }
                 .coordinateSpace(.named(Self.space))

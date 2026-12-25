@@ -630,6 +630,16 @@ ColorMatrix at each calibration illuminant for a DNG, LibRaw's matrix at 6504 K 
 the file's (the stand-in, 1.15 EV). Linear DNGs (ProRAW's JPEG XL, Tonalité's merges) never reach LibRaw: the
 server reads them itself (`crates/raw/src/linear_dng.rs`).
 
+**As the preview showed it** (2026-12-25). The owner: "The pictures still come out much darker than the preview. That does
+not really follow the spirit of the project that's 'what you see is what you get'". The iPhone's sensor gives a frame a
+part of its exposure and leaves the rest to a gain, which photo mode's preview applies and its DNG states
+(`BaselineExposure`); the stand-in took no notice of it. Their photo of a dim hallway stated 3.39 stops and opened 2.24 too
+dark. So a mosaic DNG of Tonalité's own camera, known by its `Software`, opens at the gain it states (`DNGFile.ownExposure`,
+in both decodes, and in the merges of its frames: a bracket, a burst and three cameras open as bright as their reference
+does). In that photo a door the preview showed at 55 of 255 opens at 54, where it had 11. Every other camera's RAW keeps the
+stand-in, as on the server, which has yet to do the same for these files (docs/PEER.md, P-74); a panorama is still at the stand-in.
+A photo of ours edited before opens brighter than it did, by what its file states over 1.15.
+
 **What the phone does.** The same, with the unpack its own:
 
 | Step | Where | Held to |

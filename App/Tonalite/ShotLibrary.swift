@@ -130,7 +130,7 @@ struct ShotLibraryGrid: View {
             Text("Library").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityValue("\(library.items.count)")
-                .accessibilityIdentifier("library.header")
+                .identified("library.header")
             if let problem = library.problem { Text(problem).font(.footnote).foregroundStyle(Color.warning) }
             if library.read, library.items.isEmpty {
                 Text("What you take with Tonalité’s camera shows here.").font(.footnote).foregroundStyle(Color.fg2)
@@ -202,7 +202,7 @@ private struct ShotTile: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("library.shot")
+            .identified("library.shot")
             .overlay(alignment: .bottomTrailing) {
                 // Not while it is being merged or sent.
                 if !waiting, sender.going[package] == nil {
@@ -212,7 +212,7 @@ private struct ShotTile: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Delete this \(item.title.lowercased())")
-                    .accessibilityIdentifier("library.delete")
+                    .identified("library.delete")
                 }
             }
             .confirmationDialog("Delete this \(item.title.lowercased())?", isPresented: $deleting, titleVisibility: .visible) {
@@ -233,13 +233,13 @@ private struct ShotTile: View {
                             Button("Merge") { merge(nil) }
                                 .controlButton(.quiet)
                                 .accessibilityLabel("Merge this \(item.title.lowercased())")
-                                .accessibilityIdentifier("library.merge")
+                                .identified("library.merge")
                         } else {
                             Menu("Merge") { ProjectionItems(choices: item.choices, automatic: true, merge: merge) }
                                 .menuStyle(.button)
                                 .controlButton(.quiet)
                                 .accessibilityLabel("Merge this panorama")
-                                .accessibilityIdentifier("library.merge")
+                                .identified("library.merge")
                         }
                     }
                 }
@@ -278,7 +278,7 @@ private struct ShotTile: View {
                         Section("Merged already") {
                             ForEach(item.made.dropFirst()) { m in
                                 Button("Open the \(m.projection?.title.lowercased() ?? "first") one") { openMade(m.picture) }
-                                    .accessibilityIdentifier("library.open.\(m.projection?.rawValue ?? "first")")
+                                    .identified("library.open.\(m.projection?.rawValue ?? "first")")
                             }
                         }
                     }
@@ -286,7 +286,7 @@ private struct ShotTile: View {
                 .menuStyle(.button)
                 .controlButton(.quiet)
                 .accessibilityLabel("Merge this panorama again as another projection")
-                .accessibilityIdentifier("library.merge.again")
+                .identified("library.merge.again")
             }
         }
     }
@@ -300,7 +300,7 @@ private struct ShotTile: View {
                 Button("Pause") { sender.pause(package) }
                     .controlButton(.quiet)
                     .accessibilityLabel("Pause sending this panorama")
-                    .accessibilityIdentifier("library.pause")
+                    .identified("library.pause")
             } else if !pictures.isEmpty {
                 Text(sender.news(package) ? "Back from your server" : "On your server").font(.caption)
                     .foregroundStyle(sender.news(package) ? Color.warning : Color.fg2)
@@ -316,7 +316,7 @@ private struct ShotTile: View {
                 }
                 .font(.subheadline.weight(.medium)).foregroundStyle(Color.fg).frame(minHeight: 44)
                 .accessibilityLabel("Open your server’s picture of it")
-                .accessibilityIdentifier("library.server.open")
+                .identified("library.server.open")
             } else if let there = sender.there[package], there.state != .receiving {
                 Text(there.underWay ? "Your server is merging it" : "On your server").font(.caption).foregroundStyle(Color.fg2)
                 Spacer(minLength: 0)
@@ -334,7 +334,7 @@ private struct ShotTile: View {
                 }
                 .controlButton(.quiet)
                 .accessibilityLabel("Send this panorama to your server")
-                .accessibilityIdentifier("library.send")
+                .identified("library.send")
             }
         }
         .task(id: item.picture) {

@@ -16,7 +16,7 @@ import SwiftUI
 /// The camera's controls, two-tap as Final Cut Camera's: a grid of what each is now; tapped, one opens its choices over
 /// the picture (`CameraControlPanel`), open until the button is tapped again.
 public enum ControlPanel: String, Identifiable {
-    case shutter, iso, whiteBalance, focus, exposure, take, tools
+    case shutter, iso, whiteBalance, focus, exposure, take, tools, light
     public var id: String { rawValue }
 }
 
@@ -298,9 +298,41 @@ public struct CameraControlPanel: View {
                 }
                 Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
                 note("The camera's meter, moved by a third of a stop at a time: what the automatic shutter or ISO aims at.")
+            case .light:
+                HStack {
+                    Text("Light").font(.subheadline).foregroundStyle(Color.fg)
+                    Spacer()
+                    Button("Off") { set { $0.light = 0 } }.chip(pressed: c.light == 0).identified("camera.light.off")
+                    ForEach([Float(0.1), 0.25, 0.5, 1], id: \.self) { v in
+                        Button(v == 1 ? "Full" : String(format: "%.0f %%", v * 100)) { setLight(v) }.chip(pressed: c.light == v)
+                    }
+                }
+                HStack {
+                    Image(systemName: "flashlight.off.fill").foregroundStyle(Color.fg2)
+                    Slider(value: Binding(get: { c.light > 0 ? c.light : Float(level) }, set: { setLight(($0 * 100).rounded() / 100) }), in: 0.01...1)
+                        .accessibilityLabel("How bright").identified("camera.light.level")
+                    Text(c.light > 0 ? c.lightLabel : "off").font(.subheadline.monospacedDigit()).frame(width: 52)
+                }
+                if let lightNote { note(lightNote) }
             case .tools:
                 EmptyView()  // the camera screen's own (CameraScreen.swift)
             }
+    }
+
+    /// How bright the light was last, for the next time it is lit.
+    @AppStorage("camera.light") private var level: Double = 0.5
+
+    private func setLight(_ v: Float) {
+        level = Double(v)
+        set { $0.light = v }
+    }
+
+    /// What the light does not do as asked; nil while it does.
+    private var lightNote: String? {
+        if !s.hasLight { return "This camera has no light." }
+        if !s.lightAllowed { return "The phone keeps its light off until it has cooled." }
+        if c.light > 0, s.light > 0, s.light < c.light - 0.05 { return String(format: "The phone is warm: it gives %.0f %% now.", s.light * 100) }
+        return nil
     }
 
     private var rateNote: String {

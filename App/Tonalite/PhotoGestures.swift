@@ -91,7 +91,7 @@ struct PhotoGestures: View {
                     }
                 }
                 .accessibilityAddTraits(.allowsDirectInteraction)
-                .accessibilityIdentifier("photo")
+                .identified("photo")
         }
     }
 

@@ -32,6 +32,15 @@ final class ChannelsTool: XCTestCase {
             let middle = CGVector(dx: 0.5, dy: 0.5)
             block(from).coordinate(withNormalizedOffset: middle).press(forDuration: 0.05, thenDragTo: block(to).coordinate(withNormalizedOffset: middle))
         }
+        // From rest: the photo keeps what an earlier run of this left it with.
+        for _ in 0..<4 where sentence.label != "Every channel in its own place" {
+            for c in ["Red", "Green", "Blue", "Alpha"] where sentence.label.contains("\(c) off") { block(c.lowercased()).tap() }
+            if let r = sentence.label.range(of: #"(Red|Green) shows (green|blue)"#, options: .regularExpression) {
+                let words = sentence.label[r].split(separator: " ")
+                drag(words[0].lowercased(), String(words[2]))
+            }
+        }
+        XCTAssertEqual(sentence.label, "Every channel in its own place", "the channels could not be put back")
         drag("red", "blue")
         XCTAssertEqual(sentence.label, "Red shows blue, Blue shows red", "the drag didn't trade the blocks")
         shot(app, "Channels, red and blue traded")

@@ -104,6 +104,7 @@ struct TouchWatcher: UIViewRepresentable {
             super.didMoveToWindow()
             guard let window, !(window.gestureRecognizers ?? []).contains(where: { $0 is SeeingTouches }) else { return }
             window.addGestureRecognizer(SeeingTouches())
+            window.addGestureRecognizer(UsageFingers())  // UsageLog.swift: does nothing until it is turned on
         }
     }
 

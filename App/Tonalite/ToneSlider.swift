@@ -84,7 +84,7 @@ struct ToneSlider: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityName))
         .accessibilityValue(fine ? "\(format(value)), fine" : format(value))
-        .accessibilityIdentifier("slider.\(accessibilityName)")
+        .identified("slider.\(accessibilityName)")
         .accessibilityActions {
             if term != nil {
                 Button("What is \(accessibilityName)?") { explaining = true }
@@ -122,7 +122,7 @@ struct ToneSlider: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("What is \(accessibilityName)?")
-                .accessibilityIdentifier("info.\(accessibilityName)")
+                .identified("info.\(accessibilityName)")
             }
             if fine {
                 Text("FINE")

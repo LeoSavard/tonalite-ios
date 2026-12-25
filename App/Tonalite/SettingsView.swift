@@ -20,7 +20,7 @@ struct SettingsView: View {
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(Color.fg2)
                     .textSelection(.enabled)
-                    .accessibilityIdentifier("settings.build")
+                    .identified("settings.build")
                 section("Output space", info: "colour-space") {
                     Text("New exports use this. Editing in the space you export to means the colours you see are the colours you get — pick a wider space and the screen can show reds the file can’t hold.")
                     HStack(spacing: 8) {
@@ -51,10 +51,11 @@ struct SettingsView: View {
                     Text("What the camera records, and what Develop makes of it in Takes.")
                     NavigationLink { CameraSettingsView() } label: { Text("Camera settings").padding(.horizontal, 12) }
                         .controlButton()
-                        .accessibilityIdentifier("settings.camera")
+                        .identified("settings.camera")
                 }
                 LibrarySection()
                 YourServerSection()
+                UsageSection()
                 // The projects Tonalité is built on, as the first start showed them (CreditsView.swift).
                 NavigationLink { CreditsView() } label: {
                     HStack(spacing: 12) {
@@ -72,7 +73,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("settings.credits")
+                .identified("settings.credits")
             }
             .padding(16)
         }
@@ -148,7 +149,7 @@ struct InfoButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("What is \(label)?")
-        .accessibilityIdentifier("info.\(term)")
+        .identified("info.\(term)")
         .sheet(isPresented: $open) {
             GlossaryView(start: term)
                 .presentationDetents([.medium, .large])
@@ -171,7 +172,7 @@ struct LibrarySection: View {
             Text("Library").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
             Group {
                 Text("Keep takes, videos, pictures and exports on a drive: an SSD on the iPhone's port, for long takes and large sets. What is on this iPhone stays here; the clips on the drive are there whenever it is plugged in.")
-                Text(sentence).accessibilityIdentifier("settings.library.where")
+                Text(sentence).identified("settings.library.where")
                 if let problem { Text(problem).foregroundStyle(Color.warning) }
             }
             .font(.subheadline).foregroundStyle(Color.fg2)
@@ -180,11 +181,11 @@ struct LibrarySection: View {
                     Text(hasDrive ? "Choose another folder" : "Choose a folder on a drive").padding(.horizontal, 12)
                 }
                 .controlButton()
-                .accessibilityIdentifier("settings.library.choose")
+                .identified("settings.library.choose")
                 if hasDrive {
                     Button { Storage.shared.forget(); update() } label: { Text("Use this iPhone").padding(.horizontal, 12) }
                         .controlButton()
-                        .accessibilityIdentifier("settings.library.phone")
+                        .identified("settings.library.phone")
                 }
             }
             // What is already on the phone, moved to the drive: the same keys, so every timeline finds it there.
@@ -194,7 +195,7 @@ struct LibrarySection: View {
                 }
                 .controlButton()
                 .disabled(moving != nil)
-                .accessibilityIdentifier("settings.library.move")
+                .identified("settings.library.move")
             }
         }
         .confirmationDialog("Move this iPhone's takes, videos, pictures, shots and exports to the drive?", isPresented: $confirming,

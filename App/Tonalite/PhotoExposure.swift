@@ -121,11 +121,11 @@ struct ExposureControls: View {
         stacked("Shutter", seconds.map { HandExposure.label(seconds: $0) } ?? "auto", on: open == .shutter || seconds != nil) {
             open = open == .shutter ? nil : .shutter
         }
-        .accessibilityIdentifier("photo.shutterSpeed")
+        .identified("photo.shutterSpeed")
         stacked("ISO", iso.map { HandExposure.label(iso: $0) } ?? "auto", on: open == .iso || iso != nil) {
             open = open == .iso ? nil : .iso
         }
-        .accessibilityIdentifier("photo.iso")
+        .identified("photo.iso")
         Button { open = open == .scope ? nil : .scope } label: {
             Image(systemName: "waveform.path.ecg.rectangle").padding(.horizontal, 6)
         }
@@ -133,7 +133,7 @@ struct ExposureControls: View {
         .accessibilityLabel("Histogram and waveform")
         .accessibilityValue(scope?.label ?? "None")
         .accessibilityAddTraits(scope != nil ? .isSelected : [])
-        .accessibilityIdentifier("photo.scopes")
+        .identified("photo.scopes")
     }
 
     /// What the shutter takes: "Single", or the series lit. It opens HDR and Burst.
@@ -144,7 +144,7 @@ struct ExposureControls: View {
                 open = open == .series ? nil : .series
             }
             .accessibilityLabel("The shutter takes " + (lit.map(Self.name) ?? "a single photo"))
-            .accessibilityIdentifier("photo.series")
+            .identified("photo.series")
         }
     }
 
@@ -162,12 +162,12 @@ struct ExposureControls: View {
                 if let auto {
                     chip("Auto", on: chosen == nil, action: auto.pick)
                         .accessibilityLabel("Auto, the camera's own")
-                        .accessibilityIdentifier(auto.id)
+                        .identified(auto.id)
                 }
                 ForEach(all, id: \.self) { v in
                     chip(label(v), on: v == chosen) { pick(v) }
                         .accessibilityLabel(name?(v) ?? label(v))
-                        .accessibilityIdentifier(id(v))
+                        .identified(id(v))
                 }
             }
         }

@@ -241,10 +241,10 @@ struct ContentView: View {
             if !model.openedFrom.isEmpty {
                 Button("Previous photo", systemImage: "chevron.left.2") { model.step(-1) }
                     .controlButton(.quiet).disabled(model.neighbour(-1) == nil)
-                    .accessibilityIdentifier("photo.previous")
+                    .identified("photo.previous")
                 Button("Next photo", systemImage: "chevron.right.2") { model.step(1) }
                     .controlButton(.quiet).disabled(model.neighbour(1) == nil)
-                    .accessibilityIdentifier("photo.next")
+                    .identified("photo.next")
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.filename ?? "Tonalité")
@@ -264,7 +264,7 @@ struct ContentView: View {
                     Button("Paste", systemImage: "doc.on.clipboard") { model.paste(look) }
                         .controlButton(.quiet).disabled(model.phase != .showing)
                         .accessibilityLabel("Paste \(EditSection.describe(look.sections)), from \(look.from)")
-                        .accessibilityIdentifier("topbar.paste")
+                        .identified("topbar.paste")
                 }
                 Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
                     .controlButton(.quiet).disabled(model.phase != .showing)
@@ -301,7 +301,7 @@ struct ContentView: View {
         .lineLimit(1)
         // "RAW, Apple’s decode" and a size don't fit a narrow phone at the caption's size: smaller before cut short.
         .minimumScaleFactor(0.7)
-        .accessibilityIdentifier("status")
+        .identified("status")
     }
 
     // MARK: Photo
@@ -425,7 +425,7 @@ struct ContentView: View {
                                 .controlButton(.overPhoto, pressed: model.looking)
                                 .accessibilityAddTraits(model.looking ? .isSelected : [])
                                 .accessibilityHint("The panorama from where it was taken: drag to look around")
-                                .accessibilityIdentifier("photo.look")
+                                .identified("photo.look")
                         }
                         Button("View", systemImage: "eye") { viewing = true }
                             .controlButton(.overPhoto, pressed: viewing)
@@ -495,7 +495,7 @@ struct ContentView: View {
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .activityGround()
                         .frame(maxWidth: 320)
-                        .accessibilityIdentifier("editor.firstOpenNote")
+                        .identified("editor.firstOpenNote")
                 }
             }
             .padding(.horizontal, 16)
@@ -723,7 +723,7 @@ struct ToolSheet: View {
                 .buttonStyle(.plain)
                 .padding(.vertical, -4)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("tab.\(t.rawValue)")
+                .identified("tab.\(t.rawValue)")
             }
         }
     }
@@ -808,7 +808,7 @@ struct ToolStrip: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier("group.\(g.rawValue)")
+            .identified("group.\(g.rawValue)")
         }
         return Group {
             if vertical {

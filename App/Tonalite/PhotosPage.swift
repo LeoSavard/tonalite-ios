@@ -87,15 +87,15 @@ struct PhotosPage: View {
                 // RAW from another camera usually is.
                 HStack(spacing: 8) {
                     openButton("From Photos", systemImage: "photo.on.rectangle", action: choose)
-                        .accessibilityIdentifier("open.photos")
+                        .identified("open.photos")
                     openButton("From Files", systemImage: "folder") { browsing = true }
-                        .accessibilityIdentifier("open.files")
+                        .identified("open.files")
                 }
                 .padding(.top, 16)
                 // The server's folders, when it lets this phone in (ServerPhotos.swift: library mode).
                 if server.hasLibrary {
                     openButton("Your server", systemImage: "externaldrive") { browsingServer = true }
-                        .accessibilityIdentifier("open.server")
+                        .identified("open.server")
                         .padding(.top, 8)
                 }
                 // Photos taken before, merged into one (MergePhotos.swift): the phone's own, as its camera is.
@@ -107,7 +107,7 @@ struct PhotosPage: View {
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.fg2, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("open.merge")
+                .identified("open.merge")
                 .padding(.top, 8)
                 HStack {
                     Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
@@ -115,7 +115,7 @@ struct PhotosPage: View {
                     if !recent.entries.isEmpty {
                         Button(selected == nil ? "Select" : "Cancel") { selected = selected == nil ? [] : nil }
                             .controlButton(.quiet)
-                            .accessibilityIdentifier("recent.select")
+                            .identified("recent.select")
                     }
                 }
                 .padding(.top, 32).padding(.bottom, 12)
@@ -138,7 +138,7 @@ struct PhotosPage: View {
                                 .accessibilityLabel(r.fileName)
                                 .accessibilityValue(Self.edited(r) ?? "On your server")
                                 .accessibilityHint("Opens it from your server")
-                                .accessibilityIdentifier("recent.server")
+                                .identified("recent.server")
                                 .contextMenu {
                                     Button("Remove from Recent", systemImage: "minus.circle") {
                                         onServer.removeAll { $0.assetKey == r.assetKey }
@@ -168,7 +168,7 @@ struct PhotosPage: View {
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(chosen ? .isSelected : [])
                             .accessibilityHint(selected == nil ? "Opens it" : "Chooses it")
-                            .accessibilityIdentifier("recent.photo")
+                            .identified("recent.photo")
                                 .contextMenu {
                                     Button("Remove from Recent", systemImage: "minus.circle") { YourServer.removeFromRecent(entry.key) }
                                 }

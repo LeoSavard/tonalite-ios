@@ -69,13 +69,14 @@ JPEG. What that does to a photo's values is what the merges need to know, and `P
 **A RAW's values and its exposure.** Measured on made-up mosaics (2026-12-17, `MergesTests`'
 `eachDecodeStopsMeasuringARawUnderTheMergesNearWhite`): the decode gives the sensor's values, black taken off, white
 at 1, times 2 to a **baseline exposure**. That is the one the editor sets (`ImageDecoder.baselineExposure`): the
-stand-in, 1.15 stops, for every camera's RAW, whatever BaselineExposure the file states (a mosaic stating 0 and one
-stating 0.7 decode alike); the file's own for a linear DNG the server decodes itself (ProRAW, a merge). So:
+stand-in, 1.15 stops, for every other camera's RAW, whatever BaselineExposure the file states (a mosaic stating 0 and
+one stating 0.7 decode alike); the file's own for a linear DNG the server decodes itself (ProRAW, a merge) and, since
+2026-12-25, for a photo of Tonalité's own camera (docs/DESIGN.md, "As the preview showed it"). So:
 
 - `Photo.white` is 2 to that: 2.22 for a camera's RAW. Divided by it, a frame's values are the sensor's own, as the
   server's are, proportional to what the frame let in: shutter × ISO / f².
-- The baseline exposure the decode applies is the same for every frame of a camera's bracket and falls out of their
-  ratios. A ProRAW's is its own, a different one each photo: dividing by each photo's white takes it out.
+- The baseline exposure the decode applies is the same for every frame of another camera's bracket and falls out of
+  their ratios. A ProRAW's, and a frame's of Tonalité's own camera, is its own, a different one each photo: dividing by each photo's white takes it out.
 - **The BaselineExposure a file states is part of what the frame recorded.** An iPhone's sensor gives a frame a part
   of its ISO and leaves the rest to that tag, another part each time: a bracket's three frames, at 0, −2.1 and +2.0 EV by
   shutter and ISO, stated 1.94, 0.59 and 1.41 stops and had recorded 0, −0.63 and +2.58 (the owner's first real one,

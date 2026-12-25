@@ -26,7 +26,7 @@ struct ChannelsPanel: View {
             .padding(.top, 6)
             HStack(spacing: 0) {
                 Caption(text: channels.sentence.isEmpty ? "Every channel in its own place" : channels.sentence.joined(separator: ", "))
-                    .accessibilityIdentifier("channels.sentence")
+                    .identified("channels.sentence")
                 InfoButton(term: "channel-swap", label: "Channels")
             }
             .padding(.vertical, 4)
@@ -96,7 +96,7 @@ struct ChannelsPanel: View {
                 .accessibilityAction { choose { $0.toggle(block) } }
                 .accessibilityAction(named: "Move left") { move(column, by: -1) }
                 .accessibilityAction(named: "Move right") { move(column, by: 1) }
-                .accessibilityIdentifier("channels.block.\(column.rawValue)")
+                .identified("channels.block.\(column.rawValue)")
         }
         .padding(4)
         .frame(maxWidth: .infinity)
@@ -116,14 +116,14 @@ struct ChannelsPanel: View {
         Button(label) { choose { $0.stage = stage } }
             .chip(pressed: channels.stage == stage)
             .accessibilityAddTraits(channels.stage == stage ? .isSelected : [])
-            .accessibilityIdentifier("channels.stage.\(stage.rawValue)")
+            .identified("channels.stage.\(stage.rawValue)")
     }
 
     private func fillButton(_ label: String, on: Bool) -> some View {
         Button(label) { choose { $0.fill = on } }
             .chip(pressed: channels.fill == on)
             .accessibilityAddTraits(channels.fill == on ? .isSelected : [])
-            .accessibilityIdentifier(on ? "channels.fill.colour" : "channels.fill.none")
+            .identified(on ? "channels.fill.colour" : "channels.fill.none")
     }
 
     /// The tool at rest is no field, so the edit reads as one made before it existed.

@@ -15,6 +15,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import ImageIO
+import RawDecode
 import RawIngest
 import Still
 
@@ -32,10 +33,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         /// For brackets and bursts (`series`): the main camera, or `lens`, alone at its full size and rate, whichever way this phone
         /// gives depth, which is then taken after the last frame.
         public var series: Bool
+        /// The flash (FlashPhoto.swift), lit by `take`: one lens alone, without depth, which stops the camera just after.
+        public var flash: FlashChoice
 
-        public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main, series: Bool = false) {
-            (self.threeCameras, self.depth) = (lens == .main && !series && threeCameras, lens != .ultraWide && depth)
+        public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main, series: Bool = false, flash: FlashChoice = .off) {
+            (self.threeCameras, self.depth) = (lens == .main && !series && threeCameras, lens != .ultraWide && depth && flash == .off)
             (self.lens, self.series) = (lens, series)
+            self.flash = series || self.threeCameras ? .off : flash
         }
     }
 
@@ -70,6 +74,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var outputs: [ObjectIdentifier: CaptureCamera] = [:]
     private var videoOutputs: [AVCaptureVideoDataOutput] = []
     private let depthOut = AVCaptureDepthDataOutput()
+    /// The photo output for the flash; nil without one.
+    private var flash: FlashPhoto?
     private var lidar: AVCaptureDevice?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
@@ -130,6 +136,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     public init(options: Options, say: @escaping (String) -> Void = { _ in }) {
         self.options = options
+        flashAlways = options.flash == .on
         self.say = say
     }
 
@@ -378,6 +385,15 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 try addDepth(from: lidarInput, multi: multi)
             }
         }
+        if options.flash != .off, !multi {
+            let f = FlashPhoto()
+            if session.canAddOutput(f.output) {
+                session.addOutput(f.output)
+                flash = f
+            } else {
+                notes.append("No flash here: the camera refuses a photo output")
+            }
+        }
         session.commitConfiguration()
         committed = true
         // Formats and rates, the cost read once each is set: the other cameras step down first, then the main one.
@@ -401,6 +417,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                     }
                     if withinCost() {
                         try rawFrames()
+                        if let f = flash, let why = f.prepare(say: say) {
+                            notes.append(why)
+                            flash = nil
+                        }
                         return note(rate: rate)
                     }
                     tried.append(attempt(rate: rate))
@@ -434,7 +454,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         session = AVCaptureSession()
         outputs = [:]
         videoOutputs = []
+        flash = nil
     }
+
+    /// Whether the flash asked for may be fired.
+    public var hasFlash: Bool { flash != nil }
+    /// On when it is dark, or each time: a camera opened for one does the other. Under `lock`.
+    private var flashAlways = false
+    public func setFlash(_ choice: FlashChoice) { lock.withLock { flashAlways = choice == .on } }
 
     private func note(rate: Int) {
         setup = ["depth: " + depthWay.rawValue]
@@ -1288,6 +1315,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let live = try ensureLive()
         if triple != nil { return try takeSequence(into: folder, date: date, live: live) }
         if !lensesAfter.isEmpty { return try takeSwapping(into: folder, date: date, live: live) }
+        if let flash, lock.withLock({ flashAlways }) || flash.dark { return try takeLit(flash, into: folder, date: date, live: live) }
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
@@ -1634,6 +1662,31 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }()
 
     /// TIFF's orientation for a picture the sensor reads that must turn `rotation` degrees clockwise to stand upright.
+    /// `take` with the flash: iOS's own RAW of the lens, and `shot.json`.
+    private func takeLit(_ flash: FlashPhoto, into folder: URL, date: Date, live: [String]) throws -> Shot {
+        let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        let lit = try flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
+        var camera = Shot.Camera(name: CaptureCamera.main.rawValue, file: "", width: lit.width, height: lit.height, time: lit.time)
+        camera.exposureSeconds = (lit.exif[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue
+        camera.iso = (lit.exif[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue
+        camera.focalLength = (lit.exif[kCGImagePropertyExifFocalLength as String] as? NSNumber)?.doubleValue
+        camera.focalLength35 = (lit.exif[kCGImagePropertyExifFocalLenIn35mmFilm as String] as? NSNumber)?.doubleValue
+        if options.lens != .main { camera = named(camera) }
+        camera.file = Shot.fileName(camera.name, takenAt: date)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try lit.dng.write(to: folder.appendingPathComponent(camera.file), options: .atomic)
+        var shot = Shot(taken: ISO8601DateFormatter().string(from: date), together: .single, cameras: [camera])
+        shot.notes = notes + setup + live
+            + [lit.fired ? "with the flash" : "the flash did not fire", String(format: "the photo %.0f ms after the shutter", (lit.time - now) * 1000)]
+        if let own = DNGFile.ownExposure(lit.dng) {
+            shot.notes.append(String(format: "opens at the %.2f stops it states", own))
+        } else {
+            shot.notes.append("the file is not marked as ours, or states no exposure: it opens at the editor's own")
+        }
+        try shot.write(folder)
+        return shot
+    }
+
     public static func tiffOrientation(rotation: Int) -> UInt16 {
         switch ((rotation % 360) + 360) % 360 {
         case 90: 6

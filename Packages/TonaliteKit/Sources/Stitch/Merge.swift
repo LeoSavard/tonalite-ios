@@ -464,7 +464,8 @@ public enum Merge {
         let focal = frames.first { $0.lens == resolution }?.camera.focal ?? frames[main].camera.focal
         let orientation = dngs[main].orientation
         let base = (shot.cameras[main].file as NSString).deletingPathExtension.replacingOccurrences(of: "-main", with: "")
-        return try finish(frames, reference: editorExposure, plan: { frames in
+        // As bright as the main frame opens by itself: at the gain it states, as the preview showed it.
+        return try finish(frames, reference: reference, plan: { frames in
             var plan = Plan.covering(frames, projection: .flat, middle: frames[main].rotation, focal: focal, maxPixels: maxPixels)
             plan.orientation = orientation
             return plan

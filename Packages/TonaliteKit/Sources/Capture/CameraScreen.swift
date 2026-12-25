@@ -423,6 +423,8 @@ public final class CameraModel: ObservableObject {
             work.async { DispatchQueue.main.async { app.endBackgroundTask(task) } }
         }
         record?.flushLog()
+        // iOS puts the light out: shown as it is when the camera is back.
+        setLight(0)
     }
 
     /// Runs `script` (the autopilot's): settles, records its takes, closes, then `finish`.
@@ -471,6 +473,13 @@ public final class CameraModel: ObservableObject {
         controls = c
         record?.setControls(c)
         onControls?(c)
+    }
+
+    /// The phone's light, from 0, out, to 1.
+    public func setLight(_ level: Double) {
+        var c = controls
+        c.light = Float(level)
+        setControls(c)
     }
 
     /// The white balance held by hand where the camera's own is now.
@@ -745,6 +754,8 @@ public struct CameraView: View {
                 model.onControls = { [weak settings] c in settings?.record.controls = c }
                 model.onWaveforms = { [weak settings] on in settings?.record.waveforms = on }
             }
+            // The light is out when the camera opens, however it was left.
+            if script == nil { settings.record.controls.light = 0 }
             model.start(lab: lab, settings: script?.settings ?? settings.record)
         }
         .onChange(of: model.state) {
@@ -949,7 +960,7 @@ public struct CameraView: View {
             HStack(spacing: 8) {
                 if controlsOnLeft { recordButton }
                 VStack(spacing: 8) {
-                    closeOrStop.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
+                    HStack(spacing: 8) { closeOrStop; lightButton }.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
                     monitorButton.frame(maxWidth: .infinity, alignment: controlsOnLeft ? .trailing : .leading)
                 }
                 if !controlsOnLeft { recordButton }
@@ -979,6 +990,30 @@ public struct CameraView: View {
         Button("Monitor") { withAnimation(.easeOut(duration: 0.15)) { open = nil; monitorView = true } }
             .chip()
             .accessibilityHint("The picture in the middle, with the shutter, what clips and a short waveform beside it")
+    }
+
+    /// The phone's light: tapped, lit as it last was, with how bright over the picture; tapped again, out.
+    private var lightButton: some View {
+        let lit = model.controls.light > 0
+        return Button {
+            withAnimation(.easeOut(duration: 0.15)) {
+                if open == .light {
+                    open = nil
+                    model.setLight(0)
+                } else {
+                    open = .light
+                    if !lit { model.setLight(UserDefaults.standard.object(forKey: "camera.light") as? Double ?? 0.5) }
+                }
+            }
+        } label: {
+            Image(systemName: lit ? "flashlight.on.fill" : "flashlight.off.fill").font(.system(size: 17))
+                .foregroundStyle(lit ? Color.pick : Color.fg)
+        }
+        .controlButton(pressed: open == .light)
+        .accessibilityLabel("Light")
+        .accessibilityValue(model.controls.lightLabel)
+        .identified("camera.light")
+        .disabled(script != nil)
     }
 
     private var toolsButton: some View {
@@ -1117,7 +1152,7 @@ public struct CameraView: View {
         Text(details ? hud : summary).font(.caption.monospacedDigit()).foregroundStyle(Color.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
         HStack {
-            closeOrStop.frame(width: 110, alignment: .leading)
+            HStack(spacing: 8) { closeOrStop; lightButton }.frame(width: 110, alignment: .leading)
             Spacer(minLength: 0)
             recordButton
             Spacer(minLength: 0)
@@ -1177,14 +1212,14 @@ public struct CameraView: View {
             if !model.levels.isEmpty {
                 toolRow("Listen") {
                     choice("Headphones", model.listening) { model.toggleListening() }
-                        .accessibilityIdentifier("camera.listen")
+                        .identified("camera.listen")
                     Text(model.headphones ?? "none connected").font(.caption).foregroundStyle(Color.muted)
                 }
                 toolRow("Sound") {
                     ForEach(model.microphones) { m in
                         // Lit: the one recorded now.
                         choice(m.name, model.microphone?.id == m.id) { model.chooseMicrophone(m) }
-                            .accessibilityIdentifier("camera.microphone.\(m.builtIn ? "phone" : "external")")
+                            .identified("camera.microphone.\(m.builtIn ? "phone" : "external")")
                     }
                 }
                 .disabled(model.state != .standby)

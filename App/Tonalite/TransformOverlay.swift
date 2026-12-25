@@ -83,7 +83,7 @@ struct TransformOverlay: View {
                                   Project.Transform.scales.upperBound)
                     model.setTransform(n, for: target)
                 }
-                .accessibilityIdentifier("transform.outline")
+                .identified("transform.outline")
             }
         }
     }
@@ -278,9 +278,9 @@ struct TransformRow: View {
             .buttonStyle(ControlButtonStyle(pressed: model.cropping))
             .accessibilityLabel(model.cropping ? "Stop cropping" : "Crop")
             .accessibilityHint("The edges' handles crop the clip")
-            .accessibilityIdentifier("transform.crop")
+            .identified("transform.crop")
             Text(Self.reading(t)).font(.footnote).monospacedDigit().foregroundStyle(Color.fg2).lineLimit(1)
-                .accessibilityIdentifier("transform.reading")
+                .identified("transform.reading")
             if case .overlay(let k) = target, let o = model.project.overlays[safe: k] {
                 // How much the overlay covers what is under it.
                 Slider(value: Binding(get: { o.opacity }, set: { model.setOpacity($0, overlay: k, done: false) }), in: 0...1) { editing in
@@ -288,7 +288,7 @@ struct TransformRow: View {
                 }
                 .accessibilityLabel("Opacity")
                 .accessibilityValue("\(Int((o.opacity * 100).rounded())) %")
-                .accessibilityIdentifier("transform.opacity")
+                .identified("transform.opacity")
             } else {
                 Spacer(minLength: 0)
             }
@@ -298,7 +298,7 @@ struct TransformRow: View {
                 .buttonStyle(ControlButtonStyle())
                 .disabled(t.isIdentity)
                 .accessibilityHint("The clip as the timeline fits it, uncropped")
-                .accessibilityIdentifier("transform.reset")
+                .identified("transform.reset")
         }
     }
 

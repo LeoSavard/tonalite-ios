@@ -135,7 +135,7 @@ struct CameraButton: View {
         Menu {
             ForEach(CameraMode.allCases) { m in
                 Button { mode = m; open() } label: { Label(m.label, systemImage: m.systemImage) }
-                    .accessibilityIdentifier("camera.mode.\(m.rawValue)")
+                    .identified("camera.mode.\(m.rawValue)")
             }
         } label: {
             Image(systemName: mode.systemImage)
@@ -149,7 +149,7 @@ struct CameraButton: View {
         }
         .accessibilityLabel("Camera, \(mode.label.lowercased())")
         .accessibilityHint("Opens the camera. Hold to choose photo or video.")
-        .accessibilityIdentifier("camera.open")
+        .identified("camera.open")
     }
 }
 
@@ -191,7 +191,7 @@ private struct StandInCamera: View {
             if let problem { Text(problem).font(.caption).foregroundStyle(Color.danger) }
             if let last = recorded.last {
                 Text("Recorded \(last)").font(.subheadline).foregroundStyle(Color.fg)
-                    .accessibilityIdentifier("camera.recorded")
+                    .identified("camera.recorded")
             }
             Spacer()
             HStack {
@@ -205,7 +205,7 @@ private struct StandInCamera: View {
                         .overlay(Circle().stroke(Color.fg, lineWidth: 3).padding(-6))
                 }
                 .accessibilityLabel("Record")
-                .accessibilityIdentifier("camera.record")
+                .identified("camera.record")
                 .disabled(source == nil)
                 Spacer()
                 Color.clear.frame(width: 44, height: 44)

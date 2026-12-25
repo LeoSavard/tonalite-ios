@@ -38,11 +38,11 @@ struct LutPanel: View {
                 .chip()
                 .accessibilityLabel("LUT")
                 .accessibilityValue(lut?.name ?? "None")
-                .accessibilityIdentifier("lut.choice")
+                .identified("lut.choice")
                 Button("Import .cube") { importing = true }
                     .chip()
                     .accessibilityLabel("Import a .cube LUT")
-                    .accessibilityIdentifier("lut.import")
+                    .identified("lut.import")
             }
             .padding(.top, 6)
             if !error.isEmpty {
@@ -71,7 +71,7 @@ struct LutPanel: View {
                         }
                         .chip(pressed: on)
                         .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier("lut.space.\(space.rawValue)")
+                        .identified("lut.space.\(space.rawValue)")
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -89,7 +89,7 @@ struct LutPanel: View {
                         }
                     }
                     .controlButton(.quiet)
-                    .accessibilityIdentifier("lut.remove")
+                    .identified("lut.remove")
                 }
             }
         }

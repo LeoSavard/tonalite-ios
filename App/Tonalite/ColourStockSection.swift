@@ -43,7 +43,7 @@ struct ColourStockSection: View {
                 warning("“\(named)” is a colour stock from a server, and this iPhone isn’t paired with one: pair it in Settings → Your server, or edit without it.")
             } else {
                 Caption(text: "Film’s response in general. Colour stocks come from your server: pair one in Settings → Your server to render one film.")
-                    .accessibilityIdentifier("colourStock.unpaired")
+                    .identified("colourStock.unpaired")
             }
         } else if model.colourStockUnmeasured {
             warning("“\(chosen?.name ?? named ?? "")” needs two standards files your server lacks: edit without it meanwhile.")
@@ -55,7 +55,7 @@ struct ColourStockSection: View {
             Button(busy ? "Getting the file…" : "Export the file") { Task { await export(chosen) } }
                 .controlButton(.quiet)
                 .disabled(busy)
-                .accessibilityIdentifier("colourStock.export")
+                .identified("colourStock.export")
         } else {
             Caption(text: "Film’s response in general. A colour stock imported on your server renders one film.")
         }
@@ -68,7 +68,7 @@ struct ColourStockSection: View {
         }
         Button("How to make one") { helping = true }
             .controlButton(.quiet)
-            .accessibilityIdentifier("colourStock.help")
+            .identified("colourStock.help")
             .sheet(isPresented: $helping) { StocksHelp() }
             .sheet(item: $sharing) { file in
                 ShareSheet(url: file.url).presentationDetents([.medium, .large])
@@ -100,14 +100,14 @@ struct ColourStockSection: View {
 
     private func warning(_ text: String) -> some View {
         Text(text).font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("colourStock.warning")
+            .identified("colourStock.warning")
     }
 
     private func chip(_ name: String, on: Bool, id: String, choose: @escaping () -> Void) -> some View {
         Button(name, action: choose)
             .chip(pressed: on)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier(id)
+            .identified(id)
     }
 
     /// The stock's file exactly as it was imported on the server (`…/stocks/{id}/file`), handed to the share sheet.

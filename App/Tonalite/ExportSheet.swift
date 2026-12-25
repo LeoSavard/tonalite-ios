@@ -75,7 +75,7 @@ struct ExportSheet: View {
                         }
                         .buttonStyle(.glassProminent)
                         .tint(Color.fg)
-                        .accessibilityIdentifier("export.start")
+                        .identified("export.start")
                     }
                 }
             }

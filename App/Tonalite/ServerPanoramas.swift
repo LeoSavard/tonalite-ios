@@ -72,7 +72,7 @@ struct ServerPanoramas: View {
     var body: some View {
         List {
             if let failure {
-                Section { Text(failure).foregroundStyle(Color.warning).accessibilityIdentifier("panoramas.failure") }
+                Section { Text(failure).foregroundStyle(Color.warning).identified("panoramas.failure") }
             }
             if !here.isEmpty {
                 Section {
@@ -99,7 +99,7 @@ struct ServerPanoramas: View {
                            let larger = l.larger { framesRow(l, larger.frames, times: larger.times) }
                     } header: {
                         // The package's identifier is on its header alone, so that each row's button keeps its own.
-                        Text(p.id).accessibilityIdentifier("panorama.\(p.id)")
+                        Text(p.id).identified("panorama.\(p.id)")
                     } footer: {
                         Text(p.frames > 0 ? "\(p.frames) \(p.frames == 1 ? "frame" : "frames") · \(p.day)" : "\(p.files.count) files · \(p.day)")
                     }
@@ -127,10 +127,10 @@ struct ServerPanoramas: View {
                         merging = nil
                         openFile(made)
                     }
-                    .accessibilityIdentifier("working.edit")
+                    .identified("working.edit")
                 }
                 WorkingButton("Back to the panoramas") { merging = nil }
-                    .accessibilityIdentifier("working.back")
+                    .identified("working.back")
             }
         }
     }
@@ -161,19 +161,19 @@ struct ServerPanoramas: View {
             Button("Merge on this phone") { merge(l) }
                 .buttonStyle(ControlButtonStyle(tone: .primary, chip: true))
                 .accessibilityLabel("Merge \(l.id) on this phone")
-                .accessibilityIdentifier("panorama.\(l.id).merge")
+                .identified("panorama.\(l.id).merge")
         }
         if !whole.contains(l.id) {
             if let sent = l.sent {
                 Button(PanoramaWords.send(sent.bytes)) { send(l, sent) }
                     .buttonStyle(ControlButtonStyle(tone: l.merged ? .primary : .panel, chip: true))
                     .accessibilityLabel("Send \(l.id) to your server, \(PanoramaWords.bytes(sent.bytes))")
-                    .accessibilityIdentifier("panorama.\(l.id).send")
+                    .identified("panorama.\(l.id).send")
             } else {
                 Button("Merge and send") { merge(l, thenSend: true) }
                     .buttonStyle(ControlButtonStyle(tone: .panel, chip: true))
                     .accessibilityLabel("Merge \(l.id) on this phone, then send it to your server")
-                    .accessibilityIdentifier("panorama.\(l.id).mergeAndSend")
+                    .identified("panorama.\(l.id).mergeAndSend")
             }
         }
     }
@@ -187,7 +187,7 @@ struct ServerPanoramas: View {
         Button("Pause") { sender.pause(id) }
             .buttonStyle(ControlButtonStyle(tone: .panel, chip: true))
             .accessibilityLabel("Pause sending \(id)")
-            .accessibilityIdentifier("panorama.\(id).pause")
+            .identified("panorama.\(id).pause")
     }
 
     /// Merges it here, on the working screen over this one, as the camera's screen does (ShotMerge.swift). To be sent
@@ -214,7 +214,7 @@ struct ServerPanoramas: View {
                 Button(PanoramaWords.sendFrames(frames.bytes)) { send(l, frames) }
                     .buttonStyle(ControlButtonStyle(tone: .panel, chip: true))
                     .accessibilityLabel("Send the frames of \(l.id) to your server, \(PanoramaWords.bytes(frames.bytes))")
-                    .accessibilityIdentifier("panorama.\(l.id).frames")
+                    .identified("panorama.\(l.id).frames")
             }
         }
         .padding(.vertical, 4)
@@ -244,14 +244,14 @@ struct ServerPanoramas: View {
                         .buttonStyle(ControlButtonStyle(tone: .panel, chip: true))
                         .disabled(busy)
                         .accessibilityLabel("Stop: \(w.way.title), \(p.id)")
-                        .accessibilityIdentifier("panorama.\(p.id).\(w.way.rawValue).stop")
+                        .identified("panorama.\(p.id).\(w.way.rawValue).stop")
                 }
             } else if w.state == .merged {
                 if let filed = w.result, let key = filed.key {
                     Button("Open") { open(key, (filed.path as NSString).lastPathComponent) }
                         .buttonStyle(ControlButtonStyle(tone: .panel, chip: true))
                         .accessibilityLabel("Open: \(w.way.title), \(p.id)")
-                        .accessibilityIdentifier("panorama.\(p.id).\(w.way.rawValue).open")
+                        .identified("panorama.\(p.id).\(w.way.rawValue).open")
                 } else {
                     Text("Filed on your server\(w.result.map { " at \($0.path)" } ?? "")").font(.footnote).foregroundStyle(Color.fg2)
                 }
@@ -260,7 +260,7 @@ struct ServerPanoramas: View {
                     .buttonStyle(ControlButtonStyle(tone: w.way == .phone ? .primary : .panel, chip: true))
                     .disabled(busy)
                     .accessibilityLabel("\(PanoramaWords.ask(w)): \(w.way.title), \(p.id)")
-                    .accessibilityIdentifier("panorama.\(p.id).\(w.way.rawValue).ask")
+                    .identified("panorama.\(p.id).\(w.way.rawValue).ask")
             }
         }
         .padding(.vertical, 4)
