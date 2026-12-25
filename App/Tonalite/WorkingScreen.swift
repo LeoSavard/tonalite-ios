@@ -121,7 +121,7 @@ struct WorkingScreen<Done: View>: View {
             if let failed {
                 Text(failed).font(.body).foregroundStyle(Working.danger)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("working.failed")
+                    .identified("working.failed")
             } else if let step {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
@@ -147,11 +147,11 @@ struct WorkingScreen<Done: View>: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("working.progress")
+                .identified("working.progress")
                 Text(note).font(.footnote).foregroundStyle(Working.quiet)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Done.").foregroundStyle(Working.text).accessibilityIdentifier("working.done")
+                Text("Done.").foregroundStyle(Working.text).identified("working.done")
             }
             if step == nil || failed != nil {
                 done().tint(Working.text)

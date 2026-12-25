@@ -22,7 +22,7 @@ struct DepthPanel: View {
                 Caption(text: "Lens blur and haze by distance need to know how far everything is, and this photo has no depth map: a Portrait has one, and so does a photo from Tonalité's camera with Depth on."
                         + (model.offersServerMasks ? " Your server can make one, with its other masks." : ""))
                     .padding(.vertical, 6)
-                    .accessibilityIdentifier("depth.none")
+                    .identified("depth.none")
                 ServerAssistButton(model: model)
             case .read(let source):
                 controls(source: source)
@@ -36,7 +36,7 @@ struct DepthPanel: View {
         let blur = model.recipe.lensBlur ?? LensBlur(amount: 0, focus: 100, range: 10)
         Caption(text: model.depthCredit ?? "")
             .padding(.top, 6)
-            .accessibilityIdentifier("depth.source")
+            .identified("depth.source")
         SectionLabel(text: "Lens blur")
         ToneSlider(
             label: "Amount", accessibilityName: "Lens blur amount",
@@ -49,7 +49,7 @@ struct DepthPanel: View {
                 Button("Tap to focus") { model.pickingFocus.toggle() }
                     .chip(pressed: model.pickingFocus)
                     .accessibilityAddTraits(model.pickingFocus ? .isSelected : [])
-                    .accessibilityIdentifier("depth.pick")
+                    .identified("depth.pick")
             }
             .padding(.vertical, 4)
             if model.pickingFocus {

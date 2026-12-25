@@ -35,7 +35,7 @@ struct MasksPanel: View {
                         Button(Self.label(masks, i)) { model.maskSelected = on ? nil : i }
                             .chip(pressed: on)
                             .accessibilityAddTraits(on ? .isSelected : [])
-                            .accessibilityIdentifier("mask.\(i)")
+                            .identified("mask.\(i)")
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -116,7 +116,7 @@ struct MasksPanel: View {
                         .accessibilityValue(on ? "Open" : "Closed")
                         .accessibilityHint(g.choices.map(\.label).joined(separator: ", "))
                         .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier("mask.group.\(g.id)")
+                        .identified("mask.group.\(g.id)")
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -128,7 +128,7 @@ struct MasksPanel: View {
                             Button(c.label) { add(c) }
                                 .chip()
                                 .accessibilityLabel("Add \(c.label.lowercased())")
-                                .accessibilityIdentifier("mask.add.\(c.id)")
+                                .identified("mask.add.\(c.id)")
                         }
                     }
                     .accessibilityElement(children: .contain)
@@ -170,7 +170,7 @@ struct MasksPanel: View {
                     if model.isServerPhoto {
                         Button("Server-assisted masks") { model.askModelMasks() }
                             .chip()
-                            .accessibilityIdentifier("mask.models")
+                            .identified("mask.models")
                         Caption(text: "Your server finds the subject, sky, skin, hair and clothes in this photo with its models, as its editor does. Brush, gradients and colour ranges don't need them.")
                     }
                 case .making:
@@ -182,7 +182,7 @@ struct MasksPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Try again") { model.askModelMasks() }
                         .chip()
-                        .accessibilityIdentifier("mask.models.retry")
+                        .identified("mask.models.retry")
                 case .made(let names, let madeBy):
                     let credits = Self.credits(names: names, madeBy: madeBy)
                     if credits.isEmpty {
@@ -195,7 +195,7 @@ struct MasksPanel: View {
                     // The faces your server's models found (the web's Notice: "N faces found.").
                     if let n = model.serverMaskSet?.faces.count, n > 0 {
                         Caption(text: "\(n) \(n == 1 ? "face" : "faces") found.")
-                            .accessibilityIdentifier("mask.faces")
+                            .identified("mask.faces")
                     }
                 }
                 if model.usesServerMasks, let why = model.serverMasksMissing {
@@ -204,7 +204,7 @@ struct MasksPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Try again") { model.retryServerMasks() }
                         .chip()
-                        .accessibilityIdentifier("mask.server.reread")
+                        .identified("mask.server.reread")
                 } else if model.usesServerMasks, case .made = model.modelMaskState {
                     Caption(text: "This version uses your server's masks. Versions before \u{201C}Your server's masks\u{201D} in History use the iPhone's own.")
                 }
@@ -215,7 +215,7 @@ struct MasksPanel: View {
                 } else if model.offersRefine {
                     Button("Refine edges") { model.refineServerMasks() }
                         .chip()
-                        .accessibilityIdentifier("mask.refine")
+                        .identified("mask.refine")
                         .accessibilityHint("Your server refines the subject's edge, hair and fur included, with its matting model")
                 }
                 if let why = model.refineFailed {
@@ -225,7 +225,7 @@ struct MasksPanel: View {
                 if model.heldOnServer, case .made = model.modelMaskState, model.usesServerMasks {
                     Button("Forget this photo on your server") { model.forgetOnServer() }
                         .chip()
-                        .accessibilityIdentifier("mask.server.forget")
+                        .identified("mask.server.forget")
                         .accessibilityHint("Your server keeps a photo for its masks a week after its last use; this removes it now")
                 }
                 // The photo's own depth; your server's is credited with its other masks above.
@@ -272,18 +272,18 @@ struct MasksPanel: View {
                     .chip(pressed: model.maskShown)
                     .accessibilityAddTraits(model.maskShown ? .isSelected : [])
                     .accessibilityLabel("Show mask")
-                    .accessibilityIdentifier("mask.show")
+                    .identified("mask.show")
                 Button("Invert") {
                     model.setMask(i) { $0.invert.toggle() }
                     model.commit()
                 }
                 .chip(pressed: layer.invert)
                 .accessibilityAddTraits(layer.invert ? .isSelected : [])
-                .accessibilityIdentifier("mask.invert")
+                .identified("mask.invert")
                 Button { model.removeMask(i) } label: { Image(systemName: "xmark").font(.footnote.weight(.medium)) }
                     .chip()
                     .accessibilityLabel("Remove \(name)")
-                    .accessibilityIdentifier("mask.remove")
+                    .identified("mask.remove")
             }
             .padding(.vertical, 6)
             ToneSlider(
@@ -336,7 +336,7 @@ struct MasksPanel: View {
             } label: {
                 Text(layer.mixer.isZero ? "Colour mixer" : "Colour mixer · edited").font(.footnote).foregroundStyle(Color.fg2)
             }
-            .accessibilityIdentifier("mask.mixer")
+            .identified("mask.mixer")
             DisclosureGroup(isExpanded: $curveOpen) {
                 CurveEditor(
                     points: Binding(
@@ -357,7 +357,7 @@ struct MasksPanel: View {
             } label: {
                 Text(layer.hasCurve ? "Curve · edited" : "Curve").font(.footnote).foregroundStyle(Color.fg2)
             }
-            .accessibilityIdentifier("mask.curve")
+            .identified("mask.curve")
             SectionLabel(text: "Detail")
             Caption(text: "Added to the Detail section's settings where this mask is; seen in the 1:1 loupe and in exports.")
             ToneSlider(
@@ -495,7 +495,7 @@ struct MasksPanel: View {
                     }
                     .chip(pressed: on)
                     .accessibilityAddTraits(on ? .isSelected : [])
-                    .accessibilityIdentifier("mask.onSkin")
+                    .identified("mask.onSkin")
                 }
                 .padding(.top, 4)
                 Caption(text: "On skin keeps the range to people.")
@@ -525,7 +525,7 @@ struct MasksPanel: View {
                     Button(erase ? "Erase" : "Paint") { model.brush.erase = on ? nil : erase }
                         .chip(pressed: on)
                         .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier(erase ? "brush.erase" : "brush.paint")
+                        .identified(erase ? "brush.erase" : "brush.paint")
                 }
                 if !layer.strokes.isEmpty {
                     Button("Clear strokes") {
@@ -533,7 +533,7 @@ struct MasksPanel: View {
                         model.commit()
                     }
                     .chip()
-                    .accessibilityIdentifier("brush.clear")
+                    .identified("brush.clear")
                 }
             }
             .accessibilityElement(children: .contain)
@@ -583,7 +583,7 @@ struct ServerAssistButton: View {
             if model.offersServerMasks, model.modelMaskState != .making {
                 Button("Server-assisted masks") { model.askServerAssistedMasks() }
                     .chip()
-                    .accessibilityIdentifier("mask.server")
+                    .identified("mask.server")
                     .accessibilityHint("Sends this photo to your server, unless it has it already, for the masks its models make")
                 Caption(text: "Your server finds the subject, sky, skin, hair, clothes and depth with its models, finer than the iPhone can. The photo goes to it only if it hasn't it already, and is kept there a week. The masks arrive as a new branch of History, from the original, with your edit made again on them.")
             }
@@ -596,7 +596,7 @@ struct ServerAssistButton: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button("Try again") { model.askServerAssistedMasks() }
                 .chip()
-                .accessibilityIdentifier("mask.server.retry")
+                .identified("mask.server.retry")
         }
     }
 }

@@ -110,5 +110,33 @@ extension View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
     }
 }
+
+/// A control's identifier, and the same name behind it while the app records how it is used (Settings → Usage recording;
+/// the app's UsageLog.swift reads it): an empty view whose layer has the name.
+struct Identified: ViewModifier {
+    let id: String
+    @AppStorage("usage.record") private var recording = false
+
+    func body(content: Content) -> some View {
+        content.accessibilityIdentifier(id).background { if recording { Mark(id: id).accessibilityHidden(true) } }
+    }
+
+    private struct Mark: UIViewRepresentable {
+        let id: String
+
+        func makeUIView(context: Context) -> UIView {
+            let v = UIView()
+            v.isUserInteractionEnabled = false
+            v.isAccessibilityElement = false
+            return v
+        }
+
+        func updateUIView(_ v: UIView, context: Context) { v.layer.name = "usage:" + id }
+    }
+}
+
+extension View {
+    func identified(_ id: String) -> some View { modifier(Identified(id: id)) }
+}
 #endif
 #endif

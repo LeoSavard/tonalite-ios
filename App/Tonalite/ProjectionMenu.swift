@@ -53,7 +53,7 @@ struct ProjectionItems: View {
                     Text(own.projection.title + (own.leaves >= 0.005 ? String(format: "; cuts off the outer %.0f %%", own.leaves * 100) : ""))
                 }
             }
-            .accessibilityIdentifier("merge.as.automatic")
+            .identified("merge.as.automatic")
         }
         ForEach(choices) { c in
             Button { merge(c.projection) } label: {
@@ -61,7 +61,7 @@ struct ProjectionItems: View {
                 Text(c.words)
             }
             .disabled(!c.fits)
-            .accessibilityIdentifier("merge.as.\(c.projection.rawValue)")
+            .identified("merge.as.\(c.projection.rawValue)")
         }
     }
 }

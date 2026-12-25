@@ -53,7 +53,7 @@ private struct CameraToneMapRow: View {
                 Button(on ? "On" : "Off") { model.setCameraToneMap(on) }
                     .chip(pressed: model.cameraToneMap == on)
                     .accessibilityAddTraits(model.cameraToneMap == on ? .isSelected : [])
-                    .accessibilityIdentifier(on ? "toneMap.on" : "toneMap.off")
+                    .identified(on ? "toneMap.on" : "toneMap.off")
             }
             InfoButton(term: "camera-tone-map", label: "ProRAW tone map")
         }
@@ -79,7 +79,7 @@ struct RetouchPanel: View {
                 Button(kind.label) { model.retouchTool = tool == kind ? nil : kind }
                     .chip(pressed: tool == kind)
                     .accessibilityAddTraits(tool == kind ? .isSelected : [])
-                    .accessibilityIdentifier("retouch.\(kind.rawValue)")
+                    .identified("retouch.\(kind.rawValue)")
             }
         }
         .accessibilityElement(children: .contain)
@@ -118,12 +118,12 @@ struct RetouchPanel: View {
                         Button("\(s.kind.label) \(i + 1)") { model.spotSelected = model.spotSelected == i ? nil : i }
                             .chip(pressed: model.spotSelected == i)
                             .accessibilityAddTraits(model.spotSelected == i ? .isSelected : [])
-                            .accessibilityIdentifier("spot.\(i)")
+                            .identified("spot.\(i)")
                         Spacer(minLength: 0)
                         Button { model.removeSpot(i) } label: { Image(systemName: "xmark").font(.footnote.weight(.medium)) }
                             .chip()
                             .accessibilityLabel("Remove \(s.kind.label) \(i + 1)")
-                            .accessibilityIdentifier("spot.\(i).remove")
+                            .identified("spot.\(i).remove")
                     }
                 }
             }
@@ -150,7 +150,7 @@ struct LensPanel: View {
                     Button(value ? "On" : "Off") { model.setLens(value) }
                         .chip(pressed: on == value)
                         .accessibilityAddTraits(on == value ? .isSelected : [])
-                        .accessibilityIdentifier(value ? "lens.on" : "lens.off")
+                        .identified(value ? "lens.on" : "lens.off")
                 }
             }
             .accessibilityElement(children: .contain)
@@ -258,7 +258,7 @@ struct RenderingPanel: View {
                         .chip(pressed: fine)
                         .accessibilityLabel("Fine: a fifth of the pad, one line per step")
                         .accessibilityAddTraits(fine ? .isSelected : [])
-                        .accessibilityIdentifier("pad.fine")
+                        .identified("pad.fine")
                 }
                 .frame(width: 64, alignment: .leading)
             }
@@ -300,7 +300,7 @@ private struct PadField: View {
                 .onChange(of: focused) { _, on in if !on { finish() } }
                 .onChange(of: value, initial: true) { _, v in if !focused { text = "\(Int(v.rounded()))" } }
                 .accessibilityLabel(spoken)
-                .accessibilityIdentifier("pad.\(name)")
+                .identified("pad.\(name)")
         }
         .typingRow(focused)
     }
@@ -672,7 +672,7 @@ struct MonoPanel: View {
                 }
                 .chip(pressed: on)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("grain.layers")
+                .identified("grain.layers")
                 .padding(.top, 6)
                 Caption(text: "Colour film has three emulsions, each grained on its own: with Dye layers each colour flickers by its own layer's density, as on film; off, one grain for all three.")
             }
@@ -701,7 +701,7 @@ struct MonoPanel: View {
                         if t == chosen { Label(t.label, systemImage: "checkmark") } else { Text(t.label) }
                     }
                     .disabled(developed && t == .film)
-                    .accessibilityIdentifier(t.id)
+                    .identified(t.id)
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -715,7 +715,7 @@ struct MonoPanel: View {
             .chip()
             .accessibilityLabel("Medium")
             .accessibilityValue(chosen.label)
-            .accessibilityIdentifier("look.menu")
+            .identified("look.menu")
             InfoButton(term: chosen == .negative ? "negative" : model.look == .film ? "characteristic-curve" : "black-and-white", label: "Medium")
         }
         .padding(.vertical, 6)
@@ -754,7 +754,7 @@ struct MonoPanel: View {
         Button(name, action: choose)
             .chip(pressed: on)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier(id)
+            .identified(id)
     }
 
     /// One of several words (Tonalité's radiogroup of chips).
@@ -800,7 +800,7 @@ struct MonoPanel: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("\(id).\(item.id)")
+                .identified("\(id).\(item.id)")
             }
         }
         .accessibilityElement(children: .contain)
@@ -837,7 +837,7 @@ struct MixerPanel: View {
                 Text(model.recipe.primaries == nil ? "Primaries" : "Primaries · edited").font(.footnote).foregroundStyle(Color.fg2)
             }
             .padding(.top, 8)
-            .accessibilityIdentifier("mixer.primaries")
+            .identified("mixer.primaries")
         }
     }
 }

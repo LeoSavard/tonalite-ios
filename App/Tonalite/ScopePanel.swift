@@ -35,7 +35,7 @@ struct ScopePanel: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tool.label)
         .accessibilityValue(clipping)
-        .accessibilityIdentifier("photo.scope")
+        .identified("photo.scope")
     }
 
     private var clipping: String {

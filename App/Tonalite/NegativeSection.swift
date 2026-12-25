@@ -20,7 +20,7 @@ struct NegativeSection: View {
                 Button("Pick the film base") { model.pickingBase.toggle() }
                     .chip(pressed: model.pickingBase)
                     .accessibilityAddTraits(model.pickingBase ? .isSelected : [])
-                    .accessibilityIdentifier("negative.base")
+                    .identified("negative.base")
                 InfoButton(term: "negative", label: "Film negative")
             }
             .padding(.vertical, 6)
@@ -48,6 +48,6 @@ struct NegativeSection: View {
         Button(name, action: choose)
             .chip(pressed: on)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier(id)
+            .identified(id)
     }
 }

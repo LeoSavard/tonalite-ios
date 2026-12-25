@@ -34,7 +34,7 @@ struct ServerStockImport: View {
                     Text("Your server’s stocks couldn’t be read: \(why)").foregroundStyle(Color.danger)
                 case .listed(let stocks) where stocks.isEmpty:
                     Text("Every stock on your server is on this iPhone already.").foregroundStyle(Color.fg2)
-                        .accessibilityIdentifier("stock.server.none")
+                        .identified("stock.server.none")
                 case .listed(let stocks):
                     Section {
                         ForEach(stocks) { s in row(s) }
@@ -53,7 +53,7 @@ struct ServerStockImport: View {
             }
             .task { await list() }
         }
-        .accessibilityIdentifier("stock.server")
+        .identified("stock.server")
     }
 
     private func row(_ s: StockInfo) -> some View {
@@ -73,7 +73,7 @@ struct ServerStockImport: View {
         }
         .disabled(fetching != nil)
         .accessibilityLabel("\(s.name), \(s.kind == "colour" ? "colour" : "black and white")")
-        .accessibilityIdentifier("stock.server.\(s.id)")
+        .identified("stock.server.\(s.id)")
     }
 
     private func list() async {

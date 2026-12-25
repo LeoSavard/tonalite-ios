@@ -302,7 +302,7 @@ public struct CameraControlPanel: View {
                 HStack {
                     Text("Light").font(.subheadline).foregroundStyle(Color.fg)
                     Spacer()
-                    Button("Off") { set { $0.light = 0 } }.chip(pressed: c.light == 0).accessibilityIdentifier("camera.light.off")
+                    Button("Off") { set { $0.light = 0 } }.chip(pressed: c.light == 0).identified("camera.light.off")
                     ForEach([Float(0.1), 0.25, 0.5, 1], id: \.self) { v in
                         Button(v == 1 ? "Full" : String(format: "%.0f %%", v * 100)) { setLight(v) }.chip(pressed: c.light == v)
                     }
@@ -310,7 +310,7 @@ public struct CameraControlPanel: View {
                 HStack {
                     Image(systemName: "flashlight.off.fill").foregroundStyle(Color.fg2)
                     Slider(value: Binding(get: { c.light > 0 ? c.light : Float(level) }, set: { setLight(($0 * 100).rounded() / 100) }), in: 0.01...1)
-                        .accessibilityLabel("How bright").accessibilityIdentifier("camera.light.level")
+                        .accessibilityLabel("How bright").identified("camera.light.level")
                     Text(c.light > 0 ? c.lightLabel : "off").font(.subheadline.monospacedDigit()).frame(width: 52)
                 }
                 if let lightNote { note(lightNote) }

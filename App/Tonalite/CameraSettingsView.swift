@@ -23,7 +23,7 @@ struct CameraSettingsView: View {
                 if !inCamera { sending }
                 Section {
                     Button("Reset to defaults", role: .destructive) { store.record = RecordSettings() }
-                        .accessibilityIdentifier("camera.reset")
+                        .identified("camera.reset")
                 }
             }
             .listRowBackground(Color.panel)
@@ -86,7 +86,7 @@ struct CameraSettingsView: View {
     private var sending: some View {
         Section {
             Toggle("Send by itself", isOn: $rules.automatic)
-                .accessibilityIdentifier("camera.send.automatic")
+                .identified("camera.send.automatic")
             if rules.automatic {
                 Picker("When", selection: $rules.when) {
                     ForEach(SendRules.When.allCases) { Text($0.label).tag($0) }
@@ -109,7 +109,7 @@ struct CameraSettingsView: View {
             Picker("Develop", selection: $settings.developWhere) {
                 ForEach(AppSettings.DevelopWhere.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            .accessibilityIdentifier("camera.developWhere")
+            .identified("camera.developWhere")
             Picker("Size", selection: $store.record.develop.size) {
                 Text("full, 4216 × 3016").tag(DevelopSize.full); Text("half, 2112 × 1512").tag(DevelopSize.half)
                 Text("grey, 4224 × 3024").tag(DevelopSize.grey); Text("combined, 4224 × 3024").tag(DevelopSize.combined)

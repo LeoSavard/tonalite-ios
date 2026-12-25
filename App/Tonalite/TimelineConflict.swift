@@ -31,7 +31,7 @@ struct ConflictTimelineSheet: View {
                             Text("This iPhone’s").tag(false)
                             Text("The other device’s").tag(true)
                         }
-                        .accessibilityIdentifier("conflict.\(s.path)")
+                        .identified("conflict.\(s.path)")
                     }
                 } footer: {
                     Text("These were changed here and on another device since this iPhone last saw the timeline. What you choose is kept on your server as the next version; both versions stay in its history.")

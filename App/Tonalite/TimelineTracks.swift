@@ -245,7 +245,7 @@ struct TimelineTracks: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: fineZoom != nil) { _, now in now }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(take ? "The clip's timeline" : "Timeline")
-        .accessibilityIdentifier(take ? "clip.timeline" : "video.timeline")
+        .identified(take ? "clip.timeline" : "video.timeline")
         .accessibilityScrollAction { edge in
             switch edge {
             case .leading: scrubBy(-Double(width / 2 / pps))
@@ -527,7 +527,7 @@ struct TimelineTracks: View {
         }
         .accessibilityLabel(itemLabel(i, it, clip: clip, edited: edited, notOnServer: notOnServer && clip != nil))
         .accessibilityValue(it.kind == .video && !it.soundApart && heard(clip) ? "Its sound drawn" : "")
-        .accessibilityIdentifier("video.item.\(i)")
+        .identified("video.item.\(i)")
         // A take's strip trims and moves nothing.
         .accessibilityActions {
             if !take {
@@ -573,7 +573,7 @@ struct TimelineTracks: View {
             }
         }
         .accessibilityLabel("Sound of \(clip?.name ?? "a clip"), from \(VideoModel.time(s.atS)), \(VideoModel.time(s.duration))")
-        .accessibilityIdentifier("video.sound.\(j)")
+        .identified("video.sound.\(j)")
         .accessibilityAction(named: "Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
         .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
         .accessibilityAction(named: "End a tenth of a second later") { nudge(target, start: false, by: 0.1) }
@@ -631,7 +631,7 @@ struct TimelineTracks: View {
         .accessibilityLabel(spoken)
         .accessibilityValue(foot ? "Its sound drawn" : "")
         return shown
-        .accessibilityIdentifier("video.overlay.\(k)")
+        .identified("video.overlay.\(k)")
         .accessibilityAction(named: "Start a tenth of a second later") { nudge(target, start: true, by: 0.1) }
         .accessibilityAction(named: "Start a tenth of a second earlier") { nudge(target, start: true, by: -0.1) }
         .accessibilityAction(named: "End a tenth of a second later") { nudge(target, start: false, by: 0.1) }
@@ -846,7 +846,7 @@ struct TimelineTracks: View {
                     if trim != nil { endBracket() }
                 })
         .accessibilityLabel(start ? "Start" : "End")
-        .accessibilityIdentifier(start ? "video.handle.start" : "video.handle.end")
+        .identified(start ? "video.handle.start" : "video.handle.end")
     }
 
     // MARK: Trimming
@@ -973,7 +973,7 @@ struct TimelineTracks: View {
             .background(Color.trim, in: Capsule())
             .padding(.top, 2)
             .allowsHitTesting(false)
-            .accessibilityIdentifier("video.trim")
+            .identified("video.trim")
     }
 
     // MARK: Moving
@@ -1228,14 +1228,14 @@ struct CutFadeBubble: View {
                         .buttonStyle(ControlButtonStyle(chip: true))
                         .accessibilityLabel(Self.name(fade))
                         .accessibilityHint(Self.hint(fade))
-                        .accessibilityIdentifier("cut.fade.\(fade.rawValue)")
+                        .identified("cut.fade.\(fade.rawValue)")
                 }
             }
         }
         .padding(12)
         .background(Color.panel)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("cut.fade")
+        .identified("cut.fade")
     }
 
     /// What VoiceOver says of each choice.

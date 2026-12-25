@@ -39,7 +39,7 @@ struct HistogramView: View {
             .accessibilityElement()
             .accessibilityLabel("Histogram")
             .accessibilityValue(summary)
-            .accessibilityIdentifier("histogram")
+            .identified("histogram")
             HStack {
                 corner(low: true)
                 Spacer()

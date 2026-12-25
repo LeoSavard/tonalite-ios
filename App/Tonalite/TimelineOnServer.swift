@@ -289,7 +289,7 @@ struct ServerExportSheet: View {
                                         .font(.caption).foregroundStyle(Color.fg2)
                                 }
                                 .accessibilityElement(children: .combine)
-                                .accessibilityIdentifier("serverExport.clip")
+                                .identified("serverExport.clip")
                                 if case .video(let key)? = c.problem, !ImportedFootage.shared.onServer(key) {
                                     let busy = ImportedFootage.shared.standing(key) != .phone
                                     Button(busy ? "Being sent…" : "Send it to your server") {
@@ -300,7 +300,7 @@ struct ServerExportSheet: View {
                                     }
                                     .disabled(busy || ImportedFootage.shared.sending)
                                     .font(.caption.weight(.semibold))
-                                    .accessibilityIdentifier("serverExport.sendVideo")
+                                    .identified("serverExport.sendVideo")
                                 }
                             }
                         }
@@ -322,10 +322,10 @@ struct ServerExportSheet: View {
                                 }
                             }
                             .disabled(developing)
-                            .accessibilityIdentifier("serverExport.develop")
+                            .identified("serverExport.develop")
                         }
                         Button("Look again") { Task { await onServer.check(model.project) } }
-                            .accessibilityIdentifier("serverExport.check")
+                            .identified("serverExport.check")
                         Button("Export on your server") {
                             Task {
                                 let exports = Storage.shared.folder("Exports")
@@ -338,7 +338,7 @@ struct ServerExportSheet: View {
                         }
                         .disabled(!onServer.ready)
                         .fontWeight(.semibold)
-                        .accessibilityIdentifier("serverExport.start")
+                        .identified("serverExport.start")
                     }
                 }
             }

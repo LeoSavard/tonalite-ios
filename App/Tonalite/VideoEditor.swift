@@ -1107,12 +1107,12 @@ struct AddVideoMenu: View {
         Menu {
             if let fromClips {
                 Button("From your clips", systemImage: "film.stack", action: fromClips)
-                    .accessibilityIdentifier("video.add.clips")
+                    .identified("video.add.clips")
             }
             Button("From Photos", systemImage: "photo.on.rectangle") { choosing = true }
-                .accessibilityIdentifier("video.add.photos")
+                .identified("video.add.photos")
             Button("From Files", systemImage: "folder") { browsing = true }
-                .accessibilityIdentifier("video.add.files")
+                .identified("video.add.files")
         } label: {
             if compact {
                 Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
@@ -1122,7 +1122,7 @@ struct AddVideoMenu: View {
         }
         .buttonStyle(ControlButtonStyle(tone: .primary))
         .accessibilityLabel("Add video")
-        .accessibilityIdentifier("video.addVideo")
+        .identified("video.addVideo")
         .photosPicker(isPresented: $choosing, selection: $picked, matching: .videos, photoLibrary: .shared())
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
@@ -1179,14 +1179,14 @@ struct VideoEditorView: View {
             if let job = jobs.job(for: .timeline(project: model.project.id)), job.isActive || job.state == .failed {
                 Text(job.line).font(.footnote).foregroundStyle(job.state == .failed ? Color.warning : Color.fg2)
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("video.serverJob")
+                    .identified("video.serverJob")
             } else if sync.conflicts[model.project.id] != nil {
                 Button { resolving = true } label: {
                     Label("Changed on another device too: choose what to keep", systemImage: "arrow.triangle.branch")
                         .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain).foregroundStyle(Color.warning)
-                .accessibilityIdentifier("video.conflict")
+                .identified("video.conflict")
             } else if let line = sync.line(for: model.project.id) {
                 Button { showingMissing = true } label: {
                     Text(line).font(.footnote).foregroundStyle(Color.fg2)
@@ -1195,7 +1195,7 @@ struct VideoEditorView: View {
                 .buttonStyle(.plain)
                 .disabled(sync.missingClips(in: model.project.id).isEmpty)
                 .accessibilityHint("What isn’t on your server yet, and how it gets there")
-                .accessibilityIdentifier("video.sync")
+                .identified("video.sync")
             }
             tools
             if let t = model.transformed {
@@ -1246,20 +1246,20 @@ struct VideoEditorView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { settings = true } label: { Label("Timeline settings", systemImage: "gearshape") }
-                    .accessibilityIdentifier("video.settings")
+                    .identified("video.settings")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Rename", systemImage: "pencil") { newName = model.project.name; naming = true }
-                        .accessibilityIdentifier("video.rename")
+                        .identified("video.rename")
                     Button("Exports", systemImage: "square.and.arrow.up.on.square") { model.loadExports(); showingExports = true }
-                        .accessibilityIdentifier("video.exports")
+                        .identified("video.exports")
                     Button("Delete this timeline", systemImage: "trash", role: .destructive) { deleting = true }
-                        .accessibilityIdentifier("video.delete")
+                        .identified("video.delete")
                 } label: {
                     Label("Timeline", systemImage: "ellipsis.circle")
                 }
-                .accessibilityIdentifier("video.project")
+                .identified("video.project")
             }
         }
         .alert("Name of the timeline", isPresented: $naming) {
@@ -1365,19 +1365,19 @@ struct VideoEditorView: View {
             .buttonStyle(ControlButtonStyle(tone: .quiet))
             .disabled(!model.canUndo)
             .accessibilityLabel("Undo")
-            .accessibilityIdentifier("video.undo")
+            .identified("video.undo")
             Button { model.redo() } label: {
                 Image(systemName: "arrow.uturn.forward").frame(width: Metrics.control, height: Metrics.control)
             }
             .buttonStyle(ControlButtonStyle(tone: .quiet))
             .disabled(!model.canRedo)
             .accessibilityLabel("Redo")
-            .accessibilityIdentifier("video.redo")
+            .identified("video.redo")
             Text("\(VideoModel.time(model.time)) / \(VideoModel.time(model.project.length))")
                 .font(.caption.monospacedDigit()).foregroundStyle(Color.fg2)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityLabel("Playhead at \(VideoModel.time(model.time)) of \(VideoModel.time(model.project.length))")
-                .accessibilityIdentifier("video.time")
+                .identified("video.time")
             Spacer(minLength: 0)
             Button { model.togglePlay() } label: {
                 Image(systemName: model.playing ? "pause.fill" : "play.fill").frame(width: Metrics.control, height: Metrics.control)
@@ -1385,7 +1385,7 @@ struct VideoEditorView: View {
             .buttonStyle(ControlButtonStyle())
             .disabled(model.project.length == 0)
             .accessibilityLabel(model.playing ? "Pause" : "Play")
-            .accessibilityIdentifier("video.play")
+            .identified("video.play")
             Spacer(minLength: 0)
             Button { showingVersions = true } label: {
                 Image(systemName: "clock.arrow.circlepath").frame(width: Metrics.control, height: Metrics.control)
@@ -1393,7 +1393,7 @@ struct VideoEditorView: View {
             .buttonStyle(ControlButtonStyle())
             .accessibilityLabel("History")
             .accessibilityHint("The timeline's versions")
-            .accessibilityIdentifier("video.history")
+            .identified("video.history")
             if let e = model.exporting {
                 ProgressView(value: e).frame(width: 60).tint(Color.pick)
                     .accessibilityLabel("Exporting, \(Int(e * 100)) percent")
@@ -1403,24 +1403,24 @@ struct VideoEditorView: View {
                 .buttonStyle(ControlButtonStyle(tone: .quiet))
                 .accessibilityLabel("Cancel the export")
                 .accessibilityHint("Stops it; the half-made film is thrown away")
-                .accessibilityIdentifier("video.export.cancel")
+                .identified("video.export.cancel")
             } else {
                 if server.exportsTimelines {
                     // On this iPhone, or on your server from its own full-size copies (TimelineOnServer.swift).
                     Menu {
                         Button("On this iPhone", systemImage: "iphone") { model.startExport() }
-                            .accessibilityIdentifier("video.export.phone")
+                            .identified("video.export.phone")
                         Button("On your server", systemImage: "server.rack") { exportingOnServer = true }
-                            .accessibilityIdentifier("video.export.server")
+                            .identified("video.export.server")
                     } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle())
                         .disabled(model.project.length == 0)
-                        .accessibilityIdentifier("video.export")
+                        .identified("video.export")
                 } else {
                     Button { model.startExport() } label: { Text("Export").fixedSize().padding(.horizontal, 8) }
                         .buttonStyle(ControlButtonStyle())
                         .disabled(model.project.length == 0)
-                        .accessibilityIdentifier("video.export")
+                        .identified("video.export")
                 }
             }
         }
@@ -1455,7 +1455,7 @@ struct VideoEditorView: View {
             .disabled(model.selectedKey == nil && model.selectedTitle == nil)
             .accessibilityLabel(model.selectedTitle != nil ? "Edit the title" : "Edit the chosen clip")
             .accessibilityHint(model.selectedTitle != nil ? "Its words, style, size and colour" : "Its grade, sound and steadying, wherever it is used")
-            .accessibilityIdentifier("video.editClip")
+            .identified("video.editClip")
             if library.importing > 0 {
                 ProgressView().accessibilityLabel("Bringing in \(library.importing) videos")
             }
@@ -1467,14 +1467,14 @@ struct VideoEditorView: View {
             .disabled(!model.canTransform)
             .accessibilityLabel(model.transformed != nil ? "Stop transforming the clip" : "Transform the clip")
             .accessibilityHint("Move, scale, turn and crop the chosen clip in the frame")
-            .accessibilityIdentifier("video.transform")
+            .identified("video.transform")
             Button { model.split() } label: {
                 Image(systemName: "scissors").frame(width: Metrics.control, height: Metrics.control)
             }
             .buttonStyle(ControlButtonStyle())
             .disabled(model.project.items.isEmpty)
             .accessibilityLabel("Cut the clip at the playhead")
-            .accessibilityIdentifier("video.split")
+            .identified("video.split")
             Button { model.separateSound() } label: {
                 Image(systemName: model.selectionSoundApart ? "waveform.badge.plus" : "waveform.badge.minus")
                     .frame(width: Metrics.control, height: Metrics.control)
@@ -1485,7 +1485,7 @@ struct VideoEditorView: View {
             .accessibilityHint(model.selectionSoundApart
                                ? "Under its picture again; its sound apart goes"
                                : "It goes under the storyline, to trim and move on its own")
-            .accessibilityIdentifier("video.separate")
+            .identified("video.separate")
             Button(role: .destructive) { model.removeSelected() } label: {
                 Image(systemName: "trash").frame(width: Metrics.control, height: Metrics.control)
             }
@@ -1493,7 +1493,7 @@ struct VideoEditorView: View {
             .disabled(model.selection == nil && model.chosen.isEmpty)
             .accessibilityLabel(!model.chosen.isEmpty ? "Remove the \(model.chosen.count) chosen"
                                 : model.selection.map { switch $0 { case .sound: "Remove the sound"; case .overlay: "Remove the overlay"; case .item: "Remove the clip" } } ?? "Remove")
-            .accessibilityIdentifier("video.remove")
+            .identified("video.remove")
         }
     }
 }
@@ -1516,9 +1516,9 @@ struct ExportsSheet: View {
                         Text(url.lastPathComponent).font(.footnote).foregroundStyle(Color.fg).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button("Play") { playing = url }.buttonStyle(ControlButtonStyle(tone: .quiet))
-                            .accessibilityIdentifier("export.play")
+                            .identified("export.play")
                         Button("Share") { sharing = url }.buttonStyle(ControlButtonStyle(tone: .quiet))
-                            .accessibilityIdentifier("export.share")
+                            .identified("export.share")
                     }
                 }
             }
@@ -1559,7 +1559,7 @@ struct TimelineViewer: View {
             .accessibilityValue("\(model.playing ? "Playing" : "Paused") at \(VideoModel.time(model.time))")
             .accessibilityHint("Plays or pauses")
             .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier(model.take ? "clip.viewer" : "video.viewer")
+            .identified(model.take ? "clip.viewer" : "video.viewer")
             .overlay {
                 if !model.take, let t = model.transformed, !model.playing { TransformOverlay(model: model, target: t) }
             }
@@ -1574,7 +1574,7 @@ struct TimelineViewer: View {
                     .buttonStyle(ControlButtonStyle(tone: .overPhoto))
                     .padding(6)
                     .accessibilityLabel("Full screen")
-                    .accessibilityIdentifier(model.take ? "clip.fullscreen" : "video.fullscreen")
+                    .identified(model.take ? "clip.fullscreen" : "video.fullscreen")
                 }
             }
             .fullScreenCover(isPresented: $fullScreen) { FullScreenPlayer(model: model) }
@@ -1638,7 +1638,7 @@ struct ClipPicker: View {
                             if n > 0 {
                                 Text(n == 1 ? "In the storyline" : "In the storyline ×\(n)")
                                     .font(.caption).foregroundStyle(Color.pick)
-                                    .accessibilityIdentifier("video.inStoryline")
+                                    .identified("video.inStoryline")
                             }
                         }
                         Spacer()
@@ -1655,7 +1655,7 @@ struct ClipPicker: View {
                         .sensoryFeedback(.success, trigger: added.count)
                         .accessibilityLabel("Add \(clip.name) to the storyline")
                         .accessibilityValue(n == 0 ? "" : "in the storyline \(n) \(n == 1 ? "time" : "times")")
-                        .accessibilityIdentifier("video.add")
+                        .identified("video.add")
                     }
                 }
             }
@@ -1697,12 +1697,12 @@ struct TimingRow: View {
                 }
                 .buttonStyle(ControlButtonStyle(pressed: speed != 1))
                 .accessibilityLabel("Speed, \(Self.speed(speed))")
-                .accessibilityIdentifier("timing.speed")
+                .identified("timing.speed")
             }
             fade("In", value: timing.fadeIn, icon: "arrow.up.right") { model.setFades(in: $0) }
-                .accessibilityIdentifier("timing.fadeIn")
+                .identified("timing.fadeIn")
             fade("Out", value: timing.fadeOut, icon: "arrow.down.right") { model.setFades(out: $0) }
-                .accessibilityIdentifier("timing.fadeOut")
+                .identified("timing.fadeOut")
             Spacer(minLength: 0)
         }
     }

@@ -68,24 +68,24 @@ struct HistoryPanel: View {
             }
             .alert("Take a snapshot", isPresented: $snapshotting) {
                 TextField("Snapshot name", text: $snapshotName)
-                    .accessibilityIdentifier("snapshot.name")
+                    .identified("snapshot.name")
                 Button("Keep") {
                     let n = snapshotName.trimmingCharacters(in: .whitespaces)
                     if !n.isEmpty { Task { await model.takeSnapshot(n) } }
                 }
-                .accessibilityIdentifier("snapshot.keep")
+                .identified("snapshot.keep")
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("The edit as it is now, kept as a named version.")
             }
             .alert("New virtual copy", isPresented: Binding(get: { copyingFrom != nil }, set: { if !$0 { copyingFrom = nil } })) {
                 TextField("Name", text: $copyName)
-                    .accessibilityIdentifier("copy.name")
+                    .identified("copy.name")
                 Button("Make it") {
                     let n = copyName.trimmingCharacters(in: .whitespaces)
                     if let from = copyingFrom, !n.isEmpty { model.newCopy(n, from: from.recipe) }
                 }
-                .accessibilityIdentifier("copy.submit")
+                .identified("copy.submit")
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Another edit of this photo, with its own history, starting from “\(copyingFrom.map { Self.title($0, in: history) } ?? "")”.")
@@ -109,7 +109,7 @@ struct HistoryPanel: View {
                 Button("Delete the preset", role: .destructive) {
                     if let p = deletingPreset { presets.remove(p.id) }
                 }
-                .accessibilityIdentifier("preset.confirmDelete")
+                .identified("preset.confirmDelete")
             } message: {
                 Text("It goes from this iPhone. Photos it was applied to keep their edits.")
             }
@@ -149,7 +149,7 @@ struct HistoryPanel: View {
                     .chip()
                     .accessibilityLabel("Paste \(EditSection.describe(clipboard.sections))")
                     .accessibilityHint("Copied from \(clipboard.from)")
-                    .accessibilityIdentifier("look.paste")
+                    .identified("look.paste")
             }
             Menu {
                 Menu("Apply a preset", systemImage: "wand.and.stars") {
@@ -159,9 +159,9 @@ struct HistoryPanel: View {
                     }
                 }
                 .disabled(presets.presets.isEmpty)
-                .accessibilityIdentifier("preset.apply")
+                .identified("preset.apply")
                 Button("Import a preset…", systemImage: "square.and.arrow.down") { importing = true }
-                    .accessibilityIdentifier("preset.import")
+                    .identified("preset.import")
                 Menu("Export a preset", systemImage: "square.and.arrow.up") {
                     ForEach(presets.presets) { p in Button(p.name) { export(p) } }
                 }
@@ -172,7 +172,7 @@ struct HistoryPanel: View {
                     }
                 }
                 .disabled(presets.presets.isEmpty)
-                .accessibilityIdentifier("preset.delete")
+                .identified("preset.delete")
                 Divider()
                 // As Tonalité's: the way back to the photo as shot, as a version like any other (undoable).
                 Button("Back to original", systemImage: "arrow.uturn.backward") { model.open(version: History.original) }
@@ -182,7 +182,7 @@ struct HistoryPanel: View {
             }
             .controlButton(.quiet)
             .accessibilityLabel("Presets and more")
-            .accessibilityIdentifier("history.more")
+            .identified("history.more")
         }
     }
 
@@ -208,7 +208,7 @@ struct HistoryPanel: View {
                 snapshotName = "Snapshot \(history.nodes.filter { $0.label != nil }.count + 1)"
                 snapshotting = true
             }
-            .accessibilityIdentifier("snapshot.take")
+            .identified("snapshot.take")
         } else {
             Button(node.label == nil ? "Name…" : "Rename…", systemImage: "tag") {
                 name = node.label ?? ""
@@ -221,21 +221,21 @@ struct HistoryPanel: View {
             LookClipboard.copy(node.recipe, from: model.filename ?? "this photo", sections: LookClipboard.lastSections())
             clipboard = LookClipboard.read()
         }
-        .accessibilityIdentifier("look.copyNow")
+        .identified("look.copyNow")
         Button("Copy look…", systemImage: "checklist") {
             look = LookSheet.Request(purpose: .copy, recipe: node.recipe, version: Self.title(node, in: history))
         }
-        .accessibilityIdentifier("look.copy")
+        .identified("look.copy")
         Button("Save as preset…", systemImage: "wand.and.stars") {
             look = LookSheet.Request(purpose: .preset, recipe: node.recipe, version: Self.title(node, in: history))
         }
-        .accessibilityIdentifier("preset.new")
+        .identified("preset.new")
         if model.offersCopies {
             Button("New virtual copy…", systemImage: "plus.square.on.square") {
                 copyName = "Copy \(model.copies.count + 1)"
                 copyingFrom = node
             }
-            .accessibilityIdentifier("copy.new")
+            .identified("copy.new")
         }
         Divider()
         Menu("Use a section of it", systemImage: "square.on.square") {

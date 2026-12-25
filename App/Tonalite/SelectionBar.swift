@@ -85,7 +85,7 @@ struct SelectionBar: View {
                 Spacer()
                 Button("Done", action: onDone)
                     .controlButton(.quiet)
-                    .accessibilityIdentifier("selection.done")
+                    .identified("selection.done")
             }
             Wrap {
                 Button("Paste look") {
@@ -94,7 +94,7 @@ struct SelectionBar: View {
                     .chip()
                     .disabled(clipboard == nil || keys.isEmpty)
                     .accessibilityHint(clipboard.map { "\(EditSection.describe($0.sections)), from \($0.from)" } ?? "Copy a look in the editor first")
-                    .accessibilityIdentifier("selection.paste")
+                    .identified("selection.paste")
                 // A preset is applied as it is chosen (the web's 5e3dd4a: no Apply button).
                 Menu {
                     ForEach(presets.presets) { p in
@@ -112,12 +112,12 @@ struct SelectionBar: View {
                 .accessibilityLabel("Preset")
                 .accessibilityValue(preset?.name ?? "None")
                 .accessibilityHint("Applies the preset chosen to each photo")
-                .accessibilityIdentifier("selection.preset")
+                .identified("selection.preset")
                 Button(exporting ? "Exporting…" : "Export to Photos") { export() }
                     .chip()
                     .disabled(exporting || keys.isEmpty)
                     .accessibilityHint("Each photo through its edit, \(BatchExport.describe(ExportSheet.remembered())), as Export last made")
-                    .accessibilityIdentifier("selection.export")
+                    .identified("selection.export")
                 if let onRemove {
                     Button(removing ? "Remove \(keys.count)? Tap again" : "Remove from Recent") {
                         if removing {
@@ -130,7 +130,7 @@ struct SelectionBar: View {
                     .chip()
                     .disabled(keys.isEmpty)
                     .accessibilityHint("Takes them off Recent; the photos and their edits stay")
-                    .accessibilityIdentifier("selection.removeRecent")
+                    .identified("selection.removeRecent")
                 }
             }
             .onChange(of: keys) { _, _ in removing = false }
@@ -142,7 +142,7 @@ struct SelectionBar: View {
                         : "Exported \(results.count - failed.count) of \(keys.count) into Photos (\(BatchExport.describe(ExportSheet.remembered()))).")
                     .font(.footnote).foregroundStyle(Color.fg2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("selection.result")
+                    .identified("selection.result")
                 ForEach(failed) { f in
                     Text("\(names[f.key] ?? f.key): \(f.reason ?? "")").font(.footnote).foregroundStyle(Color.warning)
                         .fixedSize(horizontal: false, vertical: true)

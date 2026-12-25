@@ -60,7 +60,7 @@ struct FrameOverlay: View {
                                 .position(at)
                                 .gesture(gesture(grip, at: at, size: g.size))
                                 .accessibilityLabel(grip == .move ? "Frame: drag to move" : "Frame \(grip.rawValue) edge")
-                                .accessibilityIdentifier("frame.grip.\(grip.rawValue)")
+                                .identified("frame.grip.\(grip.rawValue)")
                         }
                     }
                 }

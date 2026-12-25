@@ -189,6 +189,20 @@ picture shows the exposure as it is set. A shutter alone keeps the light the cam
 ISO; an ISO alone by the shutter. "Aimed at": in the dark the camera's own exposure runs out of shutter and ISO and
 falls short, by `exposureTargetOffset` stops; the hand's exposure makes that up.
 
+## The flash
+
+A glyph on the picture (the owner, 2026-12-25: "the skin preserving multi tone flash in photo mode"): off, on when it is dark
+(`isFlashScene`), on. iOS fires the flash, and mixes its warm and cool lights for the scene, only for a photo of its own
+`AVCapturePhotoOutput`; the 'btp2' frames photo mode takes otherwise have none, and the torch an app may light has one colour.
+So the camera is opened with a photo output beside its frames (`FlashPhoto.swift`), and a lit photo is that output's Bayer RAW,
+in iOS's own DNG, its `Software` made ours so that it opens at the gain it states. For a single photo of one lens; without
+depth, since the LiDAR's own session after a photo was not tried beside a photo output: the flash puts Depth out, and Depth the
+flash. Where iOS offers no flash or no Bayer RAW beside 'btp2', the screen says so. The shot's notes say whether it fired.
+**Not tried on the phone yet**: whether iOS gives the RAW beside 'btp2' at all, how it looks, what Auto waits for.
+
+The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
+phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.
+
 ## Long exposures
 
 A shutter longer than one frame may be (`StillCamera.longestFrame`: 1 s on the iPhone 17 Pro's 'btp2' formats) is a

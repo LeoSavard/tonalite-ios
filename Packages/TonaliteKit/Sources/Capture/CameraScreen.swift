@@ -1012,7 +1012,7 @@ public struct CameraView: View {
         .controlButton(pressed: open == .light)
         .accessibilityLabel("Light")
         .accessibilityValue(model.controls.lightLabel)
-        .accessibilityIdentifier("camera.light")
+        .identified("camera.light")
         .disabled(script != nil)
     }
 
@@ -1212,14 +1212,14 @@ public struct CameraView: View {
             if !model.levels.isEmpty {
                 toolRow("Listen") {
                     choice("Headphones", model.listening) { model.toggleListening() }
-                        .accessibilityIdentifier("camera.listen")
+                        .identified("camera.listen")
                     Text(model.headphones ?? "none connected").font(.caption).foregroundStyle(Color.muted)
                 }
                 toolRow("Sound") {
                     ForEach(model.microphones) { m in
                         // Lit: the one recorded now.
                         choice(m.name, model.microphone?.id == m.id) { model.chooseMicrophone(m) }
-                            .accessibilityIdentifier("camera.microphone.\(m.builtIn ? "phone" : "external")")
+                            .identified("camera.microphone.\(m.builtIn ? "phone" : "external")")
                     }
                 }
                 .disabled(model.state != .standby)

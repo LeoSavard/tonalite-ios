@@ -67,7 +67,7 @@ struct CreditsView: View {
                 .frame(maxWidth: 672, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .accessibilityIdentifier("credits")
+            .identified("credits")
             .scrollDismissesKeyboard(.immediately)
         }
         .background(Color.ground)
@@ -119,10 +119,10 @@ struct CreditsView: View {
             HStack(spacing: 8) {
                 NavigationLink { TextPage(title: "NOTICE", text: BundledText.notice.text) } label: { Text("NOTICE") }
                     .chip()
-                    .accessibilityIdentifier("credits.notice")
+                    .identified("credits.notice")
                 NavigationLink { TextPage(title: "Tonalité’s licence", text: BundledText.licence.text) } label: { Text("Tonalité’s licence") }
                     .chip()
-                    .accessibilityIdentifier("credits.licence")
+                    .identified("credits.licence")
             }
         }
         .padding(.top, 16)
@@ -150,7 +150,7 @@ struct CreditsView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows its notice and licence")
-        .accessibilityIdentifier("credits.app")
+        .identified("credits.app")
     }
 
     private var search: some View {
@@ -162,7 +162,7 @@ struct CreditsView: View {
                 .submitLabel(.search)
                 .foregroundStyle(Color.fg)
                 .accessibilityLabel("Search the credits")
-                .accessibilityIdentifier("credits.search")
+                .identified("credits.search")
             if !query.isEmpty {
                 Button { query = "" } label: { Label("Clear the search", systemImage: "xmark.circle.fill") }
                     .labelStyle(.iconOnly).foregroundStyle(Color.muted)
@@ -219,7 +219,7 @@ struct CreditsView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows its licence")
-        .accessibilityIdentifier(server == nil ? "credits.project.\(p.id)" : "credits.server.project.\(p.id)")
+        .identified(server == nil ? "credits.project.\(p.id)" : "credits.server.project.\(p.id)")
     }
 
     /// The licence's text for a project's page: its own where the list carries it, the app's Apache-2.0 for one under
@@ -259,7 +259,7 @@ struct CreditsView: View {
         }
         .padding(.top, 24)
         .id("credits.server")
-        .accessibilityIdentifier("credits.server")
+        .identified("credits.server")
     }
 
     private struct LibraryList {
@@ -305,7 +305,7 @@ struct CreditsView: View {
         .tint(Color.fg2)
         .padding(12)
         .background(Color.panel, in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
-        .accessibilityIdentifier("credits.server.libraries.\(l.id)")
+        .identified("credits.server.libraries.\(l.id)")
     }
 
     private var serverMatchesNothing: Bool {
@@ -350,7 +350,7 @@ struct CreditsView: View {
             Spacer(minLength: 0)
             Button { onContinue() } label: { Text("Continue").frame(minWidth: 128) }
                 .controlButton(.primary)
-                .accessibilityIdentifier("credits.continue")
+                .identified("credits.continue")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -380,7 +380,7 @@ struct ProjectPage: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(what).font(.subheadline).foregroundStyle(Color.fg2)
                 Text("\(by) · \(licence)").font(.subheadline).foregroundStyle(Color.fg)
-                    .accessibilityIdentifier("credits.page.licence")
+                    .identified("credits.page.licence")
                 if !marks.isEmpty {
                     Text(marks.joined(separator: " · ")).font(.caption).foregroundStyle(Color.muted)
                 }
@@ -430,7 +430,7 @@ struct LicenceText: View {
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("credits.text")
+        .identified("credits.text")
     }
 
     /// Blank lines part paragraphs; a line starting a list item ("1.", "-", "(a)", a letter in brackets) starts a new

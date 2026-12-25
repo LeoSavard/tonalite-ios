@@ -67,25 +67,25 @@ struct CropPanel: View {
                 .chip(pressed: choosing)
                 .accessibilityLabel("Proportions: \(current)")
                 .accessibilityAddTraits(choosing ? .isSelected : [])
-                .accessibilityIdentifier("crop.proportions")
+                .identified("crop.proportions")
                 Button("⇄") { once { $0.ratio = 1 / g.ratio } }
                     .chip()
                     .disabled(g.ratio == 0 || g.ratio == 1)
                     .accessibilityLabel("Swap portrait and landscape")
-                    .accessibilityIdentifier("crop.swap")
+                    .identified("crop.swap")
                 if !model.looking {
                     Button("⟲ Left") { model.turn(by: -1) }
                         .chip()
                         .accessibilityLabel("Turn left")
-                        .accessibilityIdentifier("crop.left")
+                        .identified("crop.left")
                     Button("⟳ Right") { model.turn(by: 1) }
                         .chip()
                         .accessibilityLabel("Turn right")
-                        .accessibilityIdentifier("crop.right")
+                        .identified("crop.right")
                     Button("Mirror") { once { $0.flip.toggle() } }
                         .chip(pressed: g.flip)
                         .accessibilityAddTraits(g.flip ? .isSelected : [])
-                        .accessibilityIdentifier("crop.mirror")
+                        .identified("crop.mirror")
                 }
             }
             if choosing {
@@ -98,7 +98,7 @@ struct CropPanel: View {
                         }
                         .chip(pressed: on)
                         .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier("crop.ratio.\(r.label)")
+                        .identified("crop.ratio.\(r.label)")
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -113,7 +113,7 @@ struct CropPanel: View {
                             .chip()
                             .disabled(model.uprighting)
                             .accessibilityLabel("Upright: \(mode.rawValue.capitalized)")
-                            .accessibilityIdentifier("crop.upright.\(mode.rawValue)")
+                            .identified("crop.upright.\(mode.rawValue)")
                     }
                 }
                 // At the end of this row, which has room for it: the row above is full (the owner, 2026-11-19).
@@ -121,7 +121,7 @@ struct CropPanel: View {
                     .chip()
                     .disabled(!(model.recipe.geometry?.isResettable ?? false))
                     .accessibilityLabel("Reset crop and straighten")
-                    .accessibilityIdentifier("crop.reset")
+                    .identified("crop.reset")
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(g.pane == nil && !model.looking ? "Upright" : "Reset")
@@ -155,21 +155,21 @@ struct CropPanel: View {
                 }
                 .chip()
                 .disabled(model.workingOut)
-                .accessibilityIdentifier("crop.look")
+                .identified("crop.look")
             } else if geometry.pane == nil {
                 Button("Place a frame") { model.placeFrame() }
                     .chip()
-                    .accessibilityIdentifier("frame.place")
+                    .identified("frame.place")
             } else {
                 Button("Find the frame") { model.faceFrame() }
                     .chip()
-                    .accessibilityIdentifier("frame.find")
+                    .identified("frame.find")
                 Button("Remove the frame") { model.removeFrame() }
                     .chip()
-                    .accessibilityIdentifier("frame.remove")
+                    .identified("frame.remove")
                 Button("Show the result") { model.looking = false }
                     .chip()
-                    .accessibilityIdentifier("frame.result")
+                    .identified("frame.result")
             }
         }
     }
@@ -210,7 +210,7 @@ struct CropPanel: View {
                 .chip(pressed: around.projection == p)
                 .accessibilityLabel("Panorama: \(p.rawValue)")
                 .accessibilityAddTraits(around.projection == p ? .isSelected : [])
-                .accessibilityIdentifier("lies.\(p.rawValue)")
+                .identified("lies.\(p.rawValue)")
             }
         }
         .accessibilityElement(children: .contain)
@@ -243,7 +243,7 @@ struct CropPanel: View {
             .accessibilityLabel("Frame: \(name)")
             .accessibilityHint(hint)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityIdentifier("frame.shape.\(id)")
+            .identified("frame.shape.\(id)")
     }
 
     private func upright(_ mode: Upright.Mode) {
