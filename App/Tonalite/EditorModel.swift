@@ -2147,13 +2147,7 @@ final class EditorModel {
                 guard let self, self.serverPhoto?.key == key else { return }
                 self.took(st, history: h)
                 guard adopt, let r = self.edit?.history.headNode.recipe else { return }
-                self.stopComparing()
-                self.recipe = r
-                if self.recipe != self.committed {
-                    self.undoStack.append(self.committed)
-                    self.redoStack.removeAll()
-                    self.committed = self.recipe
-                }
+                self.adoptServerHead(r)
             } catch {
                 guard let self, self.serverPhoto?.key == key else { return }
                 if case ServerError.notTonalite = error {
@@ -2162,6 +2156,18 @@ final class EditorModel {
                     self.notice = "Couldn’t \(what) on your server: \(error)"
                 }
             }
+        }
+    }
+
+    /// Shows `r`, the head the server left current (a version opened or cut after from here, an edit made elsewhere
+    /// heard on the stream): one undo step back to what was shown, as a version opened from History is.
+    private func adoptServerHead(_ r: EditRecipe) {
+        stopComparing()
+        recipe = r
+        if recipe != committed {
+            undoStack.append(committed)
+            redoStack.removeAll()
+            committed = recipe
         }
     }
 
@@ -3033,9 +3039,10 @@ final class EditorModel {
         }
     }
 
-    /// The photo's edit and history read again from the server and shown, as opening does: the head's recipe
-    /// becomes the edit, the in-session undo starts again from it; the view (zoom, tool) is left as it is. A change
-    /// made here meanwhile keeps the edit, marked behind, for the next save's merge.
+    /// The photo's edit and history read again from the server and shown: the head's recipe becomes the edit as a
+    /// version opened from History does, one undo step back to what was shown (the owner, 2026-12-23: an undo step,
+    /// for consistency; `adoptServerHead`, the path a checkout from the Versions sheet takes); the view (zoom, tool)
+    /// is left as it is. A change made here meanwhile keeps the edit, marked behind, for the next save's merge.
     private func refreshFromServer() {
         guard let photo = serverPhoto, let (server, token) = YourServer.shared.credentials else { return }
         let key = photo.key, client = client, previous = serverSaves
@@ -3052,9 +3059,7 @@ final class EditorModel {
                 self.checkpointTask?.cancel()
                 self.took(st, history: h)
                 guard let r = self.edit?.history.headNode.recipe else { return }
-                self.stopComparing()
-                self.recipe = r
-                self.startHistory(at: r)
+                self.adoptServerHead(r)
             } catch {
                 // Not read: the next event, or the next save's merge, has it.
                 guard let self, self.serverPhoto?.key == key else { return }
