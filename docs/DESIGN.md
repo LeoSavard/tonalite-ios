@@ -637,7 +637,8 @@ part of its exposure and leaves the rest to a gain, which photo mode's preview a
 dark. So a mosaic DNG of Tonalité's own camera, known by its `Software`, opens at the gain it states (`DNGFile.ownExposure`,
 in both decodes, and in the merges of its frames: a bracket, a burst and three cameras open as bright as their reference
 does). In that photo a door the preview showed at 55 of 255 opens at 54, where it had 11. Every other camera's RAW keeps the
-stand-in, as on the server, which has yet to do the same for these files (docs/PEER.md, P-74); a panorama is still at the stand-in.
+stand-in, as on the server, which has yet to do the same for these files (docs/PEER.md, P-74). A panorama opens as bright as the middle
+one of its frames (docs/PANORAMA.md, "The merge", step 5; P-75).
 A photo of ours edited before opens brighter than it did, by what its file states over 1.15.
 
 **What the phone does.** The same, with the unpack its own:

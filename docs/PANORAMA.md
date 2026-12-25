@@ -543,14 +543,19 @@ and `Merge.shot(folder)`.
    of the brightest value. Deflate makes the merge about 40 % smaller (the 18:08 shot: 131 MB, 223 MB before). Core
    Image opens no DNG under about 100 kB: no merge is that small.
 
-   **As bright as Tonalité shows its frames** (the owner's choice, 2026-12-13: "They should match Tonalité"). The
-   editor shows the camera's own mosaic DNGs at the stand-in, 1.15 stops, and not at their `BaselineExposure`. A
-   panorama's or a shot's merge states the stand-in plus its headroom (`Merge.editorExposure`, tested equal to
-   `ImageDecoder.standInBaselineEV`), so it opens as bright as its frames do in the editor (a shot's main frame; a
-   panorama's middle frame by brightness, step 4). Before,
-   it stated its frames' own exposure and opened that far from them (the 18:08 shot: a stop darker, its main frame
-   stating +0.10). In another DNG reader, which keeps the frames' `BaselineExposure`, the merge and its frames differ
-   by the same amount. A merge of photos taken before keeps 0: its photos were decoded as the editor shows them.
+   **As bright as Tonalité shows its frames** (the owner's choice, 2026-12-13: "They should match Tonalité"). Since
+   2026-12-25 the editor opens the camera's own mosaic DNGs at the gain each states, as the preview showed them
+   (docs/DESIGN.md, "As the preview showed it"), and a merge follows (method 7, `Merge.opens`): a panorama opens as
+   bright as the middle one of its frames does by itself, a shot as its main frame. The picture's values are of the
+   first frame's exposure, so another frame's opens at what its file states and the light it had beside the first's,
+   in stops; the middle one of those is what the file states, plus its headroom. Frames of one exposure all open
+   alike; where each has its own, the picture does not hang on where the first one looked. Whoever draws a merge from what it decided finds the same number from the same frames.
+   The owner's captures so far state 0.7 to 5.7 stops: those of dark rooms opened up to 4.6 stops darker
+   than their previews, one in full light 0.5 brighter. Two of them merged again: at their photos' middles the
+   panorama opens 0.1 stop from the photo, where it was 1.1 and 3.2 darker. Until method 7 a merge stated the stand-in, 1.15 stops, which is
+   what the editor then showed the frames at; it stays for a file that states nothing believable. In another DNG
+   reader, too, the merge and its frames are now alike. The values themselves are method 6's.
+   A merge of photos taken before keeps 0: its photos were decoded as the editor shows them.
 
    **Where the picture is whole** (the owner, 2026-12-23: a crop that can be undone, on the phone and the server).
    A panorama's frames rarely fill a rectangle: its rim is black where no frame looked. Nothing is cut from the

@@ -24,6 +24,8 @@ public struct Frame: Sendable {
     /// picture is as its own exposure made it, 1 the sensor's white, and its gain begins from this. 0, the
     /// reference's own, or a picture brought to it already.
     public var exposure = 0.0
+    /// The stops over its picture's values the editor opens it at, by itself: what its file states of its gain (`Merge.opens`).
+    public var opens = Merge.editorExposure
     /// Its luminance, smaller and smaller, for the alignment and the exposure fit.
     public var levels: [Luminance]
 

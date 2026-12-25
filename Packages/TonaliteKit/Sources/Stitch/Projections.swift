@@ -304,7 +304,7 @@ extension Merge {
         developed.url = folder.appendingPathComponent(Shot.mergedName(in: folder, as: projection.rawValue))
         var outcome: Outcome
         if let decided = Decided.read(folder), let solved = solved(developed, by: decided) {
-            outcome = try draw(solved, reference: editorExposure, plan: {
+            outcome = try draw(solved, reference: opens(developed.frames), plan: {
                 panoramaPlan($0, as: projection, focal: $0[0].camera.focal, maxPixels: maxPixels)
             }, asked: projection, url: developed.url, date: developed.taken, progress: progress,
                seamCells: decided.solution.seams == nil ? nil : 2_000_000, mapped: developed.mapped, meet: Meet.Options())

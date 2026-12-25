@@ -7,10 +7,22 @@ import Foundation
 import Still
 
 public enum Merge {
-    /// The exposure Tonalité's editor shows a camera's mosaic DNG at, whatever the file's own BaselineExposure (the
-    /// editor's stand-in, `ImageDecoder.standInBaselineEV`, as LibRaw on the server). A merge of the camera's frames
-    /// is written to open as bright as its middle frame does in the editor (the owner's choice, 2026-12-13).
+    /// The exposure Tonalité's editor shows a camera's mosaic DNG at when the file states no gain of the phone's own
+    /// camera (the editor's stand-in, `ImageDecoder.standInBaselineEV`, as LibRaw on the server).
     public static let editorExposure: Float = 1.15
+
+    /// The stops a panorama's picture opens at: as bright as the middle one of its frames opens by itself (the owner's
+    /// choice, 2026-12-13: "They should match Tonalité"), each as its preview was, by the gain its file states
+    /// (`DNGFile.ownExposure`; the owner, 2026-12-25). The picture is of the first frame's exposure: another's opens as
+    /// bright as its own light makes it beside that. Frames of one exposure all open alike.
+    static func opens(_ frames: [Frame]) -> Float {
+        frames.isEmpty ? editorExposure : Float(Photometric.middle(frames.map { Double($0.opens) + $0.exposure / Steady.ln2 }))
+    }
+
+    /// What a frame's file states, where the editor would take it at its word (`DNGFile.ownExposure`'s bounds).
+    static func stated(_ dng: MosaicDNG) -> Float {
+        dng.baselineExposure.isFinite && abs(dng.baselineExposure) <= 8 ? dng.baselineExposure : editorExposure
+    }
 
     /// The method's name and number, the last of every merge's notes. Tonalité's server merges a panorama's package
     /// by the same method written again (tonality-editor, crates/merge/src/stitch), and the two are held to each
@@ -35,7 +47,10 @@ public enum Merge {
     /// 6 (2026-12-24): a view too wide for a flat picture is drawn flat all the same, its far edges cut, where that leaves
     /// out under a third of it (`own`), chosen before the frames are aligned; a picture all the way round, or up to a
     /// pole, is whole, where it ended 8° short of each end (`Plan.bounds`).
-    public static let method = "Tonalité stitch 6"
+    ///
+    /// 7 (2026-12-25): the picture opens as bright as the middle one of its frames, by the gain each states (`opens`),
+    /// where it opened at the editor's stand-in. Its values are method 6's.
+    public static let method = "Tonalité stitch 7"
 
     public struct Outcome: Sendable {
         public var url: URL
@@ -263,7 +278,7 @@ public enum Merge {
         let exifDate = ISO8601DateFormatter().date(from: developed.taken).map { Shot.exifDate($0, timeZone: .current) }
         let whole = frames
         frames = frames.map { $0.reduced(by: Int($0.camera.focal / plan.focal), mapped: developed.mapped) }
-        let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: editorExposure,
+        let result = try Stitcher.render(frames, plan: plan, photometric: photometric, baselineExposure: opens(whole),
                                          to: developed.url, dateTime: exifDate, notes: lines.joined(separator: "; "),
                                          seams: seams, headroom: s.headroom) { progress("Merging", $0) }
         lines.append(String(format: "%d × %d, %@, %.1f %% unseen", result.width, result.height, result.projection.rawValue, result.empty * 100))
@@ -323,7 +338,7 @@ public enum Merge {
         let given = pano.frames.map { ($0.exposureSeconds ?? 0) * ($0.iso ?? 0) }
         let said = given.allSatisfy { $0 > 0 && $0.isFinite }
         var firstLight: Double?
-        var reference: Float?
+        var reference: Float?, opens: Float?
         var frames: [Frame] = []
         var bursts = 0, burstFrames = 0, light = 0.0
         for (k, f) in pano.frames.enumerated() {
@@ -349,6 +364,9 @@ public enum Merge {
             if said { picture.whiten(by: Float(share)) }
             var frame = Frame(name: f.file, lens: pano.lens, picture: picture, rotation: f.rotation, camera: camera)
             if said { frame.exposure = Steady.log(share) }
+            // Brought to the first's exposure by what each states, or as its own made it.
+            frame.opens = said ? stated(dng) : (opens ?? stated(dng))
+            opens = frame.opens
             frames.append(frame)
         }
         var notes = ["panorama of \(pano.frames.count) frames, \(pano.lens)" + (pano.exposureHeld ? ", exposure held" : "")]
@@ -378,7 +396,7 @@ public enum Merge {
         // wall, the arcs of a round thing: the owner's own captures had frames turned 4° to 9° to a better score
         // and a broken picture). What the motion leaves, the matches find, which look much farther on their own
         // (`Match.pair`) and are weighed by how surely each is known.
-        return try finish(developed.frames, reference: editorExposure, plan: {
+        return try finish(developed.frames, reference: opens(developed.frames), plan: {
             panoramaPlan($0, as: drawn, focal: $0[0].camera.focal, maxPixels: maxPixels)
         }, asked: projection, root: nil, range: panoramaRange, url: developed.url,
            date: developed.taken, notes: developed.notes, progress: progress, smoothTones: smoothTones, seamCells: cutSeams ? 2_000_000 : nil,

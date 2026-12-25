@@ -64,7 +64,9 @@ private func read(_ out: Merge.Outcome) throws -> [Int: [Double]] {
         #expect(abs(f.gain + (f.colour?[1] ?? 0) - log(light)) < 0.05, "\(f.name): \(f.gain)")
     }
     let (p, q) = (try read(a), try read(b))
-    let apart = p.compactMap { k, x in q[k].map { y in (0..<3).map { abs(log(y[$0] / x[$0])) }.max()! } }.sorted()
+    // Each opens as bright as the middle one of its frames: of 1, 4, 2 and 0.5 times the first's light, half a stop over it.
+    let brighter = log(2.0) / 2
+    let apart = p.compactMap { k, x in q[k].map { y in (0..<3).map { abs(log(y[$0] / x[$0]) - brighter) }.max()! } }.sorted()
     print(String(format: "one exposure and each its own: %.3f apart at the middle place of %d, %.3f at 95 %%",
                  apart[apart.count / 2], apart.count, apart[apart.count * 95 / 100]))
     #expect(apart.count > 500 && apart[apart.count / 2] < 0.03 && apart[apart.count * 95 / 100] < 0.15)
@@ -80,6 +82,28 @@ private func read(_ out: Merge.Outcome) throws -> [Int: [Double]] {
     #expect(merged.notes.contains("each direction exposed on its own, -1.0 to +2.0 stops from the first"), "\(merged.notes)")
     for (f, light) in zip(try #require(merged.solution).frames, [1.0, 4, 2, 0.5]) {
         #expect(abs(f.gain + (f.colour?[1] ?? 0) - log(light)) < 0.05, "\(f.name): \(f.gain)")
+    }
+    // It opens as bright as the middle one of its frames does by itself: 4, 6, 5 and 2 times the first's values.
+    let solution = try #require(merged.solution)
+    #expect(abs(Double(solution.baselineExposure - log2(solution.headroom)) - (log2(4.0) + log2(5.0)) / 2) < 1e-4, "\(solution.baselineExposure)")
+}
+
+/// Frames of one exposure whose files state a gain, their record saying their exposures or not: a place is as bright in the
+/// panorama, opened, as in its frame.
+@Test func aPanoramaOpensAsBrightAsItsFrames() throws {
+    for said in [true, false] {
+        let dir = try package(light: [1, 1, 1, 1], white: 0.2, said: said, gains: [5, 5, 5, 5])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let merged = try Merge.panorama(dir)
+        let solution = try #require(merged.solution)
+        #expect(abs(solution.baselineExposure - log2(solution.headroom) - log2(5)) < 1e-4, "said \(said): \(solution.baselineExposure)")
+        // The world has its white at a fifth of the sensor's, five times that where a frame opens.
+        let seen = try read(merged).map { k, rgb -> Double in
+            let (yaw, pitch) = (-50 + 1.7 * Double(k / 1000), -15 + 1.3 * Double(k % 1000))
+            let d = (cos(pitch * deg) * cos(yaw * deg), cos(pitch * deg) * sin(yaw * deg), sin(pitch * deg))
+            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] - worldLuminance(d)
+        }.map(abs).sorted()
+        #expect(seen.count > 500 && seen[seen.count / 2] < 0.03, "\(seen[seen.count / 2])")
     }
 }
 
