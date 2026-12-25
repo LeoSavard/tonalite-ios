@@ -56,7 +56,7 @@ enum MergedDepth {
 
     /// Fills the zeros of `v`, inverse distances, from what is around them, each place counted by how alike it looks to the
     /// next. A flat surface's inverse distance is linear across a picture: so the slope goes on too (a floor nearer
-    /// towards one's feet, a wall farther along its length) and is let go slowly, by half in some quarter of the grid.
+    /// towards one's feet, a wall farther along its length) and is let go over some eighth of the grid.
     /// A quadratic in the distance and its two slopes (after Bredies et al. 2010), by conjugate gradients from coarse to
     /// fine, on a grid of at most 480 places a side. No place comes out over twice as near as the nearest known or as
     /// far as the farthest.
@@ -90,7 +90,7 @@ enum MergedDepth {
         let says: [Float], looks: [Float]
         private let across: [Float], down: [Float], beta: Float
         private(set) var d: [Float], sx: [Float], sy: [Float]
-        private static let damp: Float = 1e-3
+        private static let damp: Float = 1e-2
 
         /// `v` and `looks` at 1 / `by` of their size; nil if nothing is known.
         init?(_ v: [Float], _ looks: [Float], _ fw: Int, _ fh: Int, by f: Int) {

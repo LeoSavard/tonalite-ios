@@ -37,7 +37,9 @@ import Testing
     off.sort(); flat.sort()
     let (a, b) = (off[off.count / 2], flat[flat.count / 2])
     print("the rim off by \(a), a tenth of it by \(off[off.count * 9 / 10]) or more; held at its edge's distance, \(b)")
-    #expect(a < 0.04 && a < b / 2 && off[off.count * 9 / 10] < 0.25)
+    // The mean of the neighbours alone, before: 0.10 to 0.18, and 0.39 to 0.43. The slope let go more slowly: 0.03 and 0.1, but real
+    // rooms do not go on so (docs/MERGES.md).
+    #expect(a < 0.07 && a < b && off[off.count * 9 / 10] < 0.25)
 }
 
 /// Nothing known leaves nothing; one distance everywhere stays it.

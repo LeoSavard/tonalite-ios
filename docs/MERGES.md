@@ -399,7 +399,7 @@ much of the map it is. The map is stored as a series' is, and adds under a secon
 
 **The slope goes on too** (since later the same day). At first each place was the mean of its neighbours, so a floor stayed at
 the distance it had at the map's edge. But a flat surface's inverse distance is linear across a picture: now its slope is
-carried on as well, and let go slowly (`MergedDepth.spread`: a quadratic in the distance and its slopes, by conjugate
+carried on as well, and let go over some eighth of the grid (`MergedDepth.spread`: a quadratic in the distance and its slopes, by conjugate
 gradients from coarse to fine; no place over twice as near as the nearest known, or as far as the farthest). How right it is can be
 measured where the LiDAR did see: of five of its real maps of the main lens, the middle 57 % each way was kept, as much as the
 main camera has of a merge, and the rim made from it.
@@ -407,10 +407,12 @@ main camera has of a merge, and the rim made from it.
 | Error of the rim, median / mean | the middle kept | the middle, and each side in turn |
 |---|---|---|
 | The mean of the neighbours | 22 / 30 % | 37 / 44 % |
-| At the slope it had | 7 / 15 % | 27 / 33 % |
+| At the slope it had | 12 / 18 % | 31 / 37 % |
+| The same, let go three times as slowly | 7 / 15 % | 27 / 33 % |
 
-(In the logarithm of the distance.) Five maps of few places: the measure
-says which is better, not how right the rim of a given photo is. It takes some 0.3 s on one core of the Linux machine.
+(In the logarithm of the distance.) The last is nearest in number, but on the owner's own
+merges it ran on too far: something close at the picture's side came out twice as far as it can be. So the cautious one is
+used. Five maps of few places: the measure says which is better, not how right the rim of a given photo is. It takes some 0.3 s on one core of the Linux machine.
 
 ## What the bracket's ghosts were (2026-12-24)
 
