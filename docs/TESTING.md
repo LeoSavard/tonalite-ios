@@ -218,25 +218,29 @@ rounding of half precision on a light grey being up to 0.09; a sample over it is
 The seventh group, `channels` (2026-12-24), is the channels' tool on the photosites and on the finished picture, over a
 colour and over nothing, its opacity compared too. Its limits are 0.15 and 0.025: the server makes that picture in a pass
 of its own, so it is rounded to half precision twice. The other files were kept as they
-were when it was added (`server-commit` moved to the commit that has the tool). Made again there, they change for two
-reasons, neither of them the tool (made at 5598057 and at the tool's commit, all fourteen are the same to the digit):
+were when it was added (`server-commit` moved to the commit that has the tool) until 2026-12-25, when every file but the
+ingest's was made again at server main 1b95e60, on this machine. Made again, they change for two reasons, neither of
+them the tool (made at 5598057 and at the tool's commit, all fourteen are the same to the digit):
 
 - `ingest-*`, `slide-*` and `local-contrast-grid`: the GPU they are made on. On an NVIDIA card under Vulkan they come out
   the same at 69fab25 and at 5598057, and differ from the kept ones by rounding (the ingest's by one half-float step at
   most; proxies 0.02 ΔE2000 on average). That is enough to fail `IngestReferenceTests`, whose limit on a proxy's mean is
-  0.001, so make those three where the kept ones were made (a Mac, by the server session's account, 2026-12-25).
+  0.001, so make those three where the kept ones were made (a Mac, by the server session's account, 2026-12-25). The
+  ingest vectors are kept at that earlier rendering (69fab25) until the owner chooses the machine that writes them
+  (2026-12-25).
 - `develop-*`: the server's default for Out-of-gamut colour, 100 at 69fab25 and 0 since 2dde5b9 (the owner's "Clip by
   default"). An edit here that doesn't name it renders its colours beyond the display differently; the phone follows, and
   its test passes on either set.
 
-| Vectors (server 69fab25, NVIDIA RTX 4000 Ada, Vulkan) | Values | Max / mean ΔE2000 | Worst sample |
+| Vectors (server 1b95e60, NVIDIA RTX 4000 Ada, Vulkan) | Values | Max / mean ΔE2000 | Worst sample |
 |---|---|---|---|
-| `develop-tone` (kept) | 528 × 10 | 0.087 / 0.0065 | grey +1.5 stops under Blacks −100 and Whites +100: half precision's step on a light grey |
-| `develop-light` (kept) | 528 × 14 | 0.049 / 0.0066 | a light, faint orange (+2 stops) under Dehaze −60 |
-| `develop-colour` (kept) | 528 × 11 | 0.233 / 0.0084 | pure Rec. 2020 blue under a layer's own white (`masks-white`, explained below); 0.057 / 0.0067 without it |
-| `develop-film` (kept) | 528 × 6 | 0.044 / 0.0066 | grey +0.5 stop under colour film |
-| `develop-mono` (kept) | 528 × 11 | 0.059 / 0.0054 | a bright yellow-green under the extended-red film at 4000 K |
-| `develop-developed` (kept) | 528 × 10 | 0.086 / 0.0070 | the same light grey as `tone`'s, at the default |
+| `develop-tone` (kept) | 528 × 10 | 0.068 / 0.0064 | the ramp's grey at 0.25, the same under the default, Blacks and Whites and the pad: half precision's step |
+| `develop-light` (kept) | 528 × 14 | 0.068 / 0.0064 | the same grey under Highlights and Shadows |
+| `develop-colour` (kept) | 528 × 11 | 0.184 / 0.0083 | a dark blue under a layer's own white (`masks-white`, explained below); 0.068 / 0.0066 without it |
+| `develop-film` (kept) | 528 × 6 | 0.068 / 0.0070 | the same grey under colour film |
+| `develop-mono` (kept) | 528 × 11 | 0.068 / 0.0057 | the same grey under the panchromatic and the orthochromatic films |
+| `develop-developed` (kept) | 528 × 10 | 0.086 / 0.0070 | the ramp's grey at 0.5, at the default |
+| `develop-channels` (kept; limits 0.15 / 0.025) | 528 × 8 | 0.130 / 0.0132 | the same grey at 0.5, a developed file's photosites |
 | `cpu.lightStops`, the server's CPU against `Tone.lightStops` | 3156 values | 2.6 × 10⁻⁷ stop | |
 
 The first run (2026-12-22) found two disagreements, both fixed on the phone: a developed file with a `negative` in its
@@ -246,7 +250,7 @@ scene's light, where the server reads them in OKLab after the tones, as it does 
 the translation now reads a layer's bands as the web renders them). One stays, explained in the test and the owner's
 to decide: a layer's own white balance is the server's multipliers in camera RGB (`mask_gains`) and the phone's a
 diagonal in Bradford's cone space over the global one, the same on neutrals and apart on saturated colours (max
-0.233, mean 0.025, 15 samples of 528 over 0.1, under the owner's 0.5 mean); the test holds that edit to 0.3 / 0.05.
+0.184, mean 0.025, 15 samples of 528 over 0.1, under the owner's 0.5 mean); the test holds that edit to 0.3 / 0.05.
 The Metal kernel is held to the Swift in turn by the evidence cases (docs/CI.md).
 
 **Adding a case**:
