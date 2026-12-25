@@ -6,7 +6,9 @@
 // iPhone 17 Pro) where the mosaic is 4224 × 3024, so it is resampled onto the mosaic's view through both cameras'
 // intrinsics (AVFoundation registers the LiDAR's depth to the main camera: one optical centre), then its holes and
 // the edges it doesn't reach are filled from what was measured around them (pull-push: averages over ever larger
-// blocks, brought back down). Plain Swift.
+// blocks, brought back down). For another lens's frame, and for how the hand turned the phone between the frame and the
+// map, the map's points are moved in space: the lenses are a centimetre or two apart, which is nothing far away and
+// a tenth of the telephoto's picture half a metre away. Plain Swift, tested on Linux.
 
 import Foundation
 
@@ -41,6 +43,50 @@ extension DepthMap {
             for i in 0..<outW {
                 let xd = ax * (Double(i) + 0.5) * fx + bx - 0.5
                 out[j * outW + i] = sample(xd, yd)
+            }
+        }
+        return DepthMap(width: outW, height: outH, metres: out)
+    }
+
+    /// The same onto a frame of another lens, or taken while the phone was turned otherwise. `fromMain`: where that lens is
+    /// against the main one (`Shot.Camera.fromMain`: row-major 3 × 4, millimetres; nil for the main one's own frame);
+    /// `turned`: the main camera's turn from the frame's moment to the map's (row-major 3 × 3; nil for none known).
+    /// How far the phone moved meanwhile is not known. Where an intrinsic matrix is missing, as `registered` above.
+    public func registered(toFrame frameWidth: Int, _ frameHeight: Int, frameIntrinsics: [Double]?, intrinsics: [Double]?,
+                           reference: (width: Int, height: Int)?, fromMain: [Double]?, turned: [Double]?) -> DepthMap {
+        guard fromMain != nil || turned != nil, let kf = frameIntrinsics, kf.count == 9, let kd = intrinsics, kd.count == 9,
+              let ref = reference, ref.width > 0, ref.height > 0, kf[0] > 0, kf[4] > 0 else {
+            return registered(toFrame: frameWidth, frameHeight, frameIntrinsics: frameIntrinsics, intrinsics: intrinsics, reference: reference)
+        }
+        let place = fromMain.flatMap { m in m.count == 12 ? Rotation.nearest([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]).map { ($0, (m[3] / 1000, m[7] / 1000, m[11] / 1000)) } : nil }
+            ?? (.identity, (0, 0, 0))
+        let turn = turned.flatMap { $0.count == 9 ? Rotation.nearest($0) : nil } ?? .identity
+        let outH = height, outW = max(1, Int((Double(frameWidth) * Double(outH) / Double(frameHeight)).rounded()))
+        let (sx, sy) = (Double(width) / Double(ref.width), Double(height) / Double(ref.height))
+        var out = [Float](repeating: 0, count: outW * outH)
+        for j in 0..<outH {
+            for i in 0..<outW {
+                let ray = (((Double(i) + 0.5) * Double(frameWidth) / Double(outW) - kf[2]) / kf[0],
+                           ((Double(j) + 0.5) * Double(frameHeight) / Double(outH) - kf[5]) / kf[4], 1.0)
+                // The distance along this ray at which the map, seen from its own place, agrees: from far away in, a few
+                // times (the lenses are near each other, so each is far nearer than the one before).
+                var z = 1e6, found = false
+                for _ in 0..<8 {
+                    let p = place.0.back((ray.0 * z - place.1.0, ray.1 * z - place.1.1, ray.2 * z - place.1.2))
+                    let d = turn.apply(p)
+                    guard d.2 > 0 else { found = false; break }
+                    let (u, v) = (d.0 / d.2, d.1 / d.2)
+                    let m = Double(sample((kd[0] * u + kd[2]) * sx - 0.5, (kd[4] * v + kd[5]) * sy - 0.5))
+                    found = m > 0
+                    guard found else { break }
+                    let q = place.0.apply(turn.back((u * m, v * m, m)))
+                    let next = q.2 + place.1.2
+                    let done = abs(next - z) < 1e-4 * z
+                    z = next
+                    guard z > 0 else { found = false; break }
+                    if done { break }
+                }
+                if found { out[j * outW + i] = Float(z) }
             }
         }
         return DepthMap(width: outW, height: outH, metres: out)

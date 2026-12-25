@@ -26,14 +26,15 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         /// The LiDAR's depth inside the main camera's DNG.
         public var depth: Bool
         /// The one lens to open in the main camera's place (a panorama's, or a photo's): the ultra wide or the telephoto
-        /// alone, with neither depth nor the other cameras. Its photo is saved under its own name.
+        /// alone, without the other cameras; the ultra wide without depth too, for the LiDAR sees the middle quarter of its
+        /// picture and no more. Its photo is saved under its own name.
         public var lens: CaptureCamera
-        /// For brackets and bursts (`series`): the main camera alone at its full size and rate, whichever way this phone
+        /// For brackets and bursts (`series`): the main camera, or `lens`, alone at its full size and rate, whichever way this phone
         /// gives depth, which is then taken after the last frame.
         public var series: Bool
 
         public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main, series: Bool = false) {
-            (self.threeCameras, self.depth) = (lens == .main && !series && threeCameras, lens == .main && depth)
+            (self.threeCameras, self.depth) = (lens == .main && !series && threeCameras, lens != .ultraWide && depth)
             (self.lens, self.series) = (lens, series)
         }
     }
@@ -72,9 +73,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var lidar: AVCaptureDevice?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
+    /// How the phone turns, read while a map may follow a frame: by it the map is turned back to the frame's view.
+    private let motion = MotionLog()
 
     // Under `lock`.
     private let lock = NSLock()
+    private var turns = MotionTrack(capacity: 1500)
     private var pending: Pending?
     private var running = false
     /// Through the triple camera, the lens a shot waits for: its frames, and only its, are kept.
@@ -212,7 +216,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var way = DepthWay.none
         if let lidar {
             let multi = !others.isEmpty
-            if options.series {
+            if options.series || options.lens != .main {
                 way = .after
             } else if !Self.rawFormats(lidar, multi: multi, depth: true).isEmpty, !multi || Self.runTogether([lidar] + others) {
                 way = .throughLidarCamera
@@ -288,6 +292,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         session.startRunning()
         lock.withLock { running = true }
         watchSession()
+        if depthWay == .after { watchTurns() }
     }
 
     /// The triple camera in 'btp2': one session, the main lens shown; the shutter switches lens by zoom.
@@ -317,6 +322,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         session.startRunning()
         lock.withLock { running = true }
         watchSession()
+        if depthWay == .after { watchTurns() }
     }
 
     private static func runTogether(_ devices: [AVCaptureDevice]) -> Bool {
@@ -564,6 +570,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     public func close() {
+        motion.watch(nil)
+        motion.stop()
         lock.withLock { running = false; pending = nil; newestFrame = nil }
         for o in lock.withLock({ observers }) { NotificationCenter.default.removeObserver(o) }
         lock.withLock { observers = [] }
@@ -862,8 +870,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds,
             longest: max(seconds, min(format.maxExposureDuration.seconds, dev.activeVideoMaxFrameDuration.seconds)))
         let seen = Bracketing.Seen(first.frame)
-        // The main lens's 24 mm in a frame's pixels, where the frame does not say.
-        let focal = first.frame.camera.intrinsics?.first ?? 0.7 * Double(first.frame.camera.width)
+        // The lens's focal length in a frame's pixels: what the frame says, else from its length on 35 mm film (the main
+        // lens's 24 mm is 0.7 of a frame's width), else the lens's own.
+        let film = first.frame.camera.focalLength35 ?? (options.lens == .ultraWide ? 13 : options.lens == .telephoto ? 100 : 24)
+        let focal = first.frame.camera.intrinsics?.first ?? 0.7 * film / 24 * Double(first.frame.camera.width)
         var plan = Bracketing.Plan(kind, seconds: seconds, iso: iso, recorded: first.frame.recorded ?? seconds * iso, seen: seen, limits: limits,
                                    focal: focal, byHand: before.exposure == .custom)
         let own = run.settle(plan.own)
@@ -875,7 +885,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         func write(_ most: Int) throws {
             for f in ready.prefix(most) {
                 progress(min(max(run.count, written + 1), plan.count), written, plan.count)
-                try writer.add(f.frame, step: f.step)
+                // One lens alone in the main camera's place: the files are that lens's.
+                var frame = f.frame
+                frame.camera = named(frame.camera)
+                try writer.add(frame, step: f.step)
                 written += 1
                 progress(min(max(run.count, written), plan.count), written, plan.count)
             }
@@ -934,12 +947,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
         }
         let files = Result { try write(ready.count) }
-        let depth: (depth: ShotWriter.Depth?, notes: [String]) = wantsDepth ? after.wait() : (nil, [])
+        var depth: (depth: ShotWriter.Depth?, notes: [String]) = wantsDepth ? after.wait() : (nil, [])
+        depth.depth = turned(depth.depth, since: first.frame.camera)
         try files.get()
         shotNotes.append("\(kind.rawValue): " + said.joined(separator: "; "))
         shotNotes.append(String(format: "%.0f ms from the shutter to the last frame", (last - started) * 1000))
         shotNotes += depth.notes
         if let d = depth.depth {
+            shotNotes.append(Self.turnNote(d))
             shotNotes.append(String(format: "depth %.0f ms from the first frame, %.0f ms from the last",
                                     (d.time - first.frame.camera.time) * 1000, (d.time - last) * 1000))
         }
@@ -1303,7 +1318,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         shotNotes += p.failures
         if depthWay == .after {
             let after = depthAloneAndBack()
-            p.depth = after.depth
+            p.depth = p.frames[.main].map { turned(after.depth, since: $0.camera) } ?? after.depth
+            if let d = p.depth { shotNotes.append(Self.turnNote(d)) }
             shotNotes += after.notes
         }
         var frames = cameras.compactMap { p.frames[$0] }
@@ -1317,20 +1333,57 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if let d = p.depth { shotNotes.append(String(format: "depth %.0f ms from the main camera's frame", (d.time - mainTime) * 1000)) }
         shotNotes.append("thermal state: \(Phone.thermal)")
         // One lens alone in the main camera's place: the file is that lens's.
-        if options.lens != .main { for i in frames.indices { frames[i].camera.name = options.lens.rawValue } }
+        if options.lens != .main { for i in frames.indices { frames[i].camera = named(frames[i].camera) } }
         return try ShotWriter.write(frames, depth: p.depth, into: folder, date: date, orientation: orientation, together: together,
                                     notes: shotNotes, model: Self.model)
+    }
+
+    private func watchTurns() {
+        motion.watch { [weak self] time, quaternion, gravity, rate in
+            self?.lock.withLock { self?.turns.add(time: time, quaternion: quaternion, gravity: gravity, rate: rate) }
+        }
+        motion.start()
+    }
+
+    /// `depth` with how the phone turned from `frame`'s moment to its own, where the motion says.
+    private func turned(_ depth: ShotWriter.Depth?, since frame: Shot.Camera) -> ShotWriter.Depth? {
+        guard var depth else { return nil }
+        let two = lock.withLock { (turns.rotation(at: frame.time), turns.rotation(at: depth.time)) }
+        if let a = two.0, let b = two.1 { depth.turned = (b * a.transposed).m }
+        return depth
+    }
+
+    /// How far that is, for the shot's notes.
+    private static func turnNote(_ depth: ShotWriter.Depth) -> String {
+        guard let m = depth.turned else { return "depth: the phone's motion does not say how it turned before the map" }
+        return String(format: "depth: the phone turned %.2f° before the map, turned back", acos(max(-1, min(1, (m[0] + m[4] + m[8] - 1) / 2))) * 180 / .pi)
+    }
+
+    /// The one lens opened in the main camera's place: its frames under its name, with where it sits against the main one.
+    private func named(_ camera: Shot.Camera) -> Shot.Camera {
+        guard options.lens != .main else { return camera }
+        var c = camera
+        c.name = options.lens.rawValue
+        if let main = AVCaptureDevice.default(CaptureCamera.main.deviceType, for: .video, position: .back), let own = devices[.main] {
+            c.fromMain = Self.place(from: main, to: own)
+        }
+        return c
+    }
+
+    /// Where a camera sits against another: row-major 3 × 4, rotation then translation in millimetres.
+    private static func place(from a: AVCaptureDevice, to b: AVCaptureDevice) -> [Double]? {
+        guard let data = AVCaptureDevice.extrinsicMatrix(from: a, to: b), data.count >= MemoryLayout<matrix_float4x3>.size else { return nil }
+        let m = data.withUnsafeBytes { $0.loadUnaligned(as: matrix_float4x3.self) }
+        let cols = [m.columns.0, m.columns.1, m.columns.2, m.columns.3]
+        return (0..<3).flatMap { r in cols.map { Double($0[r]) } }
     }
 
     /// Where each lens sits against the main one (`AVCaptureDevice.extrinsicMatrix`), into each frame's camera.
     private func placeAgainstMain(_ frames: inout [ShotWriter.Frame]) {
         guard let main = physical[.main] else { return }
         for i in frames.indices where frames[i].camera.name != CaptureCamera.main.rawValue {
-            guard let c = CaptureCamera(rawValue: frames[i].camera.name), let dev = physical[c],
-                  let data = AVCaptureDevice.extrinsicMatrix(from: main, to: dev), data.count >= MemoryLayout<matrix_float4x3>.size else { continue }
-            let m = data.withUnsafeBytes { $0.loadUnaligned(as: matrix_float4x3.self) }
-            let cols = [m.columns.0, m.columns.1, m.columns.2, m.columns.3]
-            frames[i].camera.fromMain = (0..<3).flatMap { r in cols.map { Double($0[r]) } }
+            guard let c = CaptureCamera(rawValue: frames[i].camera.name), let dev = physical[c], let place = Self.place(from: main, to: dev) else { continue }
+            frames[i].camera.fromMain = place
         }
     }
 
@@ -1554,7 +1607,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var depth: ShotWriter.Depth?
         if depthWay == .after {
             let after = depthAloneAndBack()
-            depth = after.depth
+            depth = frames.first { $0.camera.name == CaptureCamera.main.rawValue }.map { turned(after.depth, since: $0.camera) } ?? after.depth
+            if let d = depth { shotNotes.append(Self.turnNote(d)) }
             shotNotes += after.notes
         }
         placeAgainstMain(&frames)

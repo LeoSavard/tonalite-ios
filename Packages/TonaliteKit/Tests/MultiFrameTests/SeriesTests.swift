@@ -31,18 +31,20 @@ private func view(_ k: Int) -> Homography {
     return Homography([cos(t), -sin(t), cx - cos(t) * cx + sin(t) * cy + dx, sin(t), cos(t), cy - sin(t) * cx - cos(t) * cy + dy, 0, 0, 1])
 }
 
-/// A mosaic of `planes` with `light` times the light, as the sensor gives it, BGGR.
-private func sensels(_ planes: [[Float]], light: Float, rng: inout Rng) -> [UInt16] {
-    let pattern = [2, 1, 1, 0]
+/// The main camera's mosaic, BGGR; the ultra wide's and the telephoto's, RGGB.
+private let mainPattern: [UInt8] = [2, 1, 1, 0], otherPattern: [UInt8] = [0, 1, 1, 2]
+
+/// A mosaic of `planes` with `light` times the light, as the sensor gives it.
+private func sensels(_ planes: [[Float]], light: Float, pattern: [UInt8] = mainPattern, rng: inout Rng) -> [UInt16] {
     return (0..<(w * h)).map { i in
-        let level = planes[pattern[(i / w % 2) * 2 + i % w % 2]][i] * light * range
+        let level = planes[Int(pattern[(i / w % 2) * 2 + i % w % 2])][i] * light * range
         let v = level + Float((4 + 0.0065 * Double(level)).squareRoot() * rng.n())
         return UInt16(min(4095, max(0, (black + v).rounded())))
     }
 }
 
 /// The series in a folder of its own, each frame `lights` times the first's light.
-private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], orientation: UInt16 = 1, depth: DepthMap? = nil, in dir: URL,
+private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], orientation: UInt16 = 1, depth: DepthMap? = nil, focal: Double? = nil, pattern: [UInt8] = mainPattern, in dir: URL,
                     change: (Int, inout [[Float]]) -> Void = { _, _ in }) throws -> [[Float]] {
     var writer = try ShotWriter.Series(kind, into: dir, date: Date(), orientation: orientation, depthToCome: depth != nil), rng = Rng(s: 77), truth: [[Float]] = []
     for (k, light) in lights.enumerated() {
@@ -51,11 +53,19 @@ private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], or
         change(k, &planes)
         var camera = Shot.Camera(name: "main", file: "", width: w, height: h, time: Double(k) / 30)
         (camera.exposureSeconds, camera.iso) = (Double(light) / 400, 80)
-        try writer.add(ShotWriter.Frame(camera: camera, packed: Data(Btp2.pack(sensels(planes, light: light, rng: &rng), width: w, height: h)),
-                                        bytesPerRow: w * 3 / 2, pattern: [2, 1, 1, 0], black: black, white: 4095,
+        camera.intrinsics = focal.map { [$0, 0, Double(w) / 2, 0, $0, Double(h) / 2, 0, 0, 1] }
+        try writer.add(ShotWriter.Frame(camera: camera, packed: Data(Btp2.pack(sensels(planes, light: light, pattern: pattern, rng: &rng), width: w, height: h)),
+                                        bytesPerRow: w * 3 / 2, pattern: pattern, black: black, white: 4095,
                                         cameraToXYZ: LinearDNGWriter.rec2020ToXYZ, gain: 1))
     }
-    _ = try writer.finish(depth: depth.map { ShotWriter.Depth(map: $0, time: 1) })
+    _ = try writer.finish(depth: depth.map {
+        var d = ShotWriter.Depth(map: $0, time: 1)
+        if let focal {
+            (d.referenceWidth, d.referenceHeight) = (w, h)
+            d.intrinsics = [focal, 0, Double(w) / 2, 0, focal, Double(h) / 2, 0, 0, 1]
+        }
+        return d
+    })
     return truth
 }
 
@@ -212,6 +222,24 @@ private func off(_ url: URL, _ truth: [[Float]], from o: Int, where at: (Float) 
     #expect(beside.count > 5000 && abs(beside[beside.count / 2] - 1) < 0.01 && beside[beside.count / 10] > 0.9, "\(beside[beside.count / 2])")
 }
 
+/// The ultra wide's and the telephoto's sensors begin on red: a burst and a bracket of theirs come out as near the scene
+/// as the main camera's, and whole, for nothing is cut off a pattern that begins on red.
+@Test(arguments: [Shot.Series.burst, .bracket]) func aSeriesOfTheOtherLensesIsAsNearTheScene(_ kind: Shot.Series) throws {
+    let lights: [Float] = kind == .burst ? [Float](repeating: 1, count: 6) : [1, 1, 1, 0.25, 5.6, 5.6]
+    var errors: [Double] = []
+    for pattern in [mainPattern, otherPattern] {
+        let dir = try scratch("series-pattern")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let o = pattern == mainPattern ? 1 : 0, truth = try series(kind, scene(5), lights: lights, pattern: pattern, in: dir)
+        let url = dir.appendingPathComponent("merged.dng"), merged = try Bracket.series(dir, to: url, white: 1)
+        #expect(merged.width == w - 2 * o && merged.height == h - 2 * o)
+        let seen = merged.reference == 0 ? truth : scene(5).map { frame(of: $0, fine: fine, w: w, h: h, view: view(merged.reference)) }
+        errors.append(try off(url, seen, from: o))
+    }
+    print(String(format: "\(kind): off by %.5f beginning on blue, %.5f on red", errors[0], errors[1]))
+    #expect(errors[1] < 1.1 * errors[0])
+}
+
 /// A series taken with depth: the merge carries the map, upright as it is, and is the picture it is without.
 @Test func aSeriesDepthGoesIntoItsMerge() throws {
     let dir = try scratch("series-depth"), plain = try scratch("series-no-depth")
@@ -235,6 +263,21 @@ private func off(_ url: URL, _ truth: [[Float]], from o: Int, where at: (Float) 
     #expect(try DNGDepth(Data(contentsOf: without)) == nil)
     let (a, b) = (try readLinearDNG(url), try readLinearDNG(without))
     #expect(a.w == b.w && a.baselineExposure == b.baselineExposure && a.rgb == b.rgb)
+}
+
+/// With what places the lens, the merge's map is made at a quarter of the frame's pixels, still upright.
+@Test func aSeriesDepthIsMadeFinerAndUpright() throws {
+    let dir = try scratch("series-fine-depth")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (dw, dh) = (w / 8, h / 8), metres = (0..<(dw * dh)).map { 2 + Float($0 % dw) / 40 + Float($0 / dw) / 100 }
+    _ = try series(.burst, scene(3), lights: [1, 1], orientation: 6, depth: DepthMap(width: dw, height: dh, metres: metres), focal: 0.66 * Double(w), in: dir)
+    let url = dir.appendingPathComponent("merged.dng"), merged = try Bracket.series(dir, to: url, white: 1)
+    let map = try #require(DNGDepth(Data(contentsOf: url)))
+    #expect(map.width == h / 4 && map.height == w / 4 && merged.notes.contains { $0.hasPrefix("depth from the LiDAR") })
+    for y in stride(from: 4, to: map.height - 4, by: 7) { for x in stride(from: 4, to: map.width - 4, by: 7) {
+        let (sx, sy) = (Float(y) / 2, Float(map.width - 1 - x) / 2)
+        #expect(abs(map.metres[y * map.width + x] / (2 + sx / 40 + sy / 100) - 1) < 0.03, "\(x), \(y)")
+    } }
 }
 
 /// The sensor's noise is found from the frames alone, whatever is in them, and goes with the ISO.

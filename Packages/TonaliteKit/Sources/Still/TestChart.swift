@@ -109,9 +109,9 @@ public enum TestChart {
     /// those `Bracketing.Plan` asks for, within a made-up camera's limits; a burst's are each a pixel or two off the
     /// first.
     /// `progress` has the frames taken and written so far, and how many there will be. `depth`: the chart's depth, after
-    /// the last frame.
+    /// the last frame. `lens`: the one it is taken with.
     @discardableResult
-    public static func series(_ kind: Shot.Series, into folder: URL, date: Date, depth: Bool = false, width: Int = 1024, height: Int = 768,
+    public static func series(_ kind: Shot.Series, into folder: URL, date: Date, depth: Bool = false, lens: String = "main", width: Int = 1024, height: Int = 768,
                               timeZone: TimeZone = .current,
                               progress: (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
         let limits = Bracketing.Limits(iso: 25...6400, shortest: 1.0 / 8000, longest: 1.0 / 15)
@@ -120,7 +120,7 @@ public enum TestChart {
                                            depthToCome: depth)
         func taken(_ k: Int, seconds: Double, iso: Double) -> ShotWriter.Frame {
             // What that exposure lets in, against the chart's own.
-            var f = frame(camera: "main", width: width, height: height, zoom: 1, time: Double(k) / 30,
+            var f = frame(camera: lens, width: width, height: height, zoom: lens == "ultraWide" ? 0.5 : lens == "telephoto" ? 3 : 1, time: Double(k) / 30,
                           light: seconds * iso / (exposure.seconds * exposure.iso),
                           shift: kind == .burst ? moves[k % moves.count] : (0, 0), seed: UInt64(k + 1))
             (f.camera.exposureSeconds, f.camera.iso) = (seconds, iso)

@@ -54,8 +54,8 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertEqual(header.value as? String, "\(held - 1)", "“\(before)” was not deleted")
     }
 
-    /// A photo by each lens (the owner, 2026-12-24): the lens chosen puts Depth out, the library says which took it, and
-    /// Depth lit again brings the main lens back.
+    /// A photo by each lens (the owner, 2026-12-24): the library says which took it; the telephoto keeps Depth,
+    /// the ultra wide puts it out, and Depth lit again brings the main lens back.
     @MainActor
     func testAPhotoIsTakenWithTheLensChosen() throws {
         continueAfterFailure = false
@@ -73,10 +73,13 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertTrue(main.isSelected, "the camera does not open on the main lens")
         if !depth.isSelected { depth.tap() }
         tele.tap()
-        XCTAssertTrue(tele.isSelected && !main.isSelected && !depth.isSelected, "the telephoto chosen: lit \(tele.isSelected), depth \(depth.isSelected)")
+        XCTAssertTrue(tele.isSelected && !main.isSelected && depth.isSelected, "the telephoto chosen: lit \(tele.isSelected), depth \(depth.isSelected)")
         keep(app, "the telephoto chosen")
         app.buttons["camera.shutter"].tap()
         XCTAssertTrue(app.buttons["photo.last"].waitForExistence(timeout: 30), "no photo came")
+        // The LiDAR sees too little of the ultra wide's picture: Depth is out with it, and lit brings the main lens back.
+        app.buttons["photo.lens.ultraWide"].tap()
+        XCTAssertTrue(!depth.isSelected, "Depth is lit with the ultra wide")
         depth.tap()
         XCTAssertTrue(main.isSelected && depth.isSelected, "Depth did not bring the main lens back")
         app.buttons["camera.close"].tap()
@@ -84,6 +87,36 @@ final class LibraryCrawl: XCTestCase {
         let shot = app.buttons.matching(identifier: "library.shot").firstMatch
         XCTAssertTrue(shot.waitForExistence(timeout: 15), "the library lists nothing")
         XCTAssertTrue(shot.label.contains("telephoto"), "the newest is “\(shot.label)”")
+    }
+
+    /// A burst by the telephoto: the lens chosen keeps the burst, and its merge is in the library.
+    @MainActor
+    func testABurstIsTakenWithTheLensChosen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let series = app.buttons["photo.series"], tele = app.buttons["photo.lens.telephoto"]
+        XCTAssertTrue(series.waitForExistence(timeout: 15), "no series chip")
+        series.tap()
+        let burst = app.buttons["photo.burst"]
+        XCTAssertTrue(burst.waitForExistence(timeout: 5), "no Burst")
+        if burst.isSelected { series.tap() } else { burst.tap() }
+        tele.tap()
+        XCTAssertTrue(tele.isSelected && series.isSelected, "the telephoto lit \(tele.isSelected), the burst \(series.isSelected)")
+        app.buttons["camera.shutter"].tap()
+        let last = app.buttons["photo.last"]
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "no burst came")
+        let end = Date().addingTimeInterval(120)
+        while Date() < end, last.label != "Open the merged photo" { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertEqual(last.label, "Open the merged photo", "the burst did not merge")
+        // As it was, for the next.
+        series.tap()
+        if burst.waitForExistence(timeout: 5), burst.isSelected { burst.tap() }
+        app.buttons["camera.close"].tap()
     }
 
     @MainActor
