@@ -93,8 +93,8 @@ struct CameraSettingsView: View {
         Section {
             Toggle("Camera Control", isOn: $hardwareButton)
                 .identified("camera.hardwareButton")
-        } footer: {
-            Text("The button on the phone's side sets exposure and focus; pressed, it is the shutter, as the volume buttons are. Changed, it counts from the next time the camera opens.")
+            Hint("The button on the phone’s side sets exposure and focus; pressed, it is the shutter.",
+                 more: "The volume buttons are the shutter too. A change here counts from the next time the camera opens.")
         }
     }
 

@@ -320,8 +320,25 @@ struct MergePhotosView: View {
     /// A panorama's own choices.
     private var panoramaOptions: some View {
         Section {
-            // Folded behind one row, which says what is lit, as the camera's panorama has its own (docs/UX-REVIEW.md).
-            DisclosureGroup(isExpanded: $optionsOpen) {
+            // Folded behind one row, which says what is lit, as the camera's panorama has its own (docs/UX-REVIEW.md). A button and
+            // not a DisclosureGroup, which a tap on its words did not open (the walk, 2026-12-25).
+            Button { withAnimation { optionsOpen.toggle() } } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Options").foregroundStyle(Color.fg)
+                        if !optionsOpen { Text(lit).font(.footnote).foregroundStyle(Color.fg2) }
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.fg2)
+                        .rotationEffect(.degrees(optionsOpen ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Options, " + lit)
+            .accessibilityValue(optionsOpen ? "Open" : "Folded")
+            .identified("merge.options")
+            if optionsOpen {
                 Picker("Projection", selection: $model.projection) {
                     Text("Automatic").tag(Projection?.none)
                     ForEach(Projection.allCases, id: \.self) { Text($0.title).tag(Projection?.some($0)) }
@@ -330,13 +347,7 @@ struct MergePhotosView: View {
                 option("Ignore each photo's rotation", "For photos taken straight up or down.", $model.ignoreRotation, id: "merge.ignoreRotation")
                 option("Smooth tones", "Evens out the light where the photos meet.", $model.smoothTones, id: "merge.smoothTones")
                 option("Cut around moving things", "Nobody who walked by shows twice.", $model.cutSeams, id: "merge.cutSeams")
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Options").foregroundStyle(Color.fg)
-                    if !optionsOpen { Text(lit).font(.footnote).foregroundStyle(Color.fg2) }
-                }
             }
-            .identified("merge.options")
         }
         .disabled(model.merging != nil)
     }
