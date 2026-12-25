@@ -81,8 +81,9 @@ struct PhotosPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Develop your photos: open one from your library or from Files and edit it. The edit is kept as you work, and saved into the photo in Photos when you choose; the original is never lost.")
-                    .font(.subheadline).foregroundStyle(Color.fg2)
+                Hint("Open a photo from your library or Files to edit it.",
+                     more: "The edit is kept as you work, and saved into the photo in Photos when you choose; the original is never lost.",
+                     font: .subheadline)
                 // Two ways in, side by side (the owner, 2026-12-08): the library, and the file system, where a
                 // RAW from another camera usually is.
                 HStack(spacing: 8) {

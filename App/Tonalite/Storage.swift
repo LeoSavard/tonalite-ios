@@ -194,7 +194,7 @@ final class Storage: @unchecked Sendable {
     /// Where things go, in a sentence (Settings → Library, Takes).
     var sentence: String {
         if let drive = driveFolder { return "New takes, videos, pictures and exports go to the folder \(drive.lastPathComponent)." }
-        if hasDrive { return "The chosen folder isn't there (the drive unplugged?): new files go to this iPhone until it is back." }
+        if hasDrive { return "The chosen folder isn't there (drive unplugged?): new files go to this iPhone meanwhile." }
         return "New takes, videos, pictures and exports go to this iPhone."
     }
 }

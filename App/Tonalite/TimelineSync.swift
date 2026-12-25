@@ -389,7 +389,7 @@ final class TimelineSync {
             if library.pictures[o.key] != nil {
                 out.append((library.pictureNames[o.key] ?? "A picture", "On this iPhone: it sends it on its own when your network rules allow."))
             } else {
-                out.append((o.from?.name ?? "A picture", "On \(o.from?.device ?? "another device"): open Tonalité there. It sends the picture on its own when its network rules allow."))
+                out.append((o.from?.name ?? "A picture", "On \(o.from?.device ?? "another device"): open Tonalité there, and it sends the picture when its network rules allow."))
             }
         }
         for (key, from) in p.items.filter({ $0.kind == .video }).map({ ($0.key, $0.from) }) + p.sounds.map({ ($0.key, $0.from) })
@@ -400,12 +400,12 @@ final class TimelineSync {
             if let url = library.clips[key], !ServerClips.isServer(key) {
                 let name = library.clip(key)?.name ?? url.lastPathComponent
                 if TimelineOnServer.take(of: url) != nil {
-                    out.append((name, "On this iPhone: it sends the take on its own when your network rules allow (Takes, Send, to send it now)."))
+                    out.append((name, "On this iPhone: it goes when your network rules allow, or now from Takes."))
                 } else {
-                    out.append((name, "On this iPhone, from Photos or Files: it sends it on its own when your network rules allow."))
+                    out.append((name, "On this iPhone, from Photos or Files: it goes when your network rules allow."))
                 }
             } else if let from {
-                out.append((from.name, "On \(from.device): open Tonalité there. It sends the clip on its own when its network rules allow (Takes, Send, to send it now)."))
+                out.append((from.name, "On \(from.device): open Tonalité there; the clip goes by its network rules, or from Takes."))
             } else {
                 out.append(("A clip", "On another device: open Tonalité there to send it."))
             }

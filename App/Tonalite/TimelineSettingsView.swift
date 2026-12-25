@@ -99,7 +99,7 @@ struct TimelineSettingsView: View {
         } header: {
             Text("Frame")
         } footer: {
-            Text("\(project.width) × \(project.height), \(project.ratioLabel), \(project.fps.formatted()) frames a second. Open gate is the camera's own frame, \(Project.cameraFrame.width) × \(Project.cameraFrame.height).")
+            Text("\(project.width) × \(project.height), \(project.ratioLabel), \(project.fps.formatted()) frames a second. Open gate: the camera's own frame, \(Project.cameraFrame.width) × \(Project.cameraFrame.height).")
         }
     }
 
@@ -160,7 +160,14 @@ struct TimelineSettingsView: View {
             if project.encoding.video.bits == 8 && project.encoding.colour.isHDR {
                 Text("H.264 is 8-bit: with it, choose Rec. 709. The export will refuse until then.").foregroundStyle(.red)
             } else {
-                Text("The storyline is composed and the export tagged in this colour; a grade renders for its headroom (1000 cd/m² in HLG and PQ). The camera's own takes are HLG. ProRes keeps its own rate." + (project.encoding.colour.isHDR ? " SDR clips (A/B) changes only what is SDR: an SDR video, a photo without an HDR gain map (a screenshot, another camera's JPEG) and titles. HDR clips and HDR photos look the same in both. A puts SDR white at reference white and its middle tones a little darker; B keeps its middle tones as an SDR screen shows them. Compare them on a title or a screenshot, and say which you keep." : ""))
+                VStack(alignment: .leading, spacing: 6) {
+                    Hint("The timeline is made and exported in this colour. The camera's takes are HLG.",
+                         more: "A grade renders for its headroom: 1000 cd/m² in HLG and PQ. ProRes keeps its own rate.")
+                    if project.encoding.colour.isHDR {
+                        Hint("A and B change only SDR clips, photos and titles: say which you keep.",
+                             more: "HDR clips and photos look the same in both. A puts SDR white at reference white, its middle tones a little darker; B keeps its middle tones as an SDR screen shows them. Compare them on a title or a screenshot.")
+                    }
+                }
             }
         }
     }

@@ -63,7 +63,8 @@ struct VirtualCopies: View {
                         .identified("copy.remove")
                     }
                 }
-                Caption(text: "Removing a copy takes its edit off this iPhone. A copy leaves through Export, as a photo of its own: Photos keeps one edit in the original, the photo's own.")
+                Hint("Removing a copy takes its edit off this iPhone.",
+                     more: "A copy leaves through Export, as a photo of its own: Photos keeps one edit in the original, the photo's own.")
             }
         }
     }

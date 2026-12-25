@@ -346,7 +346,7 @@ struct ClipEditorView: View {
                 } label: { Text("Grade").fixedSize().padding(.horizontal, 12) }
                 .buttonStyle(ControlButtonStyle(tone: .primary))
                 .accessibilityHint(serverClips.still(key) != nil
-                                   ? "Opens the still your server keeps of this clip in the photo editor; the clip takes its edit"
+                                   ? "Opens your server’s still of it in the photo editor; the clip takes its edit"
                                    : "Opens the frame under the playhead in the photo editor; the clip takes its edit")
                 .identified("clip.grade")
                 Spacer()
@@ -359,10 +359,10 @@ struct ClipEditorView: View {
                 }
             }
             Text(serverClips.still(key) != nil
-                 ? "Graded on a still your server keeps of this clip: Grade opens that still in the photo editor, and whatever is done to it there grades every frame of the clip."
+                 ? "Grade opens your server’s still of this clip; its edit grades every frame."
                  : model.edit.gradeFrom == ServerClipDocument.ownGrade
-                 ? "Graded on your server. Grade opens the frame under the playhead in the photo editor with that grade, to go on from."
-                 : "The frame under the playhead opens in the photo editor: whatever is done to it there grades every frame of the clip.")
+                 ? "Graded on your server. Grade goes on from there, on the frame shown."
+                 : "Grade opens this frame in the photo editor; its edit grades every frame.")
                 .font(.footnote).foregroundStyle(Color.fg2)
         }
     }
@@ -384,7 +384,7 @@ struct ClipEditorView: View {
             case nil:
                 Text("This edit is kept on your server.").font(.footnote).foregroundStyle(Color.fg2).identified("clip.server.saved")
             }
-            Text("This is your server’s clip, shown by a preview of it. A timeline on this iPhone cuts and exports the preview, not the original.")
+            Text("A preview of your server’s clip: exports from this iPhone use it, not the original.")
                 .font(.footnote).foregroundStyle(Color.fg2)
             let kept = serverClips.kept(key)
             if !kept.isEmpty {
@@ -443,13 +443,13 @@ struct ClipEditorView: View {
                         Text(job.line).font(.footnote).foregroundStyle(Color.danger).identified("clip.server.failed")
                     }
                 }
-                Text(notYet ?? "\(on.file) of \(on.take), rendered on your server through this edit; the film comes back into Exports.")
+                Text(notYet ?? "\(on.file) of \(on.take), rendered with this edit; the film comes back into Exports.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             } else if model.needsServerFilm {
-                Text("Your server has this take: develop it there first (Takes), and the film it makes can be rendered there.")
+                Text("Your server has this take: develop it there first, in Takes, to render it.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             } else {
-                Text("A film your server developed of a take it has can be rendered there (Settings → Your server).")
+                Text("Your server can render films it developed from its takes (Settings → Your server).")
                     .font(.footnote).foregroundStyle(Color.fg2)
             }
         }
@@ -457,7 +457,10 @@ struct ClipEditorView: View {
 
     private var steady: some View {
         VStack(alignment: .leading, spacing: 8) {
-            heading("Steadying")
+            HStack(spacing: 4) {
+                heading("Steadying")
+                InfoButton(term: "steadying", label: "Steadying")
+            }
             Toggle("Steady the picture", isOn: Binding(get: { model.edit.steady != nil || model.measuring != nil },
                                                        set: { model.setSteady($0) }))
                 .identified("clip.steady")
@@ -466,17 +469,17 @@ struct ClipEditorView: View {
                     .identified("clip.steady.progress")
             } else if let s = model.edit.steady {
                 Text(s.byMotion
-                     ? String(format: "Steadied by the phone's motion, recorded with the take: each frame turned back onto a smooth path, its roll included, the picture enlarged by %.0f %% so that its edges don't show.",
+                     ? String(format: "Steadied by the phone's motion, the picture enlarged by %.0f %%.",
                               (s.zoom - 1) * 100)
-                     : String(format: "Steadied by the picture: each frame shifted against the shake, the picture enlarged by %.0f %% so that its edges don't show.",
+                     : String(format: "Steadied by the picture, which is enlarged by %.0f %%.",
                               (s.zoom - 1) * 100))
                     .font(.footnote).foregroundStyle(Color.fg2)
                     .identified("clip.steady.how")
             } else if model.hasMotion {
-                Text("This take has the phone's motion beside it: each frame is turned back onto a smooth path, turns and roll included. The picture is enlarged a little.")
+                Text("Uses the phone's motion, recorded with the take. The picture is enlarged a little.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             } else {
-                Text("Measures how the picture shakes from frame to frame and shifts each frame along a smooth path. The picture is enlarged a little; turns of the camera are not undone.")
+                Text("Measures the shake from the picture, enlarged a little. The camera’s turns stay.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             }
         }

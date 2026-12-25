@@ -458,8 +458,8 @@ struct TakesView: View {
                 ServerSection(sendAll: sendAll)
                 Section {
                     if model.takes.isEmpty {
-                        Text("No takes yet. The camera button on Recent records one; takes are kept here and in the Files app (On My iPhone, Tonalité, Takes).")
-                            .foregroundStyle(Color.fg2)
+                        Hint("No takes yet: record one with the camera button.",
+                             more: "Takes are kept here and in the Files app: On My iPhone, Tonalité, Takes.", font: .body)
                     }
                     ForEach(model.takes) { take in
                         NavigationLink { TakeView(take: take) } label: { TakeRow(take: take) }
@@ -512,7 +512,7 @@ private struct ServerSection: View {
         Section {
             switch server.state {
             case .notPaired:
-                Text("Pair your own Tonalité server in Settings → Your server to send takes to its videos folder. Nothing is sent until you do, and ask.")
+                Text("Pair your server in Settings → Your server to send takes. Nothing goes before you ask.")
                     .foregroundStyle(Color.fg2)
             case .checking:
                 Text("Asking your server what it takes…").foregroundStyle(Color.fg2)
@@ -537,7 +537,7 @@ private struct ServerSection: View {
                         .identified("takes.room")
                 }
             case .ready:
-                Text("Your server doesn’t take footage: turn on its videos folder ([devices] videos) to send takes to it.")
+                Text("Your server doesn’t take footage: turn on its videos folder ([devices] videos).")
                     .foregroundStyle(Color.fg2)
             case .unreachable(let why):
                 Text("Your server can’t be reached: \(why)").foregroundStyle(Color.fg2)
@@ -548,9 +548,10 @@ private struct ServerSection: View {
             Text("Your server")
         } footer: {
             if case .ready(let c) = server.state, c.takesFootage {
-                Text((SendRules.saved.automatic
-                     ? "Takes go by themselves \(SendRules.saved.when.label) (Settings → Camera). Each goes into the server’s videos folder, by day, checked file by file against the phone’s."
-                     : "Each take goes into the server’s videos folder, by day, checked file by file against the phone’s. A send you start goes on when you leave the app, while iOS allows; one that stops goes on from where it was.")
+                Hint(SendRules.saved.automatic
+                     ? "Takes go by themselves \(SendRules.saved.when.label) (Settings → Camera)."
+                     : "Takes go when you send them, and outside the app while iOS allows.",
+                     more: "Each goes into the server’s videos folder, by day, checked file by file against the phone’s. A send that stops goes on from where it was."
                      + (c.footage?.space.map { $0.quota > 0 ? " The room is the server’s allowance for phone footage, less what the phones’ takes hold." : " The room is the server’s disk, less what it keeps in reserve." } ?? ""))
             }
         }
@@ -640,7 +641,7 @@ struct TakeView: View {
                 } header: {
                     Text("Files")
                 } footer: {
-                    Text("What goes to your server: the mosaic, its description and what was recorded beside it. A developed movie stays on the phone.")
+                    Text("Your server gets the mosaic and what was recorded with it, not the developed movie.")
                 }
                 Section {
                     if case .ready(let c) = server.state, c.takesFootage, !model.sending, model.standing(take) != "Phone and server", model.standing(take) != "Server" {
@@ -664,7 +665,7 @@ struct TakeView: View {
                         .identified("take.delete")
                 } footer: {
                     Text(model.canFree(take)
-                         ? "Free up space: your server has this take, checked file by file; the phone’s copies of what it has go, the take and what was developed stay."
+                         ? "Free up space removes the files your server has; what was developed stays."
                          : "Free up space comes once your server has the take, checked file by file.")
                 }
             }

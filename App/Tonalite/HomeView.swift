@@ -52,9 +52,9 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     zone(.photos, title: "Photos", systemImage: "photo",
-                         text: "Develop a photo: a RAW or any other from your library or Files, edited and saved back into Photos; the original is never lost. Photos taken before can be merged into a panorama.")
+                         text: "Edit RAWs and photos, or merge several into one. The original is never lost.")
                     zone(.videos, title: "Videos", systemImage: "film",
-                         text: "Develop the camera's takes into films, then cut them into timelines: each clip graded with the photo editor, its sound and steadying set, and the timeline exported.")
+                         text: "Develop the camera's takes into films, grade and cut them, and export the timeline.")
                 }
                 .padding(16)
                 .padding(.bottom, 76)

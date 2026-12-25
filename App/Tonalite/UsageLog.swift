@@ -273,8 +273,11 @@ struct UsageSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Usage recording").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
-            Text("Writes down where your fingers go, what they touch and each step of an edit, to study how the app is used. It stays on this iPhone until you share it. Names of files may be in it; what you type is not.")
-                .font(.subheadline).foregroundStyle(Color.fg2)
+            Group {
+                Text("Records your touches and each step of an edit, to study the app.")
+                Text("Kept on this iPhone until you share it. May name files, never what you type.")
+            }
+            .font(.subheadline).foregroundStyle(Color.fg2)
             Toggle("Record how I use the app", isOn: $usage.on)
                 .font(.subheadline).foregroundStyle(Color.fg)
                 .padding(.horizontal, 12).frame(minHeight: 56)

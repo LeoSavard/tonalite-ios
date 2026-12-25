@@ -25,8 +25,9 @@ struct VideosPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Develop your takes: the camera keeps each take as it was recorded, and Takes develops it into a film. Then cut films and other videos into a timeline, and edit each clip on its own: its grade, sound and steadying apply wherever it is used.")
-                    .font(.subheadline).foregroundStyle(Color.fg2)
+                Hint("Develop your takes into films, then cut films and videos into a timeline.",
+                     more: "The camera keeps each take as it was recorded, and Takes develops it into a film. A clip's own grade, sound and steadying apply wherever it is used.",
+                     font: .subheadline)
                 HStack(spacing: 8) {
                     NavigationLink(value: HomePage.takes) { buttonLabel("Takes", systemImage: "film.stack", filled: true) }
                         .buttonStyle(.plain)
@@ -48,7 +49,7 @@ struct VideosPage: View {
                     .identified("videos.server")
                     .padding(.top, 8)
                 } else if server.videoLibraryNeedsGrant {
-                    Text("Your server has videos to edit from here: turn Library on for this iPhone in the server’s Settings → Devices.")
+                    Text("To edit your server’s videos here, turn on Library in the server’s Settings → Devices.")
                         .font(.footnote).foregroundStyle(Color.fg2)
                         .padding(.top, 8)
                         .identified("videos.server.grant")
@@ -172,7 +173,7 @@ struct VideosPage: View {
                     .padding(.bottom, 8)
             }
             if library.footage.isEmpty {
-                Text(library.scanning ? "Looking for clips…" : "No clips yet: record a take with the camera and develop it in Takes, or bring a video in from Photos or Files.")
+                Text(library.scanning ? "Looking for clips…" : "No clips yet: develop a take, or bring in a video from Photos or Files.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             } else {
                 ScrollView(.horizontal) {

@@ -118,15 +118,14 @@ struct ExportSheet: View {
         group("Colour") {
             row("Colour", ExportSettings.Space.allCases, label: { [.srgb: "sRGB", .displayP3: "Display P3", .rec2020: "Rec.2020"][$0]! }, \.colorSpace)
             if settings.colorSpace == .rec2020 {
-                Text("The widest of the three, for further editing or print. No screen shows all of it, and it shows its full range only where the file is opened colour-managed; a 16-bit TIFF keeps the most.")
-                    .font(.caption).foregroundStyle(Color.fg2)
+                Caption(text: "Widest: for print or further editing. Best in a 16-bit TIFF.", term: "colour-space", about: "Rec.2020", font: .caption)
             }
         }
         group("Save to") {
             ChoiceRow(name: "Save to", all: Destination.allCases, chosen: destination, label: { $0 == .photos ? "Photos" : "Share" }) { destination = $0 }
             Text(destination == .photos
                  ? "Added to your Photos library as a photo of its own, beside the original."
-                 : "The share sheet opens as soon as it’s ready: Save to Files, AirDrop, Mail or another app.")
+                 : "The share sheet opens when it’s ready: Files, AirDrop, Mail or another app.")
                 .font(.caption).foregroundStyle(Color.fg2)
         }
         if case .failed(let error) = phase {
@@ -144,16 +143,16 @@ struct ExportSheet: View {
     @ViewBuilder private var inPhotos: some View {
         if let copy = model.copy {
             group("A virtual copy") {
-                Text("“\(copy.name)” is a virtual copy: Photos keeps one edit in the original, the photo’s own, so a copy leaves through Export above, as a photo of its own.")
-                    .font(.caption).foregroundStyle(Color.fg2)
+                Hint("“\(copy.name)” is a virtual copy: Export above makes it a photo of its own.",
+                     more: "Photos keeps one edit in the original, and that is the photo’s own.", font: .caption)
             }
             .padding(.top, 12)
         } else if model.inLibrary {
             libraryPhoto
         } else {
             group("A shared photo") {
-                Text("This photo came from another app, so it isn’t in your Photos library: its edit is kept in Tonalité, and shared again it continues. Export makes the photo of it.")
-                    .font(.caption).foregroundStyle(Color.fg2)
+                Hint("This photo came from another app: Export makes a photo of it.",
+                     more: "It isn’t in your Photos library, so its edit is kept in Tonalité. Share the photo here again to go on with it.", font: .caption)
             }
             .padding(.top, 12)
         }
@@ -161,8 +160,8 @@ struct ExportSheet: View {
 
     private var libraryPhoto: some View {
         group("The original in Photos") {
-            Text("Instead of a new photo, the edit can go into the original itself: Photos shows it everywhere and keeps the original. Reverting in Photos takes it back out.")
-                .font(.caption).foregroundStyle(Color.fg2)
+            Hint("Or save the edit into the original itself: Photos keeps the original too.",
+                 more: "Photos then shows the edit everywhere. Reverting in Photos takes it back out.", font: .caption)
             Wrap {
                 Button("Save the edit into the original") {
                     model.save()
