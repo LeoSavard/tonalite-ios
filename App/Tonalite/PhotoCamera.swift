@@ -294,7 +294,7 @@ final class PhotoModel {
             return
         }
         if let series {
-            takeSeries(series, depth: depth)
+            takeSeries(series, depth: depth, lens: lens)
             return
         }
         guard state == .ready else { return }
@@ -334,7 +334,7 @@ final class PhotoModel {
     /// A bracket or a burst (Still's Bracketing): the main camera's frames into one folder, then their merge beside
     /// them, which the thumbnail opens. Should the merge fail, the frames stay, to be merged again. `depth`: the
     /// simulator's stand-in gives it too (the camera was opened with it, or without).
-    private func takeSeries(_ kind: Shot.Series, depth: Bool) {
+    private func takeSeries(_ kind: Shot.Series, depth: Bool, lens: CaptureCamera) {
         guard state == .ready, merging == nil else { return }
         state = .taking
         problem = nil
@@ -343,7 +343,7 @@ final class PhotoModel {
         let folder = Self.newFolder(date, kind: kind.rawValue)
         let progress = Self.seriesProgress(self)
         #if targetEnvironment(simulator)
-        let work: @Sendable () throws -> Shot = { try TestChart.series(kind, into: folder, date: date, depth: depth, progress: progress) }
+        let work: @Sendable () throws -> Shot = { try TestChart.series(kind, into: folder, date: date, depth: depth, lens: lens.rawValue, progress: progress) }
         #else
         guard let cam = camera else {
             (state, seriesOf) = (.ready, 0)
@@ -637,12 +637,13 @@ struct PhotoModeView: View {
     /// or a burst the main camera alone (its frames at their full size and rate, whichever way this phone gives depth),
     /// and the depth after them if Depth is lit; else as Three cameras and Depth say.
     private var opened: String {
-        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(depth)" : "\(threeCameras) \(depth) \(lens.rawValue)"
+        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(depth) \(lens.rawValue)" : "\(threeCameras) \(depth) \(lens.rawValue)"
     }
 
     @AppStorage(PhotoOptions.lensKey) private var photoLens = CaptureCamera.main.rawValue
-    /// The lens a photo is taken with: the one chosen, but the main one for a series and with Three cameras.
-    private var lens: CaptureCamera { series == nil && !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
+    /// The lens a photo, a bracket or a burst is taken with: the one chosen, but the main one with Three cameras (which a
+    /// series puts out).
+    private var lens: CaptureCamera { series != nil || !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
 
     var body: some View {
         ZStack {
@@ -988,12 +989,11 @@ struct PhotoModeView: View {
     }
 
     /// A photo's lens, on the foot of the picture as Apple's camera has it (the owner, 2026-12-24: "I don't see a way to
-    /// change which camera takes the capture in the standard capture mode"). Not with Three cameras, which are all of them;
-    /// a bracket or a burst is the main lens's, and another chosen beside one is a single photo with it.
+    /// change which camera takes the capture in the standard capture mode"), a bracket's and a burst's too. Not with Three
+    /// cameras, which are all of them.
     private var photoLenses: some View {
         lensRow(lens.rawValue, tone: .overPhoto, id: "photo.lens") { chosen in
             photoLens = chosen.rawValue
-            if chosen != .main { seriesChoice = "" }
         }
         .disabled(model.state != .ready)
     }

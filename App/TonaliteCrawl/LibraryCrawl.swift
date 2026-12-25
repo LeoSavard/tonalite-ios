@@ -83,6 +83,36 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertTrue(shot.label.contains("telephoto"), "the newest is “\(shot.label)”")
     }
 
+    /// A burst by the telephoto: the lens chosen keeps the burst, and its merge is in the library.
+    @MainActor
+    func testABurstIsTakenWithTheLensChosen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let series = app.buttons["photo.series"], tele = app.buttons["photo.lens.telephoto"]
+        XCTAssertTrue(series.waitForExistence(timeout: 15), "no series chip")
+        series.tap()
+        let burst = app.buttons["photo.burst"]
+        XCTAssertTrue(burst.waitForExistence(timeout: 5), "no Burst")
+        if burst.isSelected { series.tap() } else { burst.tap() }
+        tele.tap()
+        XCTAssertTrue(tele.isSelected && series.isSelected, "the telephoto lit \(tele.isSelected), the burst \(series.isSelected)")
+        app.buttons["camera.shutter"].tap()
+        let last = app.buttons["photo.last"]
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "no burst came")
+        let end = Date().addingTimeInterval(120)
+        while Date() < end, last.label != "Open the merged photo" { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertEqual(last.label, "Open the merged photo", "the burst did not merge")
+        // As it was, for the next.
+        series.tap()
+        if burst.waitForExistence(timeout: 5), burst.isSelected { burst.tap() }
+        app.buttons["camera.close"].tap()
+    }
+
     @MainActor
     private func openAndBack(_ app: XCUIApplication, _ shot: XCUIElement) throws {
         shot.tap()

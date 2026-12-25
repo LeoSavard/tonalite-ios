@@ -88,7 +88,7 @@ struct ExposureControls: View {
                         open = nil
                     }
                     Text("HDR: a few photos, some brighter and some darker, merged into one. "
-                         + "Burst: \(Bracketing.burstFrames) photos merged for less grain. The main camera alone.")
+                         + "Burst: \(Bracketing.burstFrames) photos merged for less grain. One lens at a time.")
                         .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
