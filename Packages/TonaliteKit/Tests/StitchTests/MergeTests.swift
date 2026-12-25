@@ -20,7 +20,7 @@ private func luminance(_ url: URL, _ x: Int, _ y: Int, stops: Float) throws -> D
     return 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2]
 }
 
-private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
+func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     let c = TestWorld.colour(d)
     return 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2
 }
@@ -65,9 +65,8 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     let (a, b) = p.falloff["main"] ?? (0, 0)
     #expect(abs(exp(a + b) - 0.7) < 0.06, "the corners' fall-off \(exp(a + b))")
 
-    // The picture: the world's brightness (0.8 of it), where the frames overlap too, at the frames' own exposure (the
-    // merge is written to open at the editor's, `Merge.editorExposure`).
-    let frameStops = try MosaicDNG.read(dir.appendingPathComponent(pano.frames[0].file)).baselineExposure
+    // The picture: the world's brightness (0.8 of it), where the frames overlap too, as the frames open by
+    // themselves.
     // The merge then adjusts the frames together (`Adjust`): the same here, for the same picture.
     Adjust.run(&frames, root: report.root, said: said)
     let plan = Plan.covering(frames, projection: Merge.panoramaShape(frames).0, middle: Merge.panoramaShape(frames).1, focal: frames[0].camera.focal)
@@ -76,7 +75,7 @@ private func worldLuminance(_ d: (Double, Double, Double)) -> Double {
     for y in stride(from: plan.height / 4, to: plan.height * 3 / 4, by: 7) {
         for x in stride(from: 10, to: plan.width - 10, by: 13) {
             guard let d = plan.direction(x, y) else { continue }
-            let seen = try luminance(out.url, x, y, stops: out.result.baselineExposure - Merge.editorExposure + frameStops)
+            let seen = try luminance(out.url, x, y, stops: out.result.baselineExposure)
             guard seen > 0 else { continue }
             errors.append(abs(seen - 0.8 * worldLuminance(d)) / max(0.05, 0.8 * worldLuminance(d)))
         }

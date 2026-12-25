@@ -231,8 +231,8 @@ A bracket or a burst of photo mode's taken with depth: the depth map too, as the
 the reference's units, its white at 1. The file holds them over a headroom (1 while the merge's brightest value is
 within 85 % of the reference's white, else what puts it there) and states `BaselineExposure` =
 log₂(the reference's decoded white × the headroom). The editor's decode multiplies by 2 to that: the merge's values
-come back times the reference's own white, as the reference's do. For a camera's RAW that is the stand-in, 1.15,
-plus the headroom's stops, which is `Merge.editorExposure`'s rule; for photos already rendered, the headroom's
+come back times the reference's own white, as the reference's do. For the phone's own frames that is
+the gain the reference states, for another camera's RAW the stand-in, 1.15, plus the headroom's stops; for photos already rendered, the headroom's
 alone. The test bracket, opened through the editor's decode beside its middle frame: 0.08 % apart (median) where
 that frame is well exposed.
 
