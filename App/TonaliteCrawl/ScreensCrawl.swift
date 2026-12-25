@@ -402,6 +402,16 @@ final class ScreensCrawl: XCTestCase {
         s.pause(0.6)
         XCTAssertEqual(s.clock()?.at ?? -1, at, accuracy: 0.011, "the playhead moves after Pause")
         s.tap("video.split")
+        // Stopped by chance within a frame of where two clips meet, there is nothing to cut, and the page says so (2026-12-25,
+        // on a busy Mac): played a little farther, then cut.
+        if app.alerts["Can’t do that"].waitForExistence(timeout: 2) {
+            app.alerts.buttons["OK"].firstMatch.tap()
+            s.tap("video.play")
+            s.pause(0.4)
+            s.tap("video.play")
+            s.pause(0.5)
+            s.tap("video.split")
+        }
         XCTAssertTrue(app.buttons["video.item.3"].waitForExistence(timeout: 5), "the cut made no fourth clip")
         XCTAssertTrue(undo.isEnabled, "Undo is off after a cut")
         undo.tap()
