@@ -320,12 +320,28 @@ public enum Bracket {
         var accum: HDR.Accum?
         var anchor: HDR.Anchor?
         var fits = [(fromRef: Homography, moves: HDR.Moves?)](repeating: (.identity, nil), count: n)
+        // The phone's own frames: the sensor's noise, one law for every ISO, from all their sensels. Measured on each
+        // demosaicked picture alone it came out a third short, and five times in a bracket's darkest frame, most of which
+        // is black: a fifth of the first real bracket was dropped as ghosts for being noisier than that. The phone's
+        // camera also averages its frames over time while it is still, so two of them differ the less the closer they were
+        // taken: what a pair differs by is no measure of it either.
+        var law: (gain: Double, read: Double)?, isos = [Double](repeating: 100, count: n)
+        let fromSensels = finish != nil && reduce == 1 && photos.allSatisfy { $0.mosaic != nil }
+        if fromSensels {
+            law = Mosaic.noise(try sequence.map { i in
+                let m = try photos[i].mosaic!()
+                isos[i] = m.iso
+                return (m.iso, m.plain())
+            })
+        }
         for (k, i) in sequence.enumerated() {
             progress("Merging", Double(k) / Double(n))
             let picture = try photos[i].decoded(longEdge: edges[i])
             if accum == nil { accum = HDR.Accum(w: picture.w, h: picture.h) }
-            // One exposure and one ISO: a burst's frames share the noise measured on its reference.
-            plan[i].noise = burst && k > 0 ? plan[reference].noise : picture.noise(unit: photos[i].unit)
+            // The phone's own by the sensor's law. Others by their picture; one exposure and one ISO: a burst's frames
+            // share the noise measured on its reference.
+            plan[i].noise = law.map { ($0.gain * isos[i], $0.read * isos[i] * isos[i]) }
+                ?? (burst && k > 0 ? plan[reference].noise : picture.noise(unit: photos[i].unit))
             // Proxy → full: the homography carried to each frame's own pixels.
             let fromRef = plan[i].h.carried(from: Double(accum!.w) / Double(pw), to: Double(picture.w) / Double(plan[i].proxyWidth))
             let frame = HDR.Frame(picture: picture, unit: photos[i].unit, nearWhite: plan[i].nearWhite,
@@ -339,8 +355,10 @@ public enum Bracket {
                 let moves = HDR.moves(frame, anchor: anchor!)
                 fits[i].moves = moves
                 let l = moves.lengths
-                notes.append(photos[i].name + String(format: ": moved %.2f px beside it, %.2f at most", l.middle, l.most))
+                let before = (accum!.measured, accum!.dropped)
                 accum!.add(frame, anchor: &anchor!, moves: moves)
+                notes.append(photos[i].name + String(format: ": moved %.2f px beside it, %.2f at most; %.1f %% dropped", l.middle, l.most,
+                                                     100 * Double(accum!.dropped - before.1) / Double(max(accum!.measured - before.0, 1))))
                 anchor!.measures(frame)
             }
         }
@@ -352,9 +370,9 @@ public enum Bracket {
         if finish != nil {
             own = accum.halves()
             accum = HDR.Accum(w: 0, h: 0)
-            if reduce == 1, photos.allSatisfy({ $0.mosaic != nil }) {
+            if fromSensels {
                 let mosaics = try sequence.map { try photos[$0].mosaic!() }
-                let law = Mosaic.noise(mosaics.map { ($0.iso, $0.plain()) }) ?? (HDR.standInNoise.gain / 100, HDR.standInNoise.read / 10_000)
+                let law = law ?? (HDR.standInNoise.gain / 100, HDR.standInNoise.read / 10_000)
                 notes.append(String(format: "the sensor's noise at ISO %.0f, its white at 1: %.3g v + %.3g", mosaics[0].iso,
                                     law.gain * mosaics[0].iso, law.read * mosaics[0].iso * mosaics[0].iso))
                 var refine = Refine(w: w, h: h, picture: own, frames: zip(sequence, mosaics).map { i, m in

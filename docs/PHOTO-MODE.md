@@ -310,7 +310,8 @@ two brighter.**
 
 **A burst: eight frames in a row, the last five brighter where there is room.**
 
-- Eight frames have one frame's noise over √8: a stop and a half less. Sixteen would gain half a stop more for
+- Eight frames have one frame's noise over √8 where each has its own: a stop and a half less. From a phone at rest they do
+  not: the camera has averaged them over time already, and the merge takes off less (docs/MERGES.md, "From the sensels"). Sixteen would gain half a stop more for
   twice the time, the files and the merge.
 - Where the brightest thousandth leaves room under 0.65 of the sensor's white, and a pixel of a held phone's shake (1/60 s)
   allows a longer shutter, five of the eight get up to that much more light, a stop at least, by the shutter alone: a third

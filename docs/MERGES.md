@@ -181,7 +181,8 @@ reason: the editor opens it through Core Image, which would take the top tenth o
 3. **Its exposure step** measured (above), on the proxies.
 4. **One pass, the reference first**, then the darker frames, nearest first, then the brighter ones: each read at full
    size, one at a time, its noise measured (σ² = gain·v + read, `Develop`'s `NoiseEstimate` on the luminance of its
-   centre, three times that for a channel; the server's stand-in where no line fits), and added to the running sums:
+   centre, three times that for a channel; the server's stand-in where no line fits; the phone's own frames by the
+   sensor's noise, "From the sensels"), and added to the running sums:
    every reference pixel's sample of the frame, scaled into the reference's radiance, weighted by the inverse of its
    variance (Granados et al. 2010). A saturated sample weighs nothing.
 5. **Each frame placed beside its homography** (`HDR.moves`): on a grid of 64 pixels, the move of up to 4 pixels its
@@ -290,6 +291,26 @@ what each had to guess.
 from the mean of the two of its colour beside it. Texture only adds to that, so the noise is the highest straight line under
 the plainest tiles of every brightness; one line for all the frames, each at its ISO. On the owner's: σ² = 1.6 to
 2.9 × 10⁻⁶ v + 1.4 to 2.6 × 10⁻⁷ at ISO 80, white at 1: two levels of the 4,079 in the dark.
+
+It is what the first merge weighs the frames and finds ghosts by too, since 2026-12-25. Measured on each demosaicked
+picture it came out a third short at ISO 500, and five times short in a darkest frame that is mostly black. On the first
+real series taken by `Bracketing.Plan`:
+
+| Dropped as ghosts | By each picture's noise | By the sensor's |
+|---|---|---|
+| The bracket's frame at −2.3 EV | 39 % | 17 % |
+| Its frame at −5.9 EV | 86 % | 16 % |
+| The whole bracket | 20.1 % | 5.0 % |
+| Two bursts | 4.1 %, 10.6 % | 0.5 %, 3.6 % |
+
+Its darkest parts have a tenth less noise for it; made-up series where half of the picture moves come out the same within
+0.1 dB. Each frame's share is in the merge's notes.
+
+**The camera averages its frames over time already**, in the 'btp2' it gives, while the phone is still. In a burst from a
+phone at rest, two neighbouring frames share about 85 % of their noise's variance, two seven frames apart about a third,
+and a frame is that much cleaner than its light alone would have it. Eight such frames merged have about 0.85 of
+one frame's noise, not 1/√8; in a burst where the phone moved a little, 0.6 to 0.65. No choice of weights gives more: what
+the frames share is already averaged. The tests' made-up frames, whose noise is each its own, show neither this nor the ghosts above: judge both on real series.
 
 **How near the scene** (dB, more is nearer; made-up handheld frames of a real scene with that noise, half of the
 picture moving in a wind of a pixel or so in the last two):
