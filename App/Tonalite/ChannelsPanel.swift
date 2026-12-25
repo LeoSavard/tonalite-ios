@@ -28,6 +28,13 @@ struct ChannelsPanel: View {
                 Caption(text: channels.sentence.isEmpty ? "Every channel in its own place" : channels.sentence.joined(separator: ", "))
                     .accessibilityIdentifier("channels.sentence")
                 InfoButton(term: "channel-swap", label: "Channels")
+                Spacer(minLength: 8)
+                // The whole tool as it was before it was touched: the blocks, the stage and the background.
+                Button("Reset") { choose { $0 = Channels() } }
+                    .chip()
+                    .disabled(channels.isAtRest)
+                    .accessibilityLabel("Reset channels")
+                    .accessibilityIdentifier("channels.reset")
             }
             .padding(.vertical, 4)
             if model.knowsPhotosites {
