@@ -11,7 +11,7 @@ extension Bracket {
     /// Merges the bracket or burst in `folder` (Shot.swift's `series`) into a linear DNG at `url`, from the frames' own
     /// sensels. The reference is the shot's own frame, or the sharpest of those of its exposure that follow it at once;
     /// the merge is upright and opens as bright as it. `white`: what the editor's decode makes of a frame's white.
-    /// A series taken with depth gives its map to the merge.
+    /// A series taken with depth gives the merge a map: the LiDAR's and the hand's shake joined (DepthFusion.swift).
     /// `ingest`: the demosaic to use (the app's, on the GPU). `make`, `model` and `dateTime` are the DNG's. Throws
     /// `MosaicDNG.Failure` for a frame that is not one of the phone's own mosaics, before anything is written.
     public static func series(_ folder: URL, to url: URL, white: Float, budget: Int = 120_000_000,
@@ -36,12 +36,33 @@ extension Bracket {
         let raw = RawMosaic(width: like.width, height: like.height, data: [], black: [0, 0, 0, 0], white: like.white,
                             pattern: RawMosaic.bayerPattern(like.pattern), period: 2)
         let phase = try? Ingest.phase(width: raw.width, height: raw.height, pattern: raw.pattern, period: 2)
-        // The map is of the first frame's view. The reference, where it is another, is a tenth of a second on at most,
-        // and what is written begins a sensel or two in: both well under one of the map's own samples, 13 pixels wide.
-        let depth = shot.depth.flatMap { try? Data(contentsOf: folder.appendingPathComponent($0.file), options: .mappedIfSafe) }
-            .flatMap { DNGDepth($0) }.map { DepthMap(width: $0.width, height: $0.height, metres: $0.metres) }
         let finish = Finish(name: kind == .bracket ? "HDR" : "Burst", toRec2020: MosaicDNG.multiply(MosaicDNG.inverse(LinearDNGWriter.rec2020ToXYZ), like.cameraToXYZ),
-                            orientation: like.orientation, white: white, shown: phase.map { ($0.x, $0.y, $0.width, $0.height) }, depth: depth)
+                            orientation: like.orientation, white: white, shown: phase.map { ($0.x, $0.y, $0.width, $0.height) }, depth: shot.depth.map { d in { depth(d, in: folder, frames, reference: $0, progress: $1) } })
         return try merge(photos, to: url, budget: budget, finish: finish, make: make, model: model, dateTime: dateTime, progress: progress)
+    }
+
+    /// The series' depth for its merge, of `reference`'s view, upright: the LiDAR's map in the file `d` names, and what the
+    /// frames say of it. Without what places the lens, the LiDAR's as it is.
+    private static func depth(_ d: Shot.Depth, in folder: URL, _ frames: [Shot.Camera], reference: Int,
+                              progress: (String, Double) -> Void) -> (map: DepthMap, note: String)? {
+        guard let file = try? Data(contentsOf: folder.appendingPathComponent(d.file), options: .mappedIfSafe),
+              let stored = DNGDepth(file, asStored: true), let first = try? MosaicDNG.read(folder.appendingPathComponent(d.file)) else { return nil }
+        // The map is of the first frame's view. The reference, where it is another, is a tenth of a second on at most, and
+        // what is written begins a sensel or two in: both well under one of the LiDAR's own samples, 13 pixels wide.
+        var map = DepthMap(width: stored.width, height: stored.height, metres: stored.metres), note = "depth from the LiDAR"
+        if let k = frames[reference].intrinsics, k.count == 9, let l = d.intrinsics, l.count == 9, let rw = d.referenceWidth, let rh = d.referenceHeight,
+           rw > 0, rh > 0, k[0] > 0, l[0] > 0 {
+            let (w, h) = (Double(first.width), Double(first.height))
+            func across(_ u: Double) -> Double { ((u - l[2]) / l[0] * k[0] + k[2]) / w }
+            func down(_ v: Double) -> Double { ((v - l[5]) / l[4] * k[4] + k[5]) / h }
+            let lidar = DepthFusion.Lidar(map: map, cell: k[0] / (l[0] * Double(d.width) / Double(rw)),
+                                          seen: (across(0), down(0), across(Double(rw)), down(Double(rh))))
+            if let made = try? DepthFusion.fuse(count: frames.count, reference: reference, focal: k[0], cx: k[2], cy: k[5], lidar: lidar,
+                                                progress: { progress("Measuring depth", $0) }, frame: { try MosaicDNG.read(folder.appendingPathComponent(frames[$0].file)) }) {
+                (map, note) = (made.map, made.note)
+            }
+        }
+        let (w, h, metres) = DNGDepth.upright(map.metres, map.width, map.height, orientation: Int(first.orientation))
+        return (DepthMap(width: w, height: h, metres: metres), note)
     }
 }

@@ -53,6 +53,7 @@ PhotoMerge.series(_ folder: URL, budget: Int = 120_000_000, progress:) throws ->
 | `Blend.swift` | `blend.rs`: `Plane`, `Blend.reduce`, `expand`, `fill`, `Bands`. |
 | `Linalg.swift` | `linalg.rs`: rotations, Horn's absolute orientation, the Jacobi eigensolver, Gaussian elimination. Nothing of the two merges uses it yet (the server's panorama and HDRI do); translated with the rest. |
 | `Sensels.swift`, `Refine.swift`, `Series.swift` | The phone's own: photo mode's frames as the sensor gave them, the merge corrected by them, and a folder's series into one DNG ("From the sensels"). |
+| `DepthFusion.swift`, `Field.swift` | A series' depth, from the LiDAR's map and the hand's shake ("The depth of a series"). |
 | `Bracket.swift`, `FocusStack.swift` | `merge.rs`'s `hdr` with `merge_bracket`, and `stack`: the merges whole, to a DNG. |
 | `Photo.swift` | A photo as the merges read it, half floats (`Half`, `Decoded`), `MergeFailure`. |
 | `Sources/PhotoMerge/Merges.swift` | The entry points: the phone's decode into `Photo`s. |
@@ -319,6 +320,51 @@ bright as the reference opens. Frames that are not the phone's own mosaics are m
 (2 bytes each a sensel, so 16 a pixel for eight), under the first merge's 36; a band of 96 rows at a time for each processor. On the
 owner's burst and on a bracket, on Linux with the processor's demosaic, the process held 1.1 GB at most, while a frame was
 demosaicked in the first merge. The burst took 27 s on six cores, 12 of them for the correction; a bracket 10 s.
+
+## The depth of a series
+
+The owner, 2026-12-24: "look at upscaling the depth map or generating by using a mix of lidar and point tracking/paralax
+analysis". `DepthFusion.swift` does both, where a series was taken with depth.
+
+**What each knows.** The LiDAR measures, in metres, to about five of them, on 320 × 240 samples whose steps are blurred.
+The hand moves the phone 2 or 3 mm through a burst's quarter of a second (2.2 mm on the owner's), and near things shift
+against far ones by a pixel or so: enough to tell 10 m from 20, but only up to a scale and a tilt. So the LiDAR says
+the scale and the tilt from what is near, and the shake says the rest. Chugunov et al. (2022) joined the two so, with a
+network fitted to each photo's two seconds of frames; here are eight frames and least squares, some four seconds on six
+cores of the Linux machine.
+
+1. **Patches** of 32 pixels, every 28, are tracked from the reference into each frame (Lucas and Kanade 1981), on the
+   green at half size.
+2. **The turn and the move of each frame, and each patch's inverse distance**, by least squares in turns: the turn changes
+   along the rows, for the sensor is read over some milliseconds. The LiDAR holds the patches it is sure of. Of the
+   models tried on the owner's burst, this simplest one agreed best with itself, half the frames against the other half.
+   It begins from a few parts of the picture at a time and keeps the start most of the LiDAR agrees with: a thing that
+   moved before the LiDAR read is one large wrong reading, and pulled the whole background with it.
+3. **Every pixel**: how far the frames are off at the distance thought of now is linear in the inverse distance.
+4. **All of it joined** at a quarter of the frame's pixels each way (1056 × 756 for 320 × 240): surfaces go on along their
+   own slope, and may break where the picture has an edge. Then a median by likeness in the picture puts the steps where the
+   picture's are.
+
+It leaves the LiDAR alone where it must: a phone on a tripod, or two halves of the frames that disagree, gives the LiDAR's
+own map with its edges put right. What the frames contradict of the LiDAR is not believed. Past five metres a reading is "at
+least so far".
+
+**On made-up captures** (a hand's shake, the sensor's noise, a LiDAR as above that says too little past 5 m), the median
+error, two places each:
+
+| | LiDAR | Made of both |
+|---|---|---|
+| To 5 m | 0.7–0.9 % | 0.6–0.9 % |
+| 5 to 10 m | 14–16 % | 4–5 % |
+| 10 to 25 m | 42–43 % | 4 and 29 % (the hand moved 2.6 and 0.8 mm) |
+| Places beside an edge within 15 % | 24–27 % | 69–81 % |
+| The same through the telephoto | 0 % | 38–44 % |
+
+Through the telephoto the background's distance stays the LiDAR's guess: its narrow view often holds one near thing alone,
+which does not say how the hand moved. **On the owner's burst**, which has no depth, with a plane to 5 m standing in for the
+LiDAR: the plane goes on past that as it should, and what is behind comes out far, where the stand-in said 6 m, though not
+without patches still wrong. What has nothing to track in it keeps what the LiDAR says. **Not yet tried on a series with a
+real map.**
 
 ## What the bracket's ghosts were (2026-12-24)
 

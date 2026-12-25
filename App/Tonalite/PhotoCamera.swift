@@ -641,6 +641,8 @@ struct PhotoModeView: View {
     }
 
     @AppStorage(PhotoOptions.lensKey) private var photoLens = CaptureCamera.main.rawValue
+    /// The LiDAR sees all of the main lens's picture and of the telephoto's; of the ultra wide's, the middle quarter.
+    private var lidarSees: Bool { lens != .ultraWide }
     /// The lens a photo is taken with: the one chosen, but the main one for a series and with Three cameras.
     private var lens: CaptureCamera { series == nil && !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
 
@@ -826,7 +828,7 @@ struct PhotoModeView: View {
 
     private func start() {
         focused = nil
-        model.start(threeCameras: series == nil && threeCameras, depth: depth && lens == .main, lens: lens, series: series != nil,
+        model.start(threeCameras: series == nil && threeCameras, depth: depth && lidarSees, lens: lens, series: series != nil,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
 
@@ -883,9 +885,9 @@ struct PhotoModeView: View {
                 seriesChoice = ""
             }
                 .accessibilityIdentifier("photo.threeCameras")
-            modeChip("Depth", symbol: "cube.transparent", on: depth && lens == .main, words: words) {
-                // The LiDAR's depth is the main camera's: with another lens it is out, and lit again brings that one back.
-                if lens != .main { (depth, photoLens) = (true, CaptureCamera.main.rawValue) } else { depth.toggle() }
+            modeChip("Depth", symbol: "cube.transparent", on: depth && lidarSees, words: words) {
+                // With the ultra wide it is out, and lit again brings the main lens back.
+                if !lidarSees { (depth, photoLens) = (true, CaptureCamera.main.rawValue) } else { depth.toggle() }
             }
                 .accessibilityIdentifier("photo.depth")
         }
@@ -1272,7 +1274,7 @@ struct PhotoModeView: View {
                 if panoramaOn {
                     model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
                 } else {
-                    model.shutter(threeCameras: threeCameras, depth: depth && lens == .main, lens: lens, series: series)
+                    model.shutter(threeCameras: threeCameras, depth: depth && lidarSees, lens: lens, series: series)
                 }
             } label: {
                 Circle().fill(Color.fg).frame(width: 64, height: 64)

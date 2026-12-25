@@ -70,10 +70,13 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertTrue(main.isSelected, "the camera does not open on the main lens")
         if !depth.isSelected { depth.tap() }
         tele.tap()
-        XCTAssertTrue(tele.isSelected && !main.isSelected && !depth.isSelected, "the telephoto chosen: lit \(tele.isSelected), depth \(depth.isSelected)")
+        XCTAssertTrue(tele.isSelected && !main.isSelected && depth.isSelected, "the telephoto chosen: lit \(tele.isSelected), depth \(depth.isSelected)")
         keep(app, "the telephoto chosen")
         app.buttons["camera.shutter"].tap()
         XCTAssertTrue(app.buttons["photo.last"].waitForExistence(timeout: 30), "no photo came")
+        // The LiDAR sees too little of the ultra wide's picture: Depth is out with it, and lit brings the main lens back.
+        app.buttons["photo.lens.ultraWide"].tap()
+        XCTAssertTrue(!depth.isSelected, "Depth is lit with the ultra wide")
         depth.tap()
         XCTAssertTrue(main.isSelected && depth.isSelected, "Depth did not bring the main lens back")
         app.buttons["camera.close"].tap()

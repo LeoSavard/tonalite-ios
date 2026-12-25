@@ -44,7 +44,7 @@ private func sensels(_ planes: [[Float]], light: Float, pattern: [UInt8] = mainP
 }
 
 /// The series in a folder of its own, each frame `lights` times the first's light.
-private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], orientation: UInt16 = 1, depth: DepthMap? = nil, pattern: [UInt8] = mainPattern, in dir: URL,
+private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], orientation: UInt16 = 1, depth: DepthMap? = nil, focal: Double? = nil, pattern: [UInt8] = mainPattern, in dir: URL,
                     change: (Int, inout [[Float]]) -> Void = { _, _ in }) throws -> [[Float]] {
     var writer = try ShotWriter.Series(kind, into: dir, date: Date(), orientation: orientation, depthToCome: depth != nil), rng = Rng(s: 77), truth: [[Float]] = []
     for (k, light) in lights.enumerated() {
@@ -53,11 +53,19 @@ private func series(_ kind: Shot.Series, _ scene: [[Float]], lights: [Float], or
         change(k, &planes)
         var camera = Shot.Camera(name: "main", file: "", width: w, height: h, time: Double(k) / 30)
         (camera.exposureSeconds, camera.iso) = (Double(light) / 400, 80)
+        camera.intrinsics = focal.map { [$0, 0, Double(w) / 2, 0, $0, Double(h) / 2, 0, 0, 1] }
         try writer.add(ShotWriter.Frame(camera: camera, packed: Data(Btp2.pack(sensels(planes, light: light, pattern: pattern, rng: &rng), width: w, height: h)),
                                         bytesPerRow: w * 3 / 2, pattern: pattern, black: black, white: 4095,
                                         cameraToXYZ: LinearDNGWriter.rec2020ToXYZ, gain: 1))
     }
-    _ = try writer.finish(depth: depth.map { ShotWriter.Depth(map: $0, time: 1) })
+    _ = try writer.finish(depth: depth.map {
+        var d = ShotWriter.Depth(map: $0, time: 1)
+        if let focal {
+            (d.referenceWidth, d.referenceHeight) = (w, h)
+            d.intrinsics = [focal, 0, Double(w) / 2, 0, focal, Double(h) / 2, 0, 0, 1]
+        }
+        return d
+    })
     return truth
 }
 
@@ -255,6 +263,21 @@ private func off(_ url: URL, _ truth: [[Float]], from o: Int, where at: (Float) 
     #expect(try DNGDepth(Data(contentsOf: without)) == nil)
     let (a, b) = (try readLinearDNG(url), try readLinearDNG(without))
     #expect(a.w == b.w && a.baselineExposure == b.baselineExposure && a.rgb == b.rgb)
+}
+
+/// With what places the lens, the merge's map is made at a quarter of the frame's pixels, still upright.
+@Test func aSeriesDepthIsMadeFinerAndUpright() throws {
+    let dir = try scratch("series-fine-depth")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (dw, dh) = (w / 8, h / 8), metres = (0..<(dw * dh)).map { 2 + Float($0 % dw) / 40 + Float($0 / dw) / 100 }
+    _ = try series(.burst, scene(3), lights: [1, 1], orientation: 6, depth: DepthMap(width: dw, height: dh, metres: metres), focal: 0.66 * Double(w), in: dir)
+    let url = dir.appendingPathComponent("merged.dng"), merged = try Bracket.series(dir, to: url, white: 1)
+    let map = try #require(DNGDepth(Data(contentsOf: url)))
+    #expect(map.width == h / 4 && map.height == w / 4 && merged.notes.contains { $0.hasPrefix("depth from the LiDAR") })
+    for y in stride(from: 4, to: map.height - 4, by: 7) { for x in stride(from: 4, to: map.width - 4, by: 7) {
+        let (sx, sy) = (Float(y) / 2, Float(map.width - 1 - x) / 2)
+        #expect(abs(map.metres[y * map.width + x] / (2 + sx / 40 + sy / 100) - 1) < 0.03, "\(x), \(y)")
+    } }
 }
 
 /// The sensor's noise is found from the frames alone, whatever is in them, and goes with the ISO.

@@ -74,6 +74,9 @@ public struct Shot: Codable, Equatable, Sendable {
         public var referenceHeight: Int?
         /// How sure the scanner was: the shares of the map at high, medium and low confidence.
         public var confidence: [Double]?
+        /// How the phone turned from the frame's moment to the map's (row-major 3 × 3, the main camera's axes); the map in
+        /// the DNG is turned back by it.
+        public var turned: [Double]?
 
         public init(file: String, width: Int, height: Int, time: Double) {
             (self.file, self.width, self.height, self.time) = (file, width, height, time)

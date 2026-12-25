@@ -130,7 +130,8 @@ what each shot's notes say. What it found:
 
 - **Main camera**: 4224 × 3024 'btp2' at 30 a second (the binned open gate: no 48 MP 'btp2' format), the frame 10–33 ms
   after the shutter. In a dim room, 1/15 s at ISO 1600–2500 with the 1/15 s floor; 1/30 s at ISO 3200 without.
-- **Depth**: just after (way 3), 320 × 240, about 0.6 s after the main camera's frame. The LiDAR camera gives no
+- **Depth**: just after (way 3), 320 × 240, about 0.6 s after the main camera's frame. (With the telephoto too since
+  2026-12-24: "Depth with the telephoto" below.) The LiDAR camera gives no
   'btp2' frames and runs beside none of the cameras in 'btp2'.
 - **Three cameras**: no 'btp2' format of any lens may run beside another camera (`isMultiCamSupported`: main 0 of 3,
   ultra wide 0 of 2, telephoto 0 of 2), at any rate. The triple camera's photo output does give each lens's photo of
@@ -271,10 +272,30 @@ photo. Before the frames would be no faster, for the swap to the LiDAR camera an
 part of its time is hidden; the first frame's DNG waits for it (`ShotWriter.Series`, `depthToCome`), and is written
 without one, with a note, should none come. The camera's exposure, white and focus are set again once it is back.
 
-The merge carries the map (`Still/DepthDNG.swift`), upright and of what the picture sees, so the editor's depth works on
-it as on a single photo. It is registered by the two lenses, not by the hand's move between the first frame and the
-map: a single photo's 0.6 s, and here the series' own length more, as `shot.json` says ("depth … ms from the first
-frame, … ms from the last"). What moved meanwhile has the depth of where it was then.
+The merge carries a map (`Still/DepthDNG.swift`), upright and of what the picture sees, so the editor's depth works on it
+as on a single photo. It is not the LiDAR's own but made of it and of the hand's shake through the frames, finer and
+farther (docs/MERGES.md, "The depth of a series").
+
+### Depth with the telephoto
+
+The owner, 2026-12-24: "I seem to remember that the lidar can be paired with any of the three lenses, so in theory it
+should be possible to capture depth for any of them?" iOS pairs it with the main lens alone, but the map is taken by itself
+after the frame anyway, and iOS says where each lens sits against the main one (`fromMain`): the map's points are moved in
+space onto the other lens's view (`Still/DepthRegister.swift`).
+
+- **Telephoto**: the LiDAR sees all of its picture, with some 75 × 55 of its samples. Depth is lit with it as with the main
+  lens, for a single photo, and for a series once the screen offers one.
+- **Ultra wide**: the LiDAR sees the middle quarter of its picture; the rest would be guessed. No LiDAR depth: Depth goes out
+  with it, and lit again brings the main lens back.
+
+**The phone's turn between the frame and the map** is undone, for every shot with depth taken after the frame: half a degree
+in the 0.6 s is two of the LiDAR's samples. Core Motion says it (`StillCamera.turned`), `shot.json` keeps it
+(`depth.turned`), and the notes say it ("the phone turned 0.41° before the map, turned back"). How far the phone moved
+meanwhile is not known: a few millimetres, which matter only for what is very near. What moved by itself has the depth
+of where it was then.
+
+Not tried on the phone: which way round `extrinsicMatrix` reads. The wrong way, the map lies beside a subject half a metre
+from the telephoto by most of a tenth of the picture, and there is nothing to see at five metres.
 
 ### What is taken, and why
 
@@ -377,6 +398,8 @@ shows of it is for the phone.
 - **Frames exposed by the plan**: what an exposure set gives was seen on two brackets only; the notes say what each got.
 - **The depth after a series** (2026-12-24): that the camera comes back from it with its exposure, white and focus, how
   much longer the series is for it, and how far the hand moves before it.
+- **What the LiDAR's map says past its range**, of a far wall and of the sky: the merge takes a reading past five metres for "at
+  least so far" (docs/MERGES.md, "The depth of a series"), and has seen none.
 - **The memory on the phone**, where Core Image decodes on the GPU: 504 MB is the Mac's.
 - **The time**: a frame written, and the merge.
 - **Core Image's own noise reduction** on these DNGs. On the made-up ones a decoded frame's grain is the sensor's

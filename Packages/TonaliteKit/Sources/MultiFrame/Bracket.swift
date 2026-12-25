@@ -60,8 +60,9 @@ public enum Bracket {
         /// The part of a frame the editor's decode shows (`Ingest.phase`), which the merge is written as, so that it is
         /// the size its frames open at: all of it for a pattern that begins on red, a sensel in for the phone's.
         var shown: (x: Int, y: Int, width: Int, height: Int)?
-        /// What the shot's own frame sees, in depth, upright, for the merge to carry.
-        var depth: DepthMap?
+        /// What the reference sees, in depth, upright, for the merge to carry, and how it was come by; asked for once the
+        /// picture is made.
+        var depth: ((_ reference: Int, _ progress: (String, Double) -> Void) -> (map: DepthMap, note: String)?)?
 
         /// What is written of a picture `w` × `h`: a frame's own size, or one read smaller, whole.
         private func part(_ w: Int, _ h: Int) -> (x: Int, y: Int, width: Int, height: Int) {
@@ -392,11 +393,12 @@ public enum Bracket {
         if peak > headroom { notes.append(String(format: "kept up to %.0f × the reference's white", headroom)) }
         let (width, height) = finish?.size(w, h) ?? (w, h)
         notes.append("\(width) × \(height)")
-        if let d = finish?.depth { notes.append("depth \(d.width) × \(d.height)") }
+        let depth = finish?.depth?(reference, progress)
+        if let d = depth { notes.append("\(d.note), \(d.map.width) × \(d.map.height)") }
 
         let writer = try LinearDNGWriter(url: url, width: width, height: height, baselineExposure: baseline, orientation: 1,
                                          make: make, model: model, dateTime: dateTime, notes: notes.joined(separator: "; "),
-                                         depth: finish?.depth)
+                                         depth: depth?.map)
         let band = 64
         var rows = [Float](repeating: 0, count: width * 3 * band)
         var y = 0

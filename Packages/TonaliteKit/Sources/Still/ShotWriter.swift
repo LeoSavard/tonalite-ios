@@ -46,19 +46,23 @@ public enum ShotWriter {
         public var referenceWidth: Int?
         public var referenceHeight: Int?
         public var confidence: [Double]?
+        /// The main camera's turn from the frame's moment to the map's, by the phone's motion (row-major 3 × 3).
+        public var turned: [Double]?
 
         public init(map: DepthMap, time: Double) { (self.map, self.time) = (map, time) }
 
         /// The map as `camera`'s frame sees it, as DNG asks (DepthRegister.swift).
         func onto(_ camera: Shot.Camera) -> DepthMap {
             map.registered(toFrame: camera.width, camera.height, frameIntrinsics: camera.intrinsics, intrinsics: intrinsics,
-                           reference: referenceWidth.flatMap { w in referenceHeight.map { (width: w, height: $0) } })
+                           reference: referenceWidth.flatMap { w in referenceHeight.map { (width: w, height: $0) } },
+                           fromMain: camera.fromMain, turned: turned)
         }
 
         /// What `shot.json` says of it, inside the DNG `file`.
         func said(in file: String) -> Shot.Depth {
             var d = Shot.Depth(file: file, width: map.width, height: map.height, time: time)
             (d.intrinsics, d.referenceWidth, d.referenceHeight, d.confidence) = (intrinsics, referenceWidth, referenceHeight, confidence)
+            d.turned = turned
             return d
         }
     }
