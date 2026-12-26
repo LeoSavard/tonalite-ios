@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The histogram of the developed photo as the screen shows it, as Tonalité computes it (tonality-editor,
 // shaders/client/histogram.wgsl): Display P3 (the develop's own output; `toDisplay` is the identity), sRGB-encoded,
-// 4 × 256 bins (red, green, blue, luma) and two counts, of pixels at white and at black. Only these 1,026 integers are read back.
+// 4 × 256 bins (red, green, blue, luma) and two counts, of pixels at white and at black. Only these 1,026 integers are
+// read back.
 
 // Relaxed maths (docs/PARITY.md, "Numerics"): NaN and infinity kept, as the server's Vulkan render keeps them; not
 // safe, which cost 1.8–2.8× on the develop for no measured gain. SwiftPM compiles these shaders with the compiler's
