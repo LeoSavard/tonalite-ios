@@ -27,11 +27,33 @@ struct IngestVectors: Decodable {
         let file: String?
     }
 
+    /// The GPU that rendered the vectors (`wgpu::AdapterInfo`), from vectors made since 2026-12-26.
+    struct Adapter: Decodable {
+        let name: String
+        let vendor: Int
+        let backend: String
+        let driver: String
+        let driverInfo: String?
+        var description: String { "\(name) (\(backend), vendor \(vendor), \(driver) \(driverInfo ?? ""))" }
+    }
+
     let name: String
     let mosaic: Mosaic
     let longEdge: Int
     let full: Picture
     let proxy: Picture
+    let adapter: Adapter?
+    /// How that GPU stored a half float, measured by the harness's probe: "towardZero" or "nearest"; absent in the
+    /// kept vectors of 2026-12-20 (made on the Mac, which cuts toward zero) and where the probe gave neither.
+    let halfRounding: String?
+    /// What the probe came back as (1 + ¾ step sent): 1, 1 + 2⁻¹⁰, or something to explain.
+    let halfProbe: Float?
+
+    /// The half-float store to emulate for these vectors: what they say, else the reference Mac's (toward zero), so
+    /// the vectors kept before they said pass as they did.
+    var storage: Half.Storage { halfRounding.flatMap(Half.Storage.named) ?? .reference }
+    /// The GPU, for a test's print.
+    var madeOn: String { adapter.map { "made on \($0.description), half floats \(halfRounding ?? "unsaid")" } ?? "made on a GPU the vectors don't name, half floats taken as toward zero" }
 
     /// The vectors kept with the tests (mosaics of formulas), then any in TONALITE_REFERENCE_DIR (real files').
     static func files() -> [URL] {

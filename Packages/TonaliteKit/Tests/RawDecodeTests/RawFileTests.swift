@@ -25,8 +25,8 @@ import Testing
 
         let matrix = raw.camera.proxyMatrix(developed: false)
         let started = Date()
-        let full = try Ingest.demosaic(raw.mosaic, wb: raw.wb)
-        print(String(format: "%@: the ingest in plain Swift, %d × %d, %.1f s", v.name, full.width, full.height, Date().timeIntervalSince(started)))
+        let full = try Ingest.demosaic(raw.mosaic, wb: raw.wb, storage: v.storage)
+        print(String(format: "%@: the ingest in plain Swift, %d × %d, %.1f s; %@", v.name, full.width, full.height, Date().timeIntervalSince(started), v.madeOn))
         let d = PictureDifference(full, try v.picture(v.full, beside: url), matrix: matrix)
         print("raw file, \(v.name), full size \(full.width) × \(full.height): \(d)")
         for line in d.far { print("  more than ΔE 0.5 apart: \(line)") }
@@ -35,7 +35,7 @@ import Testing
         #expect(d.p99 < 0.05 && d.mean < 0.001 && d.above * 1_000_000 <= d.count, "\(v.name), full size: \(d)")
         #expect(d.alpha == 0, "\(v.name): the clip coverage differs")
 
-        let proxy = full.reduced(longEdge: v.longEdge, storage: .reference).oriented(raw.mosaic.flip)
+        let proxy = full.reduced(longEdge: v.longEdge, storage: v.storage).oriented(raw.mosaic.flip)
         let dp = PictureDifference(proxy, try v.picture(v.proxy, beside: url), matrix: matrix)
         print("raw file, \(v.name), proxy \(proxy.width) × \(proxy.height): \(dp)")
         #expect(dp.max < 0.5, "\(v.name), proxy: \(dp)")

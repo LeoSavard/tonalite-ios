@@ -25,14 +25,15 @@ import Testing
             // A real file's mosaic takes minutes in plain Swift at full size: those are the Metal ingest's to check.
             guard m.width * m.height <= 4_000_000 else { continue }
             let matrix = Self.balanced(v.mosaic.wb)
-            let full = try Ingest.demosaic(m, wb: v.mosaic.wb)
+            print("ingest, \(v.name): \(v.madeOn)")
+            let full = try Ingest.demosaic(m, wb: v.mosaic.wb, storage: v.storage)
             let wantFull = try v.picture(v.full, beside: url)
             let d = PictureDifference(full, wantFull, matrix: matrix)
             print("ingest, \(v.name), full size \(full.width) × \(full.height): \(d)")
             #expect(d.max < 0.2 && d.mean < 0.001, "\(v.name), full size: \(d)")
             #expect(d.alpha == 0, "\(v.name): the clip coverage differs")
 
-            let proxy = try Ingest.proxy(m, wb: v.mosaic.wb, longEdge: v.longEdge).oriented(m.flip)
+            let proxy = try Ingest.proxy(m, wb: v.mosaic.wb, longEdge: v.longEdge, storage: v.storage).oriented(m.flip)
             let wantProxy = try v.picture(v.proxy, beside: url)
             let dp = PictureDifference(proxy, wantProxy, matrix: matrix)
             print("ingest, \(v.name), proxy \(proxy.width) × \(proxy.height): \(dp)")

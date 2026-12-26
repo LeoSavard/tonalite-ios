@@ -53,3 +53,81 @@ pub fn hsv_to_rgb(h: f64, s: f64, v: f64) -> V3 {
         _ => [v, p, q],
     }
 }
+
+/// The GPU a vector was made on, written into it. The kept ingest proxies were made on one GPU and came out
+/// 0.02 ΔE2000 apart on another (docs/TESTING.md, "The RAW decode"), so a vector says which adapter rendered it and
+/// how that adapter stores a half float, measured rather than assumed: the server's NVIDIA under Vulkan and its
+/// software renderer both cut toward zero, as the reference Mac's AMD does (the server's PEER.md, S-38), so the
+/// vendor is no guide.
+#[cfg(feature = "gpu")]
+pub mod gpu {
+    use serde_json::{Value, json};
+    use tonality_engine::Gpu;
+    use tonality_engine::ingest::Ingest;
+
+    /// The value the probe stores: 1 + ¾ of a half float's step at 1 (2⁻¹⁰), exact in single precision, and the
+    /// mean of four of it is itself, so the box filter changes nothing and only the store to `rgba16float` rounds.
+    const PROBE: f32 = 1.0 + 3.0 * (1.0 / 4096.0);
+
+    /// `adapter`, `halfProbe` and, where the probe or `TONALITE_HALF_ROUNDING` says, `halfRounding`:
+    /// "towardZero" (the probe came back 1) or "nearest" (1 + 2⁻¹⁰). Anything else leaves it out, the raw value
+    /// in `halfProbe` for whoever reads the vector.
+    pub fn describe(gpu: &Gpu, ingest: &Ingest) -> Result<Value, String> {
+        let a = &gpu.adapter_info;
+        let mut v = json!({
+            "adapter": {
+                "name": a.name,
+                "vendor": a.vendor,
+                "device": a.device,
+                "backend": a.backend.to_str(),
+                "driver": a.driver,
+                "driverInfo": a.driver_info,
+            },
+        });
+        let probe = half_probe(gpu, ingest)?;
+        v["halfProbe"] = json!(probe);
+        let measured = if probe == 1.0 {
+            Some("towardZero")
+        } else if probe == 1.0 + 1.0 / 1024.0 {
+            Some("nearest")
+        } else {
+            None
+        };
+        let rounding = match std::env::var("TONALITE_HALF_ROUNDING") {
+            Ok(s) if s == "towardZero" || s == "nearest" => Some(s),
+            Ok(s) => return Err(format!("TONALITE_HALF_ROUNDING={s}: towardZero or nearest")),
+            Err(_) => measured.map(str::to_string),
+        };
+        if let Some(r) = rounding {
+            v["halfRounding"] = json!(r);
+        }
+        Ok(v)
+    }
+
+    /// A 2 × 2 picture of `PROBE` through the engine's own reduction to one pixel (`Ingest::downsample_and_read`:
+    /// `ingest/downsample.wgsl`, which stores to `rgba16float`), read back: the half float this GPU made of it.
+    fn half_probe(gpu: &Gpu, ingest: &Ingest) -> Result<f32, String> {
+        use wgpu::util::DeviceExt;
+        let data: Vec<u8> = std::iter::repeat_n(PROBE, 16).flat_map(f32::to_le_bytes).collect();
+        let tex = gpu.device.create_texture_with_data(
+            &gpu.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("half probe"),
+                size: wgpu::Extent3d { width: 2, height: 2, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &data,
+        );
+        let out = ingest.downsample_and_read(gpu, tex, 1).map_err(|e| e.to_string())?;
+        if out.width != 1 || out.height != 1 {
+            return Err(format!("the half probe came back {} × {}", out.width, out.height));
+        }
+        Ok(out.data[0])
+    }
+}

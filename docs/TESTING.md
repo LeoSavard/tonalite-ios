@@ -238,7 +238,14 @@ them the tool (made at 5598057 and at the tool's commit, all fourteen are the sa
   most; proxies 0.02 ΔE2000 on average). That is enough to fail `IngestReferenceTests`, whose limit on a proxy's mean is
   0.001, so make those three where the kept ones were made (a Mac, by the server session's account, 2026-12-25). The
   ingest vectors are kept at that earlier rendering (69fab25) until the owner chooses the machine that writes them
-  (2026-12-25).
+  (2026-12-25). Where the 0.02 comes from is not settled. It was first put down to the store of a half float (the
+  Mac's AMD cuts toward zero, `Half.Storage`), but the server measured its own NVIDIA under Vulkan and its software
+  renderer cutting toward zero too (its PEER.md, S-38, 2026-12-22), so the store is the same on both and the likelier
+  cause is the proxy's bilinear resample (`ingest/resample.wgsl`): a sampler's weights are fixed point, in steps the
+  GPU chooses (1/256 on the Mac, `LinearPicture.resampled`), and its texel coordinate rounds in its own way — a
+  hypothesis, not measured (2026-12-26). Since 2026-12-26 a vector made by the harness records what it was made on,
+  so the question can be answered from the files: `adapter` (`wgpu::AdapterInfo`: name, vendor, device, backend,
+  driver), `halfProbe` and `halfRounding` (below, "The decode").
 - `develop-*`: the server's default for Out-of-gamut colour, 100 at 69fab25 and 0 since 2dde5b9 (the owner's "Clip by
   default"). An edit here that doesn't name it renders its colours beyond the display differently; the phone follows, and
   its test passes on either set.
@@ -373,7 +380,22 @@ exposure in (`CameraColor.proxyMatrix`), which is what the develop starts from. 
 
 The pixels above 0.5 in plain Swift are ties of the demosaic's direction tests, where a CPU and a GPU round the last
 bit apart; the proxy's residue is the bilinear resample's fixed-point weights. Not measured yet: the unpack's samples
-against LibRaw's (below), the phone's own GPU (how it stores a half float), and the server's.
+against LibRaw's (below), and the phone's own GPU (how it stores a half float). The server's is (its PEER.md, S-38):
+toward zero, as the Mac's.
+
+**What a vector says of its GPU** (since 2026-12-26; `dev/reference/src/common.rs`, `gpu::describe`). The kept
+ingest vectors were made on one GPU and come out 0.02 ΔE2000 apart on another (above, "Against the server's own
+code"), so an `ingest` or `slide` vector written by the harness now carries `adapter` (`wgpu::AdapterInfo`: `name`,
+`vendor` as its PCI id, `device`, `backend`, `driver`, `driverInfo`) and how that GPU stores a half float, measured,
+not inferred from the vendor: a 2 × 2 picture of 1 + ¾ of a half float's step at 1 goes through the engine's own
+reduction to one pixel (`Ingest::downsample_and_read`, `ingest/downsample.wgsl`, which stores to `rgba16float`; the
+mean of four equal values is exact, so only the store rounds) and comes back as `halfProbe`: 1 gives `halfRounding`
+"towardZero", 1 + 2⁻¹⁰ "nearest", anything else leaves `halfRounding` out with the value there to explain.
+`TONALITE_HALF_ROUNDING=towardZero|nearest` overrides the measurement (the probe is still recorded). The Swift side
+(`IngestVectors.storage`) emulates the store the vector names (`Half.Storage.named`) in `Ingest.demosaic`, `proxy`
+and `LinearPicture.reduced`; a vector that doesn't say (the three kept ones, made 2026-12-20) is taken as toward zero,
+what the Mac that made them does, so they pass unchanged. The slide vectors only record it: `SlideReferenceTests`
+emulates no store (its `gpuScene` is the half the texture held, written by the harness).
 
 #### The oracle's answers
 

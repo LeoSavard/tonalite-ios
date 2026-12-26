@@ -14,6 +14,7 @@
 // arithmetic.
 
 #if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
+import ColorScience
 import Foundation
 import Metal
 import MetalKernels
@@ -290,16 +291,23 @@ public final class RawDeveloper {
     /// `toOutput` for a frame of that description, `exposure` stops on top of the camera's gain: the develop's, and
     /// the camera screen's monitor's (NLECapture's `SensorMonitor`).
     public static func toOutput(frame: Btp2Frame, exposure: Float) -> [Float] {
-        // XYZ (D65) → linear BT.2020 (ITU-R BT.2020's primaries and white).
-        let toBT2020: [Float] = [1.7166512, -0.3556708, -0.2533663,
-                                 -0.6666844, 1.6164812, 0.0157685,
-                                 0.0176399, -0.0427706, 0.9421031]
         // HLG's scale: diffuse white (1 after the camera's gain) at E = 0.2647, 75 % signal (ITU-R BT.2408).
         let scale = 0.2647 * frame.gain * powf(2, exposure)
+        let toBT2020 = xyzToBT2020
         var m = [Float](repeating: 0, count: 9)
         for r in 0..<3 { for c in 0..<3 { for k in 0..<3 { m[3 * r + c] += toBT2020[3 * r + k] * frame.cameraToXYZ[3 * k + c] } } }
         return (0..<3).flatMap { c in [m[c] * scale, m[3 + c] * scale, m[6 + c] * scale, 0] }
     }
+
+    /// XYZ (D65) → linear BT.2020 (ITU-R BT.2020's primaries and white), row-major, from the one place the phone
+    /// has it (`RGBColorSpace.rec2020.fromXYZ`, held by `ColorScienceTests` to the server's `mat.rs`
+    /// `XYZ_TO_REC2020` to its ten digits), in single precision as the kernel's uniform takes it. The server's
+    /// `crates/capture/src/develop.rs` `TO_BT2020` types the same matrix to seven digits, one bit of a float apart
+    /// in a few entries (docs/PEER.md, P-81).
+    static let xyzToBT2020: [Float] = {
+        let m = RGBColorSpace.rec2020.fromXYZ
+        return [m.rows.0, m.rows.1, m.rows.2].flatMap { [Float($0.x), Float($0.y), Float($0.z)] }
+    }()
 
     /// `OutputParams` (`shaders/uniforms/output_params.wgsl`).
     private func outputParams() -> Uniform {

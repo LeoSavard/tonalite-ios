@@ -73,6 +73,9 @@ pub fn run(args: &[String]) -> Result<(String, Value), String> {
     }
     let name = option(args, "--name").unwrap_or(&source).to_string();
     let samples = samples();
+    let with_gpu = args.iter().any(|a| a == "--gpu");
+    // The GPU `gpu` renders on, and how it stores a half float (`common::gpu::describe`), once for the file.
+    let made_on = if with_gpu { Some(gpu::describe()?) } else { None };
     let mut out = vec![];
     for (label, light, temperature, ev) in edits() {
         let spd = spectral::light(light, temperature).ok_or(format!("no light {light}"))?;
@@ -89,28 +92,29 @@ pub fn run(args: &[String]) -> Result<(String, Value), String> {
             "ev": ev,
             "colours": colours(&rendered),
         });
-        if args.iter().any(|a| a == "--gpu") {
+        if with_gpu {
             let (seen, rendered) = gpu::render(&model, &profile, light, temperature, ev, &samples)?;
             edit["gpuScene"] = json!(colours(&seen));
             edit["gpu"] = json!(colours(&rendered));
         }
         out.push(edit);
     }
-    Ok((
-        name,
-        json!({
-            "code": [
-                "crates/color/src/slide.rs", "crates/color/src/spectral.rs", "crates/color/src/params/pack.rs",
-                "shaders/develop/slide.wgsl",
-            ],
-            "standards": if source == "server" { "the server's own (ISO 5-3 Status A, ISO 7589)" }
-                else { "the server's stand-ins (slide::stand_in_standards): no standard" },
-            "model": written(&model),
-            "profile": base64(&profile.to_bytes()),
-            "samples": colours(&samples),
-            "edits": out,
-        }),
-    ))
+    let mut body = json!({
+        "code": [
+            "crates/color/src/slide.rs", "crates/color/src/spectral.rs", "crates/color/src/params/pack.rs",
+            "shaders/develop/slide.wgsl",
+        ],
+        "standards": if source == "server" { "the server's own (ISO 5-3 Status A, ISO 7589)" }
+            else { "the server's stand-ins (slide::stand_in_standards): no standard" },
+        "model": written(&model),
+        "profile": base64(&profile.to_bytes()),
+        "samples": colours(&samples),
+        "edits": out,
+    });
+    if let Some(made_on) = made_on {
+        body.as_object_mut().unwrap().extend(made_on.as_object().cloned().unwrap_or_default());
+    }
+    Ok((name, body))
 }
 
 /// The model as the stock's route answers it, its sensitivities' numbers at their shortest.
@@ -272,6 +276,10 @@ fn base64(bytes: &[u8]) -> String {
 
 #[cfg(not(feature = "gpu"))]
 mod gpu {
+    pub fn describe() -> Result<serde_json::Value, String> {
+        Err("--gpu needs the harness built with its `gpu` feature".into())
+    }
+
     pub fn render(
         _: &super::SlideModel, _: &super::SlideProfile, _: &str, _: f64, _: f64, _: &[[f32; 3]],
     ) -> Result<(Vec<[f32; 3]>, Vec<[f32; 3]>), String> {
@@ -290,6 +298,13 @@ mod gpu {
 
     fn e<E: std::fmt::Display>(x: E) -> String {
         x.to_string()
+    }
+
+    /// The GPU `render` runs on, and how it stores a half float (`common::gpu::describe`).
+    pub fn describe() -> Result<serde_json::Value, String> {
+        let gpu = Gpu::new_headless().map_err(e)?;
+        let ingest = tonality_engine::ingest::Ingest::new(&gpu).map_err(e)?;
+        crate::common::gpu::describe(&gpu, &ingest)
     }
 
     /// The samples through the server's develop pass under one edit, on the GPU: the light the stage sees (the
