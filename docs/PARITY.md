@@ -242,7 +242,7 @@ server, the server's WGSL and Rust being the form. The ingest's Swift (`RawDecod
 each step as its shader does — `mix` as `a + (b - a) * t`, `dot` where the shader has `dot`, a vector's largest
 channel as `max(c.r, max(c.g, c.b))`, `all(rgb < white)` for the three comparisons, `sum / max(n, 1)` in
 `hilite_fill`, `desat²` inside the reduce's loop — the same values on the kept vectors to the digit but one proxy's
-last bit (PEER.md P-80 has the before-and-after). `Levels.swift`, `Mosaic.swift`, `Ingest.swift` and `Picture.swift` were read
+last bit (PEER.md P-81 has the before-and-after). `Levels.swift`, `Mosaic.swift`, `Ingest.swift` and `Picture.swift` were read
 against `levels.rs`, `raw/src/lib.rs` and `engine/src/ingest.rs` the same day and already matched, `reducedSize` in
 double precision as the server's `downsample` is. Three differences are kept, each on purpose:
 
