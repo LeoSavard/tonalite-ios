@@ -53,6 +53,59 @@ struct CameraColorTests {
         #expect(camera.xyzToCamera(at: mid)[0, 0].isClose(to: (2.0 + 1.0405) / 2, within: 1e-6))
     }
 
+    /// The D850 with a second calibration under tungsten (2856 K), of formulas: a camera of a real one's shape, whose
+    /// neutral differs from light to light.
+    static let twoLights: CameraColor = {
+        var camera = d850
+        var warm = camera.calibrations[0]
+        warm.temperatureK = 2856
+        for r in 0..<3 { for k in 0..<3 { warm.xyzToCamera[r][k] *= [1.25, 1.0, 0.7][r] } }
+        camera.calibrations = [warm, camera.calibrations[0]]
+        return camera
+    }()
+
+    @Test("Rebalancing to the white the image was developed at is the identity")
+    func rebalanceIdentity() {
+        let camera = Self.twoLights
+        let shot = camera.asShot
+        #expect(camera.rebalance(from: shot, to: shot).maxDifference(to: .identity) < 1e-12)
+        #expect(camera.rebalance(from: WhitePoint.d50, to: WhitePoint.d50).maxDifference(to: .identity) < 1e-12)
+    }
+
+    @Test("Rebalancing takes the as-shot development to the server's at the chosen white, by hand; the baseline cancels")
+    func rebalanceIsTheServers() {
+        // Shot under D65: the multipliers those that make D65 grey, so the as-shot white is D65.
+        var camera = Self.twoLights
+        let atD65 = camera.resolved(white: WhitePoint.d65).mul
+        camera.asShotMul = [atD65.x, atD65.y, atD65.z]
+        #expect(abs(camera.asShot.x - WhitePoint.d65.x) < 1e-9 && abs(camera.asShot.y - WhitePoint.d65.y) < 1e-9)
+        let target = WhiteBalance(temperature: 4000, tint: 0).chromaticity
+        // The server's rendering at the target, by hand from camera.rs's `resolve` and pack.rs: the matrix at the
+        // target's temperature, the camera's neutral under it, the multipliers, the inverse, Bradford to D65,
+        // Rec. 2020, the rows normalised so the white is white; the shader multiplies by `mul`, then by the matrix.
+        let cm = camera.xyzToCamera(at: WhiteBalance(target).temperature)
+        let n = cm * target.xyz()
+        let mul = SIMD3(n.y / n.x, 1, n.y / n.z)
+        var m = RGBColorSpace.rec2020.fromXYZ * ChromaticAdaptation.matrix(from: target, to: WhitePoint.d65)
+            * cm.inverse * Matrix3(diagonal: SIMD3(repeating: 1) / mul)
+        let w = m * SIMD3(1, 1, 1)
+        m = Matrix3(rows: m.rows.0 / w.x, m.rows.1 / w.y, m.rows.2 / w.z)
+        for baseline in [nil, 0.0, 4.13] as [Double?] {
+            camera.baselineExposure = baseline
+            let gain = pow(2, baseline ?? CameraColor.standInBaselineEV)
+            let rebalance = camera.rebalance(from: camera.asShot, to: target)
+            for c in [SIMD3(0.2, 0.3, 0.1), SIMD3(0.05, 0.04, 0.09), SIMD3(1.2, 0.9, 0.7)] {
+                // The working image the phone's decoder makes (the baseline in it), rebalanced.
+                let phone = rebalance * (camera.proxyMatrix(developed: false) * c)
+                // The server: `mul`, exposure (the baseline), the matrix.
+                let server = m * (gain * SIMD3(mul.x * c.x, c.y, mul.z * c.z))
+                #expect(phone.distance(to: server) < 1e-9 * gain, "baseline \(String(describing: baseline)): \(phone) against \(server)")
+            }
+        }
+        // Not the identity, nor a diagonal: the camera's own colours move.
+        #expect(camera.rebalance(from: camera.asShot, to: target).maxDifference(to: .identity) > 0.05)
+    }
+
     @Test("The server's JSON reads")
     func json() throws {
         let data = Data("""
