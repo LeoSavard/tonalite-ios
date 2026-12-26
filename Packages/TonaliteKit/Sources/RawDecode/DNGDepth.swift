@@ -30,13 +30,19 @@ public struct DNGDepth: Equatable, Sendable {
         guard offsets.count == (h + rows - 1) / rows else { return nil }
         var out = [Float](repeating: 0, count: w * h)
         let little = t.littleEndian
+        // Metres, or their inverse, at 0 and what 65,535 adds. In steps: Xcode Cloud's compiler gave up on it in one (2026-12-25).
+        let inverse = format == 2
+        let start: Double = inverse ? 1 / near : near
+        let end: Double = inverse ? 1 / far : far
+        let span: Double = end - start
         let whole = t.data.withUnsafeBytes { b -> Bool in
             for y in 0..<h {
                 let at = offsets[y / rows] + (y % rows) * w * 2
                 guard at >= 0, at + w * 2 <= b.count else { return false }
                 for x in 0..<w {
                     let v = Double(TIFFReader.integer(b, at + x * 2, 2, little)) / 65535
-                    out[y * w + x] = Float(format == 1 ? near + v * (far - near) : 1 / (1 / near + v * (1 / far - 1 / near)))
+                    let d: Double = start + v * span
+                    out[y * w + x] = Float(inverse ? 1 / d : d)
                 }
             }
             return true
