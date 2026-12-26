@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Shows a linear Rec. 2020 image on the screen: scaled to fit, through the crop's map (Tonalité's view.wgsl: one
-// projective map from the output, 0…1, to the developed picture's uv; the identity without a crop), multiplied by a
-// gain, converted to the display's linear space. Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
+// Shows the developed image, in the screen's linear space already (the develop ends there), on the screen: scaled to
+// fit, through the crop's map (Tonalité's view.wgsl: one projective map from the output, 0…1, to the developed
+// picture's uv; the identity without a crop), multiplied by a gain, through `toDisplay` (the identity now). Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
 // white, up to the screen's headroom. With clipping shown (Tonalité's view.wgsl), a pixel at the screen's white is
 // red and one at black blue. Only the columns in `span` are written: the split draws the compared version left of its
 // line and the edit right of it, in two passes. With a mask shown (Tonalité's view.wgsl, the masks panel's Show), what

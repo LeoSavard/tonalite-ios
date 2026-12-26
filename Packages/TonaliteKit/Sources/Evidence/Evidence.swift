@@ -85,12 +85,13 @@ public enum EvidenceCatalog {
         maxMeanDeltaE: 0.001, maxP99DeltaE: 0.005)
 
     /// The display kernel (Present.metal) drawing a row of pixels at their own size, half a stop up: each output pixel
-    /// is the input converted to Display P3 and multiplied by 2^0.5. Bilinear sampling at pixel centres is exact.
+    /// is the input (Display P3 already: the develop ends in the screen's space, and Present converts nothing)
+    /// multiplied by 2^0.5. Bilinear sampling at pixel centres is exact.
     public static let presentStops = 0.5
     public static let present = EvidenceCase(
-        name: "present.rec2020-to-p3-half-stop",
+        name: "present.p3-half-stop",
         count: 4096, seed: 0x9E5E_17ED, inputScale: 1.5,
-        reference: { RGBColorSpace.rec2020.conversion(to: .displayP3) * $0 * Foundation.pow(2, presentStops) },
+        reference: { $0 * Foundation.pow(2, presentStops) },
         outputSpace: .displayP3,
         maxMeanDeltaE: 0.001, maxP99DeltaE: 0.005)
 
@@ -138,17 +139,17 @@ public enum EvidenceCatalog {
         name: "develop.raw-sdr-all-controls",
         count: 4096, seed: 0xDE7E_1010, inputScale: 8,
         reference: { Develop.apply($0, developRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
     public static let developHDR = EvidenceCase(
         name: "develop.raw-hdr4-all-controls",
         count: 4096, seed: 0xDE7E_1011, inputScale: 8,
         reference: { Develop.apply($0, developRAWHDR) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
     public static let developFile = EvidenceCase(
         name: "develop.developed-file-all-controls",
         count: 4096, seed: 0xDE7E_1012, inputScale: 1,
         reference: { Develop.apply($0, developDeveloped) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
     /// An older edit's RAW mixer, after the tones in OKLab (`mixerScene` false, the web's `Mixer::scene` unset).
     public static let developMixerAfterRAW: DevelopParameters = {
@@ -160,7 +161,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-mixer-after-tones",
         count: 4096, seed: 0xDE7E_1013, inputScale: 8,
         reference: { Develop.apply($0, developMixerAfterRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
     /// Highlights by region (LocalMap.metal, then the develop kernel reading its map): the develop recipe with
     /// Highlights at −80, on an image. 64 × 64 reads the map texel for texel; 2048 × 2 averages two pixels into each
@@ -183,13 +184,13 @@ public enum EvidenceCatalog {
         name: "develop.highlights-by-region-64x64",
         count: 4096, seed: 0xDE7E_1013, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: region(width: 64, count: 4096))
     public static let developRegionWide = EvidenceCase(
         name: "develop.highlights-by-region-2048x2",
         count: 4096, seed: 0xDE7E_1014, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: region(width: 2048, count: 4096))
 
     /// Texture and Clarity (LocalMap.metal's two bands, then the develop kernel reading both): the develop recipe
@@ -221,13 +222,13 @@ public enum EvidenceCatalog {
         name: "develop.texture-clarity-64x64",
         count: 4096, seed: 0xDE7E_1017, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: presence(width: 64, count: 4096))
     public static let developPresenceWide = EvidenceCase(
         name: "develop.texture-clarity-2048x2",
         count: 4096, seed: 0xDE7E_1018, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: presence(width: 2048, count: 4096))
 
     /// Clarity from process version 14 (the recipe's process 3): the map's third band, Clarity's gain and its midtone
@@ -249,19 +250,19 @@ public enum EvidenceCatalog {
         name: "develop.texture-clarity-14-64x64",
         count: 4096, seed: 0xDE7E_1401, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: presence(presenceCalibratedRAW, width: 64, count: 4096))
     public static let developPresenceCalibratedWide = EvidenceCase(
         name: "develop.texture-clarity-14-2048x2",
         count: 4096, seed: 0xDE7E_1402, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: presence(presenceCalibratedRAW, width: 2048, count: 4096))
     public static let developPresenceLowered = EvidenceCase(
         name: "develop.clarity-14-lowered-64x64",
         count: 4096, seed: 0xDE7E_1403, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: presence(presenceLoweredRAW, width: 64, count: 4096))
 
     /// Dehaze (Haze.metal, with LocalMap.metal's guided passes, then the develop kernel reading the haze map and the
@@ -291,13 +292,13 @@ public enum EvidenceCatalog {
         name: "develop.dehaze-64x64",
         count: 4096, seed: 0xDE7E_1019, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: haze(width: 64, count: 4096))
     public static let developHazeWide = EvidenceCase(
         name: "develop.dehaze-2048x2",
         count: 4096, seed: 0xDE7E_1020, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 2048, imageReference: haze(width: 2048, count: 4096))
 
     /// The camera profile's pass (Develop.metal's `profilePass`, before the develop; `CameraProfilePass`): a camera of
@@ -365,7 +366,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-camera-profile",
         count: 4096, seed: 0xDE7E_1070, inputScale: 1.5,
         reference: { Develop.apply($0, developProfileRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
     /// A HueSatMap with values of its own under a plain edit, half a stop down.
     public static let developProfileValuesRAW: DevelopParameters = {
         var r = EditRecipe()
@@ -377,7 +378,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-camera-profile-value-map",
         count: 4096, seed: 0xDE7E_1071, inputScale: 1.5,
         reference: { Develop.apply($0, developProfileValuesRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
     /// The profile on a film negative: the pass, then the inversion, as the server orders them. The inputs are what
     /// a negative lets through, below its base; two stops up put its greys in the middle.
     public static let developProfileNegativeRAW: DevelopParameters = {
@@ -391,7 +392,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-camera-profile-negative",
         count: 4096, seed: 0xDE7E_1073, inputScale: 0.25,
         reference: { Develop.apply($0, developProfileNegativeRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
     /// The profile with Texture, Clarity and Highlights by region: the maps are of the image as decoded, and the
     /// develop reads them against the decoded pixel while it renders the profiled one.
     public static let profilePresenceRAW: DevelopParameters = {
@@ -403,7 +404,7 @@ public enum EvidenceCatalog {
         name: "develop.camera-profile-texture-clarity-64x64",
         count: 4096, seed: 0xDE7E_1072, inputScale: 1.5,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: presence(profilePresenceRAW, width: 64, count: 4096))
 
     /// The channels' tool on the photosites: red and blue in each other's place, alpha fed by green, over a colour.
@@ -435,12 +436,12 @@ public enum EvidenceCatalog {
         name: "develop.raw-channels-photosites",
         count: 4096, seed: 0xDE7E_1080, inputScale: 1.5,
         reference: { channels($0, channelSitesRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
     public static let developChannelPicture = EvidenceCase(
         name: "develop.raw-channels-picture",
         count: 4096, seed: 0xDE7E_1081, inputScale: 8,
         reference: { channels($0, channelPictureRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
     /// A colour stock of formulas (Develop's `SlideStock`): no maker's film and no standard. Sensitivities a Gaussian
     /// per layer; a response table 17 on a side whose slide darkens each channel along its own layer's log H, with
@@ -477,7 +478,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-slide",
         count: 4096, seed: 0xDE7E_1080, inputScale: 8,
         reference: { Develop.apply($0, slideRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
     /// Under tungsten, mixed at 60 with the neutral rendering, a stop up, on an HDR screen.
     public static let slideTungstenRAW: DevelopParameters = {
         var r = developRecipe
@@ -489,7 +490,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-hdr-slide-tungsten",
         count: 4096, seed: 0xDE7E_1081, inputScale: 8,
         reference: { Develop.apply($0, slideTungstenRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
     /// The white balance's light (a black body at 3,800 K), the tones at their defaults: the slide as it comes.
     public static let slideWhiteBalanceRAW: DevelopParameters = {
         var r = EditRecipe()
@@ -501,7 +502,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-slide-white-balance",
         count: 4096, seed: 0xDE7E_1082, inputScale: 4,
         reference: { Develop.apply($0, slideWhiteBalanceRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
     /// Sharpening and noise (Detail.metal, DetailKernel): a lit scene with the noise of a camera on it, denoised,
     /// sharpened, and both, against DetailFilter, each measuring the noise on the same picture. 128 × 128, one tile.
@@ -630,7 +631,7 @@ public enum EvidenceCatalog {
         name: "masks.layers-128x96",
         count: 12288, seed: 0x3A5C_1215, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
         width: 128, imageReference: { masksImage($0, recipe: masksRecipe) })
 
     /// A layer's edge (Masks.metal's `mask_edge_*`, MaskKernel's edge passes): the mask layers above with an edge
@@ -639,7 +640,7 @@ public enum EvidenceCatalog {
         name: "masks.edge-128x96",
         count: 12288, seed: 0x3A5C_1216, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
         width: 128, imageReference: { masksImage($0, recipe: masksEdgeRecipe) })
 
     public static let masksEdgeRecipe: EditRecipe = {
@@ -709,7 +710,7 @@ public enum EvidenceCatalog {
         name: "masks.tone-detail-128x96",
         count: 12288, seed: 0x3A5C_1216, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
         width: 128, imageReference: { input in
             masksTone(input, recipe: masksToneRecipe, parameters: masksToneRAW, layers: masksToneLayers)
         })
@@ -718,7 +719,7 @@ public enum EvidenceCatalog {
         name: "masks.tone-detail-file-128x96",
         count: 12288, seed: 0x3A5C_1217, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
         width: 128, imageReference: { input in
             masksTone(input, recipe: masksToneFileRecipe, parameters: masksToneFileParameters, layers: masksToneFileLayers)
         })
@@ -811,7 +812,7 @@ public enum EvidenceCatalog {
         name: "masks.model-128x96",
         count: 12288, seed: 0x3A5C_1216, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
         width: 128, imageReference: { input in
             let scene = masksScene(input, width: 128)
             let (w, h) = (128, 96)
@@ -864,7 +865,7 @@ public enum EvidenceCatalog {
         name: "masks.color-skin-128x96",
         count: 12288, seed: 0x3A5C_1218, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
         width: 128, imageReference: { input in
             let scene = masksScene(input, width: 128)
             let (w, h) = (128, 96)
@@ -909,7 +910,7 @@ public enum EvidenceCatalog {
         name: "masks.depth-band-128x96",
         count: 12288, seed: 0x3A5C_1217, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
         width: 128, imageReference: { input in
             let scene = masksScene(input, width: 128)
             let (w, h) = (128, 96)
@@ -966,7 +967,7 @@ public enum EvidenceCatalog {
         name: "masks.lens-128x96",
         count: 12288, seed: 0x3A5C_1217, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.05, maxP99DeltaE: 0.3,
         width: 128, imageReference: { input in
             let (w, h) = (128, 96)
             let corrected = LensModel.remap(
@@ -1070,13 +1071,13 @@ public enum EvidenceCatalog {
         name: "masks.sky-edge-64x64",
         count: 4096, seed: 0xDE7E_1015, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: sky(width: 64, count: 4096, seed: 0xDE7E_1015))
     public static let skyEdgeWide = EvidenceCase(
         name: "masks.sky-edge-4096x1",
         count: 4096, seed: 0xDE7E_1016, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 4096, imageReference: sky(width: 4096, count: 4096, seed: 0xDE7E_1016))
 
     /// The matte a sky case refines: a third of the image's size each way, its values drawn from the case's seed
@@ -1112,7 +1113,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-sdr-film",
         count: 4096, seed: 0xDE7E_1017, inputScale: 8,
         reference: { Develop.apply($0, developFilmRAW) },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1)
 
     /// Black and white on the develop recipe, at SDR, as a 64 × 64 tile of a frame 6,000 pixels across whose first
     /// pixel is at (`monoOrigin`): the film's exposure from its table, the developer, grain placed on the frame, and an
@@ -1156,13 +1157,13 @@ public enum EvidenceCatalog {
         name: "develop.raw-sdr-mono-64x64",
         count: 4096, seed: 0xDE7E_1018, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developMonoRAW, width: 64, count: 4096))
     public static let developMonoDeveloped = EvidenceCase(
         name: "develop.file-sdr-mono-64x64",
         count: 4096, seed: 0xDE7E_1019, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developMonoFile, width: 64, count: 4096))
     /// Colour film with a grain per dye layer (Tonalité's `grain_apply_layers`), placed on the frame as the mono
     /// cases': each channel flickering by its own noise and its own density.
@@ -1180,7 +1181,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-sdr-film-dye-grain-64x64",
         count: 4096, seed: 0xDE7E_6A1E, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developFilmGrainRAW, width: 64, count: 4096))
 
     /// The synthetic stock Tonalité's tests and parity case use (tonality-editor,
@@ -1233,7 +1234,7 @@ public enum EvidenceCatalog {
         name: "develop.raw-sdr-stock-64x64",
         count: 4096, seed: 0xDE7E_105B, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: mono(developStockRAW, width: 64, count: 4096))
 
     /// A stock under mask layers that move Blacks and Whites (`tone_params` on `layer_edit` in Tonalité's
@@ -1267,7 +1268,7 @@ public enum EvidenceCatalog {
         name: "develop.stock-mask-tones-64x64",
         count: 4096, seed: 0xDE7E_105C, inputScale: 1,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: { input in
             let (w, h) = (64, 64)
             let scene = stockMaskScene(input)
@@ -1306,13 +1307,13 @@ public enum EvidenceCatalog {
         name: "develop.raw-sdr-adjacency-64x64",
         count: 4096, seed: 0xDE7E_101A, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: adjacency(width: 64, count: 4096))
     public static let developAdjacencyWide = EvidenceCase(
         name: "develop.raw-sdr-adjacency-4096x1",
         count: 4096, seed: 0xDE7E_101B, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 4096, imageReference: adjacency(width: 4096, count: 4096))
 
     /// Colour film's halation (the density map's kernels holding the red layer's exposure, then the develop kernel
@@ -1340,13 +1341,13 @@ public enum EvidenceCatalog {
         name: "develop.raw-sdr-halation-64x64",
         count: 4096, seed: 0xDE7E_4A10, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 64, imageReference: halation(width: 64, count: 4096))
     public static let developHalationWide = EvidenceCase(
         name: "develop.raw-sdr-halation-4096x1",
         count: 4096, seed: 0xDE7E_4A11, inputScale: 8,
         reference: { $0 },
-        outputSpace: .rec2020, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
+        outputSpace: .displayP3, maxMeanDeltaE: 0.02, maxP99DeltaE: 0.1,
         width: 4096, imageReference: halation(width: 4096, count: 4096))
 
     // MARK: Depth

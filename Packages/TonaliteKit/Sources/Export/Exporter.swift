@@ -43,6 +43,15 @@ public struct ExportSettings: Codable, Equatable, Sendable {
             case .rec2020: CGColorSpace.itur_2020
             }
         }
+
+        /// The space the develop ends in for this export, as the server's export develops into its `DisplaySpace`.
+        var display: DevelopPack.Display {
+            switch self {
+            case .srgb: .srgb
+            case .displayP3: .displayP3
+            case .rec2020: .rec2020
+            }
+        }
     }
 
     public var format = Format.jpeg
@@ -82,6 +91,15 @@ public final class Exporter: @unchecked Sendable {
     private let warp: WarpKernel
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+
+    /// The linear colour space the developed texture is in, by the space the develop ended in.
+    private static func linear(_ display: DevelopPack.Display) -> CGColorSpace? {
+        switch display {
+        case .srgb: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+        case .displayP3: CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+        case .rec2020: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)
+        }
+    }
 
     public init(gpu: GPU) throws {
         self.gpu = gpu
@@ -124,12 +142,13 @@ public final class Exporter: @unchecked Sendable {
         let models = textures(models, for: recipe)
         let look = try look(recipe, lut)
         let distance = self.distance(depth, airlight, recipe, decoded)
+        // Developed into Display P3, the space the HEIC is written in.
         let sdr = try developed(
             decoded, recipe, headroom: 1, profile: profile, models: models, look: look, stock: stock, slide: slide,
-            distance: distance)
+            distance: distance, display: .displayP3)
         let hdr = try developed(
             decoded, recipe, headroom: Self.hdrHeadroom, profile: profile, models: models, look: look, stock: stock,
-            slide: slide, distance: distance)
+            slide: slide, distance: distance, display: .displayP3)
 
         let properties = Self.carriedProperties(from: source)
         let options: [CIImageRepresentationOption: Any] = [.hdrImage: hdr]
@@ -150,9 +169,12 @@ public final class Exporter: @unchecked Sendable {
     ) throws {
         let decoded = try decoder.decode(source, maxDimension: settings.longEdge ?? .max, toneMap: recipe.cameraToneMap)
         let profile = recipe.lens == nil ? nil : ImageDecoder.lensProfile(url: source)
+        // Developed into the file's own space (sRGB, Display P3 or Rec. 2020), as the server's export develops into
+        // its `DisplaySpace`: the gamut the picture is held to is the file's.
         let image = try developed(
             decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut),
-            stock: stock, slide: slide, distance: distance(depth, airlight, recipe, decoded), opaque: settings.format != .tiff)
+            stock: stock, slide: slide, distance: distance(depth, airlight, recipe, decoded), opaque: settings.format != .tiff,
+            display: settings.colorSpace.display)
             .settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
@@ -166,8 +188,9 @@ public final class Exporter: @unchecked Sendable {
         }
     }
 
-    /// The photo developed for `headroom`, then through the edit's crop, straighten, keystone and turns (the warp,
-    /// as Tonalité's export runs it after the develop), as a Core Image image (the right way up, linear Rec. 2020).
+    /// The photo developed for `headroom` into `display`, then through the edit's crop, straighten, keystone and turns
+    /// (the warp, as Tonalité's export runs it after the develop), as a Core Image image (the right way up, tagged with
+    /// `display`'s linear space).
     /// The model masks the recipe's layers read, as textures.
     private func textures(_ models: [String: ModelMask], for recipe: EditRecipe) -> [String: MTLTexture] {
         var out: [String: MTLTexture] = [:]
@@ -197,7 +220,7 @@ public final class Exporter: @unchecked Sendable {
     private func developed(
         _ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil, models: [String: MTLTexture] = [:],
         look: (lut: LookLut, table: LookTable)? = nil, stock: StockModel? = nil, slide: SlideStock? = nil,
-        distance: (map: MTLTexture, airlight: SIMD3<Double>)? = nil, opaque: Bool = true
+        distance: (map: MTLTexture, airlight: SIMD3<Double>)? = nil, opaque: Bool = true, display: DevelopPack.Display
     ) throws -> CIImage {
         var source = decoded.texture
         let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -230,7 +253,7 @@ public final class Exporter: @unchecked Sendable {
         }
         let parameters = DevelopParameters(
             recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, stock: stock, slide: slide,
-            sensor: decoded.camera, opaque: opaque)
+            sensor: decoded.camera, opaque: opaque, display: display)
         // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
         // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
         // is not needed again), so a 48 MP export needs no third picture in memory. A mask layer's own sharpness and
@@ -316,7 +339,7 @@ public final class Exporter: @unchecked Sendable {
         }
         commands.commit()
         commands.waitUntilCompleted()
-        guard let image = CIImage(mtlTexture: output, options: [.colorSpace: linearRec2020]) else {
+        guard let linear = Self.linear(display), let image = CIImage(mtlTexture: output, options: [.colorSpace: linear]) else {
             throw ExportError.noTexture
         }
         // Metal's rows run top to bottom, Core Image's bottom to top.

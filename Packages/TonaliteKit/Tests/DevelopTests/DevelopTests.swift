@@ -158,13 +158,24 @@ struct DevelopTests {
         }
     }
 
-    @Test("A developed file at the defaults is unchanged, within Display P3")
+    @Test("A developed file at the defaults is unchanged, within Display P3, and comes out in Display P3")
     func developedIdentity() {
         let p = Self.parameters(isRAW: false)
+        #expect(p.display == .displayP3 && p.toDisplay == DisplayMatrices.rec2020ToP3)
         for d in [RGB(0.5, 0.2, 0.1), RGB(0.05, 0.6, 0.9), RGB(0.9, 0.9, 0.2), RGB(0.01, 0.01, 0.02)] {
             let c = p.fromDisplay * d
-            #expect(Develop.apply(c, p).distance(to: c) < 1e-6, "\(d)")
+            #expect(Develop.apply(c, p).distance(to: d) < 1e-6, "\(d)")
         }
+        // Asked for another space, the develop ends in it: the same picture, in its primaries.
+        var r = EditRecipe()
+        r.exposure = 0.3
+        let p3 = Self.parameters(r, isRAW: true)
+        let srgb = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: true, display: .srgb)
+        let wide = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: true, display: .rec2020)
+        let c = RGB(0.3, 0.25, 0.2)
+        let inP3 = Develop.apply(c, p3)
+        #expect((DisplayMatrices.rec2020ToSRGB * (DisplayMatrices.p3ToRec2020 * inP3)).distance(to: Develop.apply(c, srgb)) < 1e-9)
+        #expect((DisplayMatrices.p3ToRec2020 * inP3).distance(to: Develop.apply(c, wide)) < 1e-9)
     }
 
     @Test("Black stays black, and nothing exceeds the headroom", arguments: [1.0, 2.5])
@@ -177,7 +188,7 @@ struct DevelopTests {
             let p = Self.parameters(r, headroom: headroom, isRAW: isRAW)
             #expect(Develop.apply(.zero, p).max() < 1e-9)
             for v in [0.5, 4.0, 100.0, 1e6] {
-                let out = p.toDisplay * Develop.apply(RGB(v, v * 0.3, v * 0.01), p)
+                let out = Develop.apply(RGB(v, v * 0.3, v * 0.01), p)
                 #expect(out.max() <= headroom + 1e-9 && out.min() >= -1e-9, "isRAW \(isRAW), \(v): \(out)")
             }
         }
@@ -188,9 +199,11 @@ struct DevelopTests {
         var r = EditRecipe()
         r.saturation = -100
         for isRAW in [true, false] {
-            let out = Develop.apply(RGB(0.3, 0.1, 0.05), Self.parameters(r, isRAW: isRAW))
-            // OKLab's neutral axis: Tonalité's Rec. 2020 matrix rows sum to 1 within 5e-4, so equal channels within that.
-            let lab = OKLab.from(out)
+            let p = Self.parameters(r, isRAW: isRAW)
+            let out = Develop.apply(RGB(0.3, 0.1, 0.05), p)
+            // OKLab's neutral axis (OKLab reads Rec. 2020; the develop ends in Display P3): Tonalité's Rec. 2020 matrix
+            // rows sum to 1 within 5e-4, so equal channels within that.
+            let lab = OKLab.from(p.fromDisplay * out)
             #expect(abs(lab.y) < 1e-7 && abs(lab.z) < 1e-7, "isRAW \(isRAW): \(lab)")
             #expect(abs(out.x - out.y) < 1e-3 * out.y && abs(out.z - out.y) < 1e-3 * out.y, "isRAW \(isRAW): \(out)")
         }
@@ -214,7 +227,8 @@ struct DevelopTests {
         func chroma(_ interlayer: Double?) -> Double {
             var r = EditRecipe()
             r.film = interlayer.map { Film(amount: 100, interlayer: $0) }
-            let lab = OKLab.from(Develop.apply(RGB(0.3, 0.18, 0.1), Self.parameters(r, isRAW: true)))
+            let p = Self.parameters(r, isRAW: true)
+            let lab = OKLab.from(p.fromDisplay * Develop.apply(RGB(0.3, 0.18, 0.1), p))
             return (lab.y * lab.y + lab.z * lab.z).squareRoot()
         }
         #expect(chroma(100) > chroma(45))

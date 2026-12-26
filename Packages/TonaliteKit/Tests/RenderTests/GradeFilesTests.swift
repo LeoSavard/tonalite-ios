@@ -38,9 +38,10 @@ private func middle(_ grader: FrameGrader, _ frame: CIImage, _ recipe: EditRecip
     #expect(grader.has(filesFor: recipe))
     let with = try middle(grader, frame, recipe)
     // As the reference develops it with the stock, and not as without.
-    let reference = Develop.apply(SIMD3(0.30, 0.16, 0.05), DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false, stock: EvidenceCatalog.stockModel))
+    // The grader develops into Rec. 2020 (the frame goes on to HLG), as the reference does here.
+    let reference = Develop.apply(SIMD3(0.30, 0.16, 0.05), DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false, stock: EvidenceCatalog.stockModel, display: .rec2020))
     #expect(abs(Double(with.x) - reference.x) < 0.01, "graded \(with), reference \(reference)")
-    let plain = Develop.apply(SIMD3(0.30, 0.16, 0.05), DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false))
+    let plain = Develop.apply(SIMD3(0.30, 0.16, 0.05), DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false, display: .rec2020))
     #expect(abs(with.x - without.x) > 0.01, "the stock changed nothing: \(with) against \(without); reference \(reference) plain \(plain)")
     grader.provide(stock: id, nil)
     #expect(!grader.has(filesFor: recipe))

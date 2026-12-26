@@ -183,7 +183,7 @@ public final class DevelopKernel {
         encoder.setBytes(&maskUniforms, length: maskUniforms.count * 4, index: 3)
         encoder.setBytes(&layerUniforms, length: layerUniforms.count * 16, index: 4)
         encoder.setBuffer(layerCurves, offset: 0, index: 6)
-        var lookUniforms = look.map { LookUniforms($0.lut, $0.table.lut) } ?? LookUniforms()
+        var lookUniforms = look.map { LookUniforms($0.lut, $0.table.lut, display: parameters.display) } ?? LookUniforms()
         encoder.setTexture(look?.table.texture ?? noLook, index: 7)
         // Clarity's wide band (process version 14 on).
         encoder.setTexture(map?.wide ?? noMap, index: 8)
@@ -207,7 +207,6 @@ struct DevelopUniforms {
     typealias F4 = SIMD4<Float>
     var wb: (F4, F4, F4)
     var toDisplay: (F4, F4, F4)
-    var fromDisplay: (F4, F4, F4)
     var light: F4
     var toe: F4
     var shoulder: F4
@@ -239,8 +238,8 @@ struct DevelopUniforms {
     var slideTone = F4(0, 0, 0, 0)
     var clarityRange = F4(0, 0, 0, 0)
     var sites: (F4, F4, F4, F4, F4) = (.zero, .zero, .zero, .zero, .zero)
-    var toSRGB: (F4, F4, F4)
-    var fromSRGB: (F4, F4, F4)
+    var toSRGB: (F4, F4, F4) = (.zero, .zero, .zero)
+    var fromSRGB: (F4, F4, F4) = (.zero, .zero, .zero)
     var channelRows: (F4, F4, F4, F4) = (.zero, .zero, .zero, .zero)
     var channelBack = F4(0, 0, 0, 0)
     var channelFlags = F4(0, 0, 0, 0)
@@ -254,16 +253,15 @@ struct DevelopUniforms {
         wb = columns(p.whiteBalance)
         primaries = columns(p.primaries)
         func row(_ v: SIMD4<Double>) -> F4 { F4(Float(v.x), Float(v.y), Float(v.z), Float(v.w)) }
-        toSRGB = columns(ChannelFinish.toSRGB)
-        fromSRGB = columns(ChannelFinish.fromSRGB)
         if let s = p.sites { sites = (row(s.rows[0]), row(s.rows[1]), row(s.rows[2]), row(s.rows[3]), F4(1, 0, 0, 0)) }
         if let f = p.finish {
+            toSRGB = columns(f.toSRGB)
+            fromSRGB = columns(f.fromSRGB)
             channelRows = (row(f.rows[0]), row(f.rows[1]), row(f.rows[2]), row(f.rows[3]))
             channelBack = f.background.map { F4(Float($0.x), Float($0.y), Float($0.z), 1) } ?? .zero
             channelFlags = F4(1, f.swaps ? 1 : 0, 0, 0)
         }
         toDisplay = columns(p.toDisplay)
-        fromDisplay = columns(p.fromDisplay)
         light = F4(Float(p.lightH), Float(p.lightS), Float(p.lightK), Float(p.gain))
         toe = F4(Float(p.black), Float(p.white), Float(p.toeK), Float(p.toePivot))
         shoulder = F4(Float(p.headroomStops), Float(p.shoulderWhite), Float(p.headroom), Float(p.encodedTop))
