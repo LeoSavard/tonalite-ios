@@ -80,6 +80,75 @@ struct WhiteBalanceTests {
         let out = m * shown
         #expect(abs(out.x - out.y) < 1e-9 && abs(out.z - out.y) < 1e-9)
     }
+
+    /// A camera of a real one's shape: two calibrations, multipliers that aren't 1 (the develop vectors' `balance`
+    /// group's is the camera-profile case's; this one is of the same kind, shorter).
+    static let camera = CameraColor(asShotMul: [1.9, 1, 1.6], calibrations: [
+        .init(temperatureK: 2856, xyzToCamera: [[1.34, -0.59, -0.10], [-0.83, 1.98, -0.19], [0.06, -0.16, 1.13]]),
+        .init(temperatureK: 6504, xyzToCamera: [[0.93, -0.23, -0.14], [-0.70, 1.66, 0.00], [0.03, -0.18, 0.74]]),
+    ])
+
+    @Test("The global white balance is the server's model with the camera that made the image, the re-adaptation without")
+    func modelByCamera() {
+        let camera = Self.camera
+        let asShot = camera.asShot
+        var r = EditRecipe()
+        r.whiteBalance = WhiteBalance(temperature: 4000, tint: 10)
+        let target = r.whiteBalance!.chromaticity
+        let with = DevelopParameters(r, asShot: asShot, headroom: 1, isRAW: true, sensor: camera, balance: camera)
+        #expect(with.whiteBalance.maxDifference(to: camera.rebalance(from: asShot, to: target)) < 1e-12)
+        // The camera known for the channels' tool alone (a Core Image decode): the working image is re-adapted.
+        let without = DevelopParameters(r, asShot: asShot, headroom: 1, isRAW: true, sensor: camera)
+        #expect(without.whiteBalance.maxDifference(to: ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)) < 1e-12)
+        #expect(with.whiteBalance.maxDifference(to: without.whiteBalance) > 1e-3, "two models, for a camera of its own")
+        // Both leave an edit at the as-shot white alone.
+        let plain = EditRecipe()
+        #expect(DevelopParameters(plain, asShot: asShot, headroom: 1, isRAW: true, balance: camera).whiteBalance.maxDifference(to: .identity) < 1e-12)
+        #expect(DevelopParameters(plain, asShot: asShot, headroom: 1, isRAW: true).whiteBalance.maxDifference(to: .identity) < 1e-12)
+    }
+
+    @Test("For a camera whose RGB is Rec. 2020's the two models are one matrix; for sRGB's, the server's is the re-adaptation in sRGB")
+    func modelsAgree() {
+        let target = WhiteBalance(temperature: 4000, tint: -15).chromaticity
+        // The develop vectors' camera (DevelopReferenceTests.camera): the working space itself.
+        let rec2020 = DevelopParameters.whiteBalance(asShot: WhitePoint.d65, target: target, camera: CameraColor.developed(.rec2020))
+        let adapted = DevelopParameters.whiteBalance(asShot: WhitePoint.d65, target: target, camera: nil)
+        #expect(rec2020.maxDifference(to: adapted) < 1e-9)
+        // An sRGB camera: the server holds the camera's green, so its matrix is the re-adaptation done in sRGB, carried
+        // to Rec. 2020; the phone's fallback holds Rec. 2020's green instead, the two apart by that scale alone.
+        let srgb = DevelopParameters.whiteBalance(asShot: WhitePoint.d65, target: target, camera: CameraColor.developed(.sRGB))
+        let toRec2020 = RGBColorSpace.sRGB.conversion(to: .rec2020)
+        let inSRGB = toRec2020 * ChromaticAdaptation.rebalance(in: .sRGB, asShot: WhitePoint.d65, target: target) * toRec2020.inverse
+        #expect(srgb.maxDifference(to: inSRGB) < 1e-9)
+        let scale = srgb[1, 1] / adapted[1, 1]
+        #expect((srgb * Matrix3(diagonal: SIMD3(repeating: 1 / scale))).maxDifference(to: adapted) < 1e-9)
+    }
+
+    @Test("The film negative's starting white leaves the mean grey under the model that renders it, with the camera and without")
+    func neutralisingWhite() {
+        let camera = Self.camera
+        let asShot = camera.asShot
+        let means: [SIMD3<Double>] = [SIMD3(0.31, 0.27, 0.19), SIMD3(0.12, 0.18, 0.30), SIMD3(0.5, 0.5, 0.5), SIMD3(0.8, 0.3, 0.2)]
+        for mean in means {
+            for balance in [camera, nil] as [CameraColor?] {
+                let white = DevelopParameters.white(neutralising: mean, asShot: asShot, camera: balance)
+                let out = DevelopParameters.whiteBalance(asShot: asShot, target: white, camera: balance) * mean
+                let grey = (out.x + out.y + out.z) / 3
+                #expect(
+                    abs(out.x - grey) < 1e-6 * grey && abs(out.y - grey) < 1e-6 * grey && abs(out.z - grey) < 1e-6 * grey,
+                    "\(mean) with \(balance == nil ? "the re-adaptation" : "the camera"): \(out)")
+            }
+        }
+        // The two picks are not one: the re-adaptation's white, rendered by the camera's model, leaves the mean a colour.
+        let mean = means[0]
+        let adapted = ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: asShot)
+        let out = camera.rebalance(from: asShot, to: adapted) * mean
+        #expect(abs(out.x - out.y) > 1e-4 * out.y || abs(out.z - out.y) > 1e-4 * out.y, "\(out)")
+        // A grey of the working image is grey already: the as-shot white, under either.
+        let grey = SIMD3<Double>(repeating: 0.18)
+        let same = DevelopParameters.white(neutralising: grey, asShot: asShot, camera: camera)
+        #expect(abs(same.x - asShot.x) < 1e-9 && abs(same.y - asShot.y) < 1e-9)
+    }
 }
 
 @Suite("Edit recipe")

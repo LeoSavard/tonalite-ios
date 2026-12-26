@@ -1224,7 +1224,8 @@ final class EditorModel {
         }
         guard let pixels = renderer?.sourcePixels(edge: 256), let shot = renderer?.asShot else { return }
         let (negative, mean) = Negative.start(pixels.rgb)
-        let white = WhiteBalance(ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: shot))
+        // Picked by the model that renders it (`DevelopParameters.whiteBalance`): the camera's where it made the image.
+        let white = WhiteBalance(DevelopParameters.white(neutralising: mean, asShot: shot, camera: renderer?.balance))
         recipe.negative = negative
         recipe.whiteBalance = WhiteBalance(
             temperature: min(max(white.temperature.rounded(), 2000), 12000), tint: min(max(white.tint.rounded(), -150), 150))
@@ -1658,6 +1659,7 @@ final class EditorModel {
         loupeRenderer?.isRAW = isRAW
         loupeRenderer?.asShot = asShot
         loupeRenderer?.sensor = renderer?.sensor
+        loupeRenderer?.balance = renderer?.balance
         loupeRenderer?.recipe = recipe
         loupeSource = source
         refreshLoupe()
@@ -2527,6 +2529,7 @@ final class EditorModel {
     ) {
         renderer?.asShot = decoded.asShot
         renderer?.sensor = decoded.camera
+        renderer?.balance = decoded.balance
         knowsPhotosites = decoded.isRAW && decoded.camera != nil
         renderer?.isRAW = decoded.isRAW
         viewport = .fit
