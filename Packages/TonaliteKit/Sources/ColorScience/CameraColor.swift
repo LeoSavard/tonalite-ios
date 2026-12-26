@@ -157,4 +157,21 @@ extension CameraColor {
         let toWork = chosen.camToRec2020 * Matrix3(diagonal: chosen.mul)
         return toWork * fromCamera.inverse
     }
+
+    /// The white that makes `mean`, a colour of the working image this camera made (developed at `asShot`: its
+    /// multipliers and matrix resolved there, as `proxyMatrix` made it), come out grey when the image is rendered at
+    /// that white by the server's model (`rebalance`): the colour back to camera RGB through the inverse of what made
+    /// the image, then the server's `neutral_xy` (`neutral`: the camera's matrix at the white's own temperature,
+    /// iterated). What the film negative starts from (the web's `setNegative`); `ChromaticAdaptation.white(neutralising:)`
+    /// is the same pick for the re-adaptation, and picks a white the server's model does not make grey (ΔE 1 to 5
+    /// on the owner's cameras). The baseline exposure's gain cancels: a neutral is a direction. `asShot` back when the
+    /// colour has no direction (not positive, not finite).
+    public func white(neutralising mean: SIMD3<Double>, developedAt asShot: Chromaticity) -> Chromaticity {
+        let shot = resolved(white: asShot)
+        let fromCamera = shot.camToRec2020 * Matrix3(diagonal: shot.mul)
+        let camera = fromCamera.inverse * mean
+        let sum = camera.x + camera.y + camera.z
+        guard sum > 0, sum.isFinite else { return asShot }
+        return neutral(camera)
+    }
 }

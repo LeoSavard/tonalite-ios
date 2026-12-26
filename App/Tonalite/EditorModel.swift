@@ -1224,7 +1224,8 @@ final class EditorModel {
         }
         guard let pixels = renderer?.sourcePixels(edge: 256), let shot = renderer?.asShot else { return }
         let (negative, mean) = Negative.start(pixels.rgb)
-        let white = WhiteBalance(ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: shot))
+        // Picked by the model that renders it (`DevelopParameters.whiteBalance`): the camera's where it made the image.
+        let white = WhiteBalance(DevelopParameters.white(neutralising: mean, asShot: shot, camera: renderer?.balance))
         recipe.negative = negative
         recipe.whiteBalance = WhiteBalance(
             temperature: min(max(white.temperature.rounded(), 2000), 12000), tint: min(max(white.tint.rounded(), -150), 150))

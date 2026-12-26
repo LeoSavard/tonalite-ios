@@ -106,6 +106,31 @@ struct CameraColorTests {
         #expect(camera.rebalance(from: camera.asShot, to: target).maxDifference(to: .identity) > 0.05)
     }
 
+    @Test("The white that neutralises a colour of the image is the one the camera's model makes it grey under")
+    func neutralisingWhite() {
+        let camera = Self.twoLights
+        let asShot = camera.asShot
+        // The camera's own white, as the proxy shows it, is grey: the as-shot white back.
+        let shown = camera.proxyMatrix(developed: false) * (camera.xyzToCamera(at: camera.resolved(white: asShot).temperature) * asShot.xyz())
+        #expect(abs(shown.x - shown.y) < 1e-9 * shown.y && abs(shown.z - shown.y) < 1e-9 * shown.y, "\(shown)")
+        let back = camera.white(neutralising: shown, developedAt: asShot)
+        #expect(abs(back.x - asShot.x) < 1e-9 && abs(back.y - asShot.y) < 1e-9)
+        // Any colour: rendered at the white picked for it, it is grey; the baseline (in the proxy) changes nothing.
+        for c in [SIMD3(0.2, 0.3, 0.1), SIMD3(0.05, 0.04, 0.09), SIMD3(1.2, 0.9, 0.7)] {
+            for baseline in [nil, 2.5] as [Double?] {
+                var cam = camera
+                cam.baselineExposure = baseline
+                let mean = cam.proxyMatrix(developed: false) * c
+                let white = cam.white(neutralising: mean, developedAt: asShot)
+                let out = cam.rebalance(from: asShot, to: white) * mean
+                #expect(abs(out.x - out.y) < 1e-9 * out.y && abs(out.z - out.y) < 1e-9 * out.y, "\(c) \(String(describing: baseline)): \(out)")
+            }
+        }
+        // A colour with no direction: the as-shot white.
+        let none = camera.white(neutralising: SIMD3(repeating: 0), developedAt: asShot)
+        #expect(none.x == asShot.x && none.y == asShot.y)
+    }
+
     @Test("The server's JSON reads")
     func json() throws {
         let data = Data("""

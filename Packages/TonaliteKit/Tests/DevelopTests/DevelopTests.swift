@@ -123,6 +123,32 @@ struct WhiteBalanceTests {
         let scale = srgb[1, 1] / adapted[1, 1]
         #expect((srgb * Matrix3(diagonal: SIMD3(repeating: 1 / scale))).maxDifference(to: adapted) < 1e-9)
     }
+
+    @Test("The film negative's starting white leaves the mean grey under the model that renders it, with the camera and without")
+    func neutralisingWhite() {
+        let camera = Self.camera
+        let asShot = camera.asShot
+        let means: [SIMD3<Double>] = [SIMD3(0.31, 0.27, 0.19), SIMD3(0.12, 0.18, 0.30), SIMD3(0.5, 0.5, 0.5), SIMD3(0.8, 0.3, 0.2)]
+        for mean in means {
+            for balance in [camera, nil] as [CameraColor?] {
+                let white = DevelopParameters.white(neutralising: mean, asShot: asShot, camera: balance)
+                let out = DevelopParameters.whiteBalance(asShot: asShot, target: white, camera: balance) * mean
+                let grey = (out.x + out.y + out.z) / 3
+                #expect(
+                    abs(out.x - grey) < 1e-6 * grey && abs(out.y - grey) < 1e-6 * grey && abs(out.z - grey) < 1e-6 * grey,
+                    "\(mean) with \(balance == nil ? "the re-adaptation" : "the camera"): \(out)")
+            }
+        }
+        // The two picks are not one: the re-adaptation's white, rendered by the camera's model, leaves the mean a colour.
+        let mean = means[0]
+        let adapted = ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: asShot)
+        let out = camera.rebalance(from: asShot, to: adapted) * mean
+        #expect(abs(out.x - out.y) > 1e-4 * out.y || abs(out.z - out.y) > 1e-4 * out.y, "\(out)")
+        // A grey of the working image is grey already: the as-shot white, under either.
+        let grey = SIMD3<Double>(repeating: 0.18)
+        let same = DevelopParameters.white(neutralising: grey, asShot: asShot, camera: camera)
+        #expect(abs(same.x - asShot.x) < 1e-9 && abs(same.y - asShot.y) < 1e-9)
+    }
 }
 
 @Suite("Edit recipe")

@@ -174,7 +174,14 @@ the server's WGSL spells it (2026-12-26; PEER.md P-80):
   (`ChromaticAdaptation.rebalance`, Bradford held on the working space's green): the same matrix for a camera whose
   RGB is Rec. 2020's, a model of its own otherwise. The mask layers' own white is unchanged (the owner's L1: a
   diagonal in Bradford's cone space, `MaskParameters`). Measured by the develop vectors' white-balance edits: the
-  `balance` group's camera is of a real one's shape (docs/TESTING.md, "The whole develop").
+  `balance` group's camera is of a real one's shape (docs/TESTING.md, "The whole develop"). A white picked from a
+  colour follows the model that renders: the film negative's starting white, which makes the inverted picture's mean
+  grey (`setNegative`), is the camera's own neutral where the camera made the image
+  (`CameraColor.white(neutralising:developedAt:)`: the mean back to camera RGB through the inverse of the proxy's
+  matrix, then the server's `neutral_xy`; `DevelopParameters.white(neutralising:asShot:camera:)`), the re-adaptation's
+  inverse where not; the old pick under the new model left the mean ΔE 1 to 5 from grey on the owner's cameras.
+  Photos already edited on the phone with a white balance of their own open rendered by the new model: up to ΔE 5.7
+  apart from before at −1500 K on the vectors' camera, the owner's decision (L9).
 - **The display matrices are the server's digits.** `ColorScience/DisplayMatrices.swift` copies `REC2020_TO_P3` and
   `REC2020_TO_SRGB` from `crates/color/src/mat.rs` (ten digits), and inverts them as `mat::inverse` does, operation
   for operation; the phone's own derivation from chromaticities is within 5 × 10⁻¹¹ of them

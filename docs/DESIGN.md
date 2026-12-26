@@ -341,7 +341,8 @@ tint / 3000 toward green; `rebalance` held on green); a process 1 recipe is read
 process 2. The rest of process 1 is process 2's. Since 2026-12-26 (the owner's choice) the white balance of a photo
 whose camera made the working image (the phone's own decode, a server's proxy) is the server's model itself
 (`CameraColor.rebalance`: multipliers and matrix resolved at the chosen white, composed into the one uniform), and
-`rebalance` stays for the files decoded without one (docs/PARITY.md, "Numerics"). Kept since 2026-12-22 and run on every machine: the `develop`
+`rebalance` stays for the files decoded without one (docs/PARITY.md, "Numerics"); the film negative's starting white
+is picked by the same model (`DevelopParameters.white(neutralising:asShot:camera:)`), so the mean it makes grey comes out grey. Kept since 2026-12-22 and run on every machine: the `develop`
 reference vectors hold `Develop.apply` to the server's pass over 528 colours and 62 edits, each read through the
 phone's translation (docs/TESTING.md, "The whole develop"); their first run found a developed file's negative and a
 layer's mixer rendered apart, fixed there.

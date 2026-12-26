@@ -330,6 +330,17 @@ public struct DevelopParameters: Sendable {
         return ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
     }
 
+    /// The white that makes `mean`, a colour of the working image, grey under `whiteBalance(asShot:target:camera:)`
+    /// with it as the target: the camera's own neutral where `camera` made the image
+    /// (`CameraColor.white(neutralising:developedAt:)`, the server's `neutral_xy`), the re-adaptation's inverse
+    /// without (`ChromaticAdaptation.white(neutralising:)`). What the film negative starts from (the web's
+    /// `setNegative`): the inverted picture's mean made grey. The two picks differ for a camera of its own, so the
+    /// pick must be the model's that renders.
+    public static func white(neutralising mean: SIMD3<Double>, asShot: Chromaticity, camera: CameraColor?) -> Chromaticity {
+        if let camera { return camera.white(neutralising: mean, developedAt: asShot) }
+        return ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: asShot)
+    }
+
     /// Whether the photo is rendered in black and white.
     public var mono: Bool { !monoTable.isEmpty }
 
