@@ -177,13 +177,16 @@ pub fn run(args: &[String], out: &str) -> Result<(String, serde_json::Value), St
         None => 2560,
     };
     let name = option(args, "--name").or(kind).unwrap_or("mosaic").to_string();
-    let (full, proxy) = gpu::develop(&m, long_edge)?;
+    let (full, proxy, made_on) = gpu::develop(&m, long_edge)?;
     let mut body = json!({
         "mosaic": m.json(kind.is_some()),
         "longEdge": long_edge,
         "full": { "width": full.0, "height": full.1 },
         "proxy": { "width": proxy.0, "height": proxy.1 },
     });
+    // The GPU that made them and how it stores a half float (`common::gpu::describe`): the Swift test emulates
+    // that store (`Half.Storage`) from `halfRounding`.
+    body.as_object_mut().unwrap().extend(made_on.as_object().cloned().unwrap_or_default());
     if kind.is_some() {
         body["full"]["data"] = json!(base64(&full.2));
         body["proxy"]["data"] = json!(base64(&proxy.2));
@@ -220,7 +223,9 @@ fn base64(bytes: &[u8]) -> String {
 
 #[cfg(not(feature = "gpu"))]
 mod gpu {
-    pub fn develop(_: &super::Mosaic, _: u32) -> Result<((u32, u32, Vec<u8>), (u32, u32, Vec<u8>)), String> {
+    pub fn develop(
+        _: &super::Mosaic, _: u32,
+    ) -> Result<((u32, u32, Vec<u8>), (u32, u32, Vec<u8>), serde_json::Value), String> {
         Err("the ingest runs on the GPU: build the harness with its `gpu` feature".into())
     }
 }
@@ -233,8 +238,9 @@ mod gpu {
     type Picture = (u32, u32, Vec<u8>);
 
     /// What the server makes of the mosaic: the full-size demosaic (cropped, not oriented), and the proxy at
-    /// `long_edge`, oriented as the worker's `decode_full` orients it. Both as RGBA half floats, rows top first.
-    pub fn develop(m: &super::Mosaic, long_edge: u32) -> Result<(Picture, Picture), String> {
+    /// `long_edge`, oriented as the worker's `decode_full` orients it. Both as RGBA half floats, rows top first;
+    /// with them, the GPU that made them (`common::gpu::describe`).
+    pub fn develop(m: &super::Mosaic, long_edge: u32) -> Result<(Picture, Picture, serde_json::Value), String> {
         fn e<E: std::fmt::Display>(x: E) -> String {
             x.to_string()
         }
@@ -253,9 +259,11 @@ mod gpu {
         let tex = ingest.demosaic(&gpu, &input, m.wb, true).map_err(e)?;
         let full = tonality_engine::read_rgba16(&gpu, &tex).map_err(e)?;
         let proxy = ingest.proxy(&gpu, &input, m.wb, long_edge).map_err(e)?.oriented(m.flip);
+        let made_on = crate::common::gpu::describe(&gpu, &ingest)?;
         Ok((
             (full.width, full.height, full.to_f16_bytes()),
             (proxy.width, proxy.height, proxy.to_f16_bytes()),
+            made_on,
         ))
     }
 }
