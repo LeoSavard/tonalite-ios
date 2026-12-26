@@ -271,6 +271,9 @@ final class OwnerNotes: XCTestCase {
     func testBlackAndWhite() throws {
         let app = try open(raw: true)
         show("effects", in: app)
+        // Left in black and white by an earlier test, it is chosen already, and choosing it again would turn it off (2026-12-25).
+        XCTAssertTrue(app.buttons["look.menu"].waitForExistence(timeout: 5), "no Film type")
+        if app.filmType == "Black & white" { XCTAssertTrue(app.chooseFilmType("Black & white")) }
         XCTAssertTrue(app.chooseFilmType("Black & white"), "no Black & white in Film type")
         let pan = app.buttons["film.panchromatic"]
         XCTAssertTrue(pan.waitForExistence(timeout: 3), "the film types")

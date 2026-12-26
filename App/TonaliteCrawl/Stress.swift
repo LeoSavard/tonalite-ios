@@ -149,6 +149,9 @@ struct Look {
         // iOS's own page about privacy (the keyboard's Dictate key asks "Enable Dictation?", whose About opens it):
         // drawn in the app, left by its "close".
         if bars.contains(where: { $0.hasSuffix("& Privacy") }) { return "a privacy page of iOS" }
+        // Over the page it was opened from, which stays in the tree. A tap hides its controls: nothing but the picture then, and
+        // a tap brings them back (taken for a blank screen on 2026-12-25).
+        if has(id: "fullscreen.picture") { return "full screen" }
         if has(id: "camera.shutter") { return "the camera, photo" }
         if has(id: "camera.record") || has(label: "Close the camera") { return "the camera, video" }
         if has(id: "export.start") { return "Export" }
@@ -203,9 +206,9 @@ final class Monkey {
             switch self {
             case .photos: ["Photos", "Merge photos", "Home", "the glossary"]
             case .editor: ["the photo editor", "Export", "View", "a look's sections", "film stocks' help", "the glossary"]
-            case .videos: ["Videos", "Takes", "a take", "Takes' develop", "a clip", "your clips", "a page"]
+            case .videos: ["Videos", "Takes", "a take", "Takes' develop", "a clip", "your clips", "a page", "full screen"]
             case .timeline: ["a timeline", "the timeline's settings", "the timeline's history", "the timeline's exports",
-                             "a title", "your clips", "a clip", "export on your server"]
+                             "a title", "your clips", "a clip", "export on your server", "full screen"]
             case .camera: ["the camera, photo", "the camera, video"]
             case .settings: ["Settings", "the camera's settings", "the glossary", "pairing"]
             }
@@ -620,6 +623,7 @@ final class Monkey {
         case "a picker of iOS": ways = ["Cancel", "Close", "Done"]
         case "a privacy page of iOS": ways = ["close", "Close", "Done"]
         case "the camera, photo", "the camera, video": ways = ["camera.close", "Close the camera"]
+        case "full screen": ways = ["fullscreen.close"]
         case "the photo editor": ways = ["Show the tools and what was on the photo", "Back to Tonalité"]
         default: ways = ["timeline.done", "title.done", "Done", "Close", "Cancel", "OK"]
         }
