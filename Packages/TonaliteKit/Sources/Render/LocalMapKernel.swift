@@ -20,7 +20,8 @@ public struct RegionMap: @unchecked Sendable {
     public let small: MTLTexture
     /// The size of the image it was made from, in pixels.
     public let frame: SIMD2<Float>
-    /// Map texels per pixel of the image being developed, across and down.
+    /// The developed image's pixels per map texel, across and down: the server's `k` (`map_texel`), which the
+    /// develop step divides by.
     public var scale: SIMD2<Float>
     /// Where the developed image's first pixel sits in the frame, in the developed image's pixels.
     public var origin = SIMD2<Float>(0, 0)
@@ -30,7 +31,7 @@ public struct RegionMap: @unchecked Sendable {
     /// proxy).
     public func reading(part origin: SIMD2<Float>, ofFrame full: SIMD2<Float>) -> RegionMap {
         var placed = self
-        placed.scale = scale * frame / full
+        placed.scale = scale * full / frame
         placed.origin = origin
         return placed
     }
@@ -136,9 +137,8 @@ public final class LocalMapKernel {
         // Both bands side by side: the texture band's (a, b) then the clarity band's, as the reference packs them.
         Self.run(encoder, pack, fine, a, third: map)
         encoder.endEncoding()
-        let inverse = 1 / Float(k)
         return RegionMap(
-            texture: a, wide: wide, small: small, frame: SIMD2(Float(width), Float(height)), scale: SIMD2(inverse, inverse))
+            texture: a, wide: wide, small: small, frame: SIMD2(Float(width), Float(height)), scale: SIMD2(Float(k), Float(k)))
     }
 }
 #endif

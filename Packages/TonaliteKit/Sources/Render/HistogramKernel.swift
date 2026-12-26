@@ -49,7 +49,7 @@ public final class HistogramKernel {
     ) {
         memset(buffer.contents(), 0, buffer.length)
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
-        var matrix = RGBColorSpace.rec2020.conversion(to: .displayP3).metalFloat3x3
+        var matrix = DisplayMatrices.rec2020ToP3.metalFloat3x3
         let t = Self.thresholds(headroom: headroom)
         var params = HistogramParams(stride: SIMD2(UInt32(stride), UInt32(stride)), hiT: t.high, loT: t.low)
         encoder.label = "histogram"

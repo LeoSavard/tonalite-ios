@@ -14,7 +14,7 @@ public struct DensityTexture: @unchecked Sendable {
     public let texture: MTLTexture
     /// The size of the image it was made from, in pixels.
     public let frame: SIMD2<Float>
-    /// Map texels per pixel of the image being developed, across and down.
+    /// The developed image's pixels per map texel, across and down: the server's `k`, which the develop step divides by.
     public var scale: SIMD2<Float>
 
     /// The map as an image that is part of the frame reads it: a frame `full` pixels across in the part's pixels (the
@@ -22,7 +22,7 @@ public struct DensityTexture: @unchecked Sendable {
     /// sits is the develop step's `frame` origin.
     public func reading(ofFrame full: SIMD2<Float>) -> DensityTexture {
         var placed = self
-        placed.scale = scale * frame / full
+        placed.scale = scale * full / frame
         return placed
     }
 }
@@ -107,8 +107,7 @@ public final class DensityMapKernel {
             dispatch(blur, to)
         }
         encoder.endEncoding()
-        let inverse = 1 / Float(k)
-        return DensityTexture(texture: a, frame: SIMD2(Float(width), Float(height)), scale: SIMD2(inverse, inverse))
+        return DensityTexture(texture: a, frame: SIMD2(Float(width), Float(height)), scale: SIMD2(Float(k), Float(k)))
     }
 }
 #endif

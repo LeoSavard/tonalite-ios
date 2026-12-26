@@ -33,14 +33,6 @@ public enum DevelopPack {
         }
     }
 
-    /// `mat.rs`'s `REC2020_TO_P3` and `REC2020_TO_SRGB`, as the server packs them (rows).
-    static let rec2020ToP3 = Matrix3(
-        rows: SIMD3(1.3435782526, -0.2821796705, -0.0613985821), SIMD3(-0.0652974528, 1.0757879158, -0.0104904631),
-        SIMD3(0.0028217873, -0.0195984945, 1.0167767073))
-    static let rec2020ToSRGB = Matrix3(
-        rows: SIMD3(1.6604910021, -0.5876411388, -0.0728498633), SIMD3(-0.1245504745, 1.1328998971, -0.0083494226),
-        SIMD3(-0.0181507634, -0.100578898, 1.1187296614))
-
     /// The server's `DEFAULT_BLACK_EV` and `DEFAULT_WHITE_EV`: where an edit's `blackEv` and `whiteEv` sit at Blacks
     /// and Whites 0, which the recipe holds as the sliders (`ServerEdit`'s `blackZeroEV`, `whiteZeroEV`).
     static let defaultBlackEV = -8.0
@@ -84,9 +76,10 @@ public enum DevelopPack {
             camToWork = p.primaries * p.whiteBalance
         }
         u.camToWork = columns(camToWork)
+        // `mat.rs`'s `REC2020_TO_SRGB` and `REC2020_TO_P3`, as the server packs them (`DisplayMatrices`).
         let toDisplay: Matrix3 = switch display {
-        case .srgb: rec2020ToSRGB
-        case .displayP3: rec2020ToP3
+        case .srgb: DisplayMatrices.rec2020ToSRGB
+        case .displayP3: DisplayMatrices.rec2020ToP3
         case .rec2020: Matrix3.identity
         }
         u.workToDisp = columns(toDisplay)
@@ -246,7 +239,7 @@ public enum DevelopPack {
     /// server's own steps (its `mat::inverse` written out below): `ChannelSites` reaches the same rows by the phone's
     /// inverse, which rounds a lane a Float's ulp apart now and then.
     static func siteUniform(_ c: Channels, camToWork m: Matrix3) -> [SIMD4<Float>] {
-        let back = serverInverse(m)
+        let back = DisplayMatrices.inverse(m)
         // A row over camera RGB, as one over the working colour.
         let rows: [SIMD4<Double>] = c.rows.map { r in
             func column(_ j: Int) -> Double { r.x * back[0, j] + r.y * back[1, j] + r.z * back[2, j] }
@@ -257,19 +250,6 @@ public enum DevelopPack {
             return SIMD4(lane(0), lane(1), lane(2), lane(3))
         }
         return [out(0), out(1), out(2), f4(rows[3]), SIMD4(1, 0, 0, 0)]
-    }
-
-    /// `mat::inverse`, operation for operation, so a lane rounds as the server's does.
-    static func serverInverse(_ m: Matrix3) -> Matrix3 {
-        let (a, b, c) = (m[0, 0], m[0, 1], m[0, 2])
-        let (d, e, f) = (m[1, 0], m[1, 1], m[1, 2])
-        let (g, h, i) = (m[2, 0], m[2, 1], m[2, 2])
-        let (ca, cb, cc) = (e * i - f * h, -(d * i - f * g), d * h - e * g)
-        let det = a * ca + b * cb + c * cc
-        return Matrix3(
-            rows: SIMD3(ca / det, -(b * i - c * h) / det, (b * f - c * e) / det),
-            SIMD3(cb / det, (a * i - c * g) / det, -(a * f - c * d) / det),
-            SIMD3(cc / det, -(a * h - b * g) / det, (a * e - b * d) / det))
     }
 
     static func unit(_ v: Double) -> Float { Float(clamp(v, -100, 100) / 100) }

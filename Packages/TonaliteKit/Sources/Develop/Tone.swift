@@ -3,7 +3,8 @@
 // The tone stage, in double precision: Tonalité's (tonality-editor: crates/color/src/tone.rs and spline.rs,
 // shaders/develop/light.wgsl and develop/tone.wgsl), ported. The light controls act on each pixel's luminance in
 // stops from grey; the base curve log-encodes luminance between a black and a white point, with a logistic toe and a
-// straight segment meeting a shoulder above grey; then the user's monotone curve.
+// straight segment meeting a shoulder above grey; then the user's monotone curve. Each formula is written as the
+// server's WGSL writes it (docs/PARITY.md, "Numerics").
 //
 // One extension for HDR screens, a placeholder until the owner chooses by eye: with headroom H above SDR white, the
 // shoulder reaches H instead of 1 and the white point moves up by the extra stops, so the light past SDR white is
@@ -14,7 +15,8 @@ import Foundation
 public enum Tone {
     /// Middle grey (0.18), sRGB-encoded.
     public static let greyEncoded = 0.4613561295
-    /// SDR white over grey, in stops: log2(1 / 0.18).
+    /// SDR white over grey, in stops: log2(1 / 0.18), the server's `HEADROOM_STOPS` digit for digit (`tone.rs`,
+    /// `tone.wgsl`; the same Float, so Develop.metal reads it from the uniform rather than a literal of its own).
     public static let headroomStops = 2.47393118833241
     /// The shoulder's order.
     public static let shoulderOrder = 3.0
@@ -85,16 +87,35 @@ public enum Tone {
         return k + (headroom - k) * (1 - pow(1 - t, n))
     }
 
-    // MARK: Transfer, extended past 1 (an HDR screen's values)
+    // MARK: Transfer (the server's common/transfer.wgsl and develop/tone.wgsl)
 
-    public static func encode(_ y: Double) -> Double {
-        if y <= 0 { return 0 }
-        return y <= 0.0031308 ? 12.92 * y : 1.055 * pow(y, 1 / 2.4) - 0.055
+    /// `srgb_encode1`: linear light to its sRGB-encoded value, clamped to white.
+    public static func encode(_ x: Double) -> Double {
+        let v = clamp(x, 0, 1)
+        if v <= 0.0031308 { return 12.92 * v }
+        return 1.055 * pow(v, 1 / 2.4) - 0.055
     }
 
-    public static func decode(_ e: Double) -> Double {
-        if e <= 0 { return 0 }
-        return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4)
+    /// `srgb_decode1`: an sRGB-encoded value to linear light, clamped to white.
+    public static func decode(_ x: Double) -> Double {
+        let v = clamp(x, 0, 1)
+        if v <= 0.04045 { return v / 12.92 }
+        return pow((v + 0.055) / 1.055, 2.4)
+    }
+
+    /// `tone_encode`: `encode` up to the screen's `headroom` over SDR white rather than white (an HDR screen's values).
+    public static func encode(_ x: Double, headroom h: Double) -> Double {
+        let v = clamp(x, 0, max(h, 1))
+        if v <= 0.0031308 { return 12.92 * v }
+        return 1.055 * pow(v, 1 / 2.4) - 0.055
+    }
+
+    /// `tone_decode`: `decode`, past white when there is headroom (`h` > 1).
+    public static func decode(_ e: Double, headroom h: Double) -> Double {
+        if h <= 1 { return decode(e) }
+        let v = max(e, 0)
+        if v <= 0.04045 { return v / 12.92 }
+        return pow((v + 0.055) / 1.055, 2.4)
     }
 
     // MARK: The user's curve
@@ -109,14 +130,27 @@ public enum Tone {
         }
     }
 
-    /// A LUT at `v`, linearly between entries; past 1 (HDR), continued at slope 1 from its end.
-    public static func sample(_ lut: [Double], _ v: Double) -> Double {
-        if v > 1 { return lut[lut.count - 1] + (v - 1) }
+    /// `lut_sample`: a LUT at `v`, clamped to 0…1, linearly between entries.
+    static func lutSample(_ lut: [Double], _ v: Double) -> Double {
         let last = lut.count - 1
         let f = clamp(v, 0, 1) * Double(last)
         let i0 = min(Int(f.rounded(.down)), last)
         let i1 = min(i0 + 1, last)
         return lut[i0] + (lut[i1] - lut[i0]) * (f - f.rounded(.down))
+    }
+
+    /// A layer's curve at `v` (`layer_curve_at`): past 1, which only an HDR screen's develop reaches, it continues at
+    /// slope 1 from its end, whatever the screen.
+    public static func sample(_ lut: [Double], _ v: Double) -> Double {
+        if v > 1 { return lut[lut.count - 1] + (v - 1) }
+        return lutSample(lut, v)
+    }
+
+    /// The user's curve at `v` with the screen's `headroom` (`user_curve`): past 1, on an HDR screen alone, it continues
+    /// from its last value at slope 1.
+    public static func sample(_ lut: [Double], _ v: Double, headroom h: Double) -> Double {
+        if v > 1 && h > 1 { return lut[lut.count - 1] + (v - 1) }
+        return lutSample(lut, v)
     }
 }
 

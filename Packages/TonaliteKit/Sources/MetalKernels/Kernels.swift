@@ -164,7 +164,7 @@ public final class Kernels {
 
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Tonalite", category: "kernels")
     /// How the sources are compiled, as part of each binary's name: a change of options is a change of binary.
-    private static let compileKey = "msl3.0-invariant"
+    private static let compileKey = "msl3.0-invariant-safe"
 
     /// The kernels' GPU binaries between launches: in the caches, which the system may empty whenever it needs the
     /// room (each kernel is then compiled from its source again). A folder of the program's own: on a Mac the caches
@@ -194,10 +194,14 @@ public final class Kernels {
         guard let dir = folder ?? KernelTable.folder else { throw SetupError("the Kernels folder is missing from the bundle") }
         self.dir = dir
         table = KernelTable.shipped
-        // As wgpu compiles MSL for Metal: the default (fast) math, invariance preserved.
+        // IEEE semantics (`.safe`), invariance preserved: the server's reference renders, which the phone's kernels are
+        // held to, are Vulkan, where the maths is IEEE's (docs/PARITY.md, "Numerics"). wgpu's own Metal backend compiles
+        // these same translations relaxed (`MTLMathMode::Relaxed` on macOS 15 and iOS 18, fast math off before); that
+        // is not the reference.
         options = MTLCompileOptions()
         options.languageVersion = .version3_0
         options.preserveInvariance = true
+        options.mathMode = .safe
         if let archiveRoot {
             let info = Bundle.main.infoDictionary
             let key = Self.hash([ProcessInfo.processInfo.operatingSystemVersionString, device.name,

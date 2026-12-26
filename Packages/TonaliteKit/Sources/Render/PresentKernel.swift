@@ -74,7 +74,7 @@ public final class PresentKernel {
         transparent: Bool = false
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
-        var matrix = RGBColorSpace.rec2020.conversion(to: displaySpace).metalFloat3x3
+        var matrix = DisplayMatrices.fromRec2020(to: displaySpace).metalFloat3x3
         var map = geometry.metalFloat3x3
         var through = Pane.Map.metal(pane)
         var params = PresentParams(

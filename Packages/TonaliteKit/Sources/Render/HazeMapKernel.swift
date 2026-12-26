@@ -19,7 +19,7 @@ public struct HazeTexture: @unchecked Sendable {
     public let whiteBalance: Matrix3
     /// The size of the image it was made from, in pixels.
     public let frame: SIMD2<Float>
-    /// Map texels per pixel of the image being developed, across and down.
+    /// The developed image's pixels per map texel, across and down: the server's `k`, which the develop step divides by.
     public var scale: SIMD2<Float>
     /// Where the developed image's first pixel sits in the frame, in the developed image's pixels.
     public var origin = SIMD2<Float>(0, 0)
@@ -27,7 +27,7 @@ public struct HazeTexture: @unchecked Sendable {
     /// The map as an image that is part of the frame reads it (`RegionMap.reading`).
     public func reading(part origin: SIMD2<Float>, ofFrame full: SIMD2<Float>) -> HazeTexture {
         var placed = self
-        placed.scale = scale * frame / full
+        placed.scale = scale * full / frame
         placed.origin = origin
         return placed
     }

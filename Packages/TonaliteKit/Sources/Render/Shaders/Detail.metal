@@ -7,6 +7,10 @@
 // (DetailKernel): the tile's texel (x, y) is the picture's (origin + x − margin, origin + y − margin), clamped to the
 // picture.
 
+// IEEE semantics, as the server's Vulkan render has them (docs/PARITY.md, "Numerics"): SwiftPM compiles these shaders
+// with the Metal compiler's default, fast math, and the app project's MTL_FAST_MATH does not reach a package.
+#pragma METAL fp math_mode(safe)
+
 #include <metal_stdlib>
 using namespace metal;
 

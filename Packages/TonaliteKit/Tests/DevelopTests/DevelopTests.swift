@@ -259,7 +259,7 @@ struct DevelopTests {
                     #expect(v >= last, "blacks \(blacks), whites \(whites)")
                     last = v
                 }
-                #expect(abs(Tone.decode(last) - headroom) < 1e-6)
+                #expect(abs(Tone.decode(last, headroom: headroom) - headroom) < 1e-6)
             }
         }
     }
