@@ -877,6 +877,7 @@ struct PhotoModeView: View {
                 .aspectRatio(wide ? 4224 / 3024 : 3024 / 4224, contentMode: .fit)
                 .overlay(alignment: .top) { overTop }
                 .overlay(alignment: .bottom) { overFoot }
+                .settingNotes(open: exposureMenu != nil, now: { menuNotes }, inset: sideways ? 12 : 56)
                 .clipped()
                 .accessibilityElement(children: .contain)
                 .identified("photo.picture")
@@ -1037,6 +1038,21 @@ struct PhotoModeView: View {
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
         if model.handLens != nil { all.append(("Focus", "Held where the slider is. Tap the picture, or Auto, to let the camera focus.")) }
         if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }
+        return all
+    }
+
+    /// What the row's menus set, as it is set, with what it does: said over the picture once chosen (Capture's SettingNotes).
+    private var menuNotes: [SettingNote] {
+        var all: [SettingNote] = []
+        if let seconds, long {
+            all.append(.init("photo.long.\(seconds)", topic: "photo.long", "Long exposure",
+                             "frames of \(HandExposure.label(seconds: model.longestFrame)) added up to \(HandExposure.label(seconds: seconds)); hold the phone still."))
+        }
+        switch threeCameras ? nil : series {
+        case .bracket: all.append(.init("photo.hdr", "HDR", "a few photos, some brighter and some darker, merged into one."))
+        case .burst: all.append(.init("photo.burst", "Burst", "\(Bracketing.burstFrames) photos merged into one, for less grain."))
+        case nil: break
+        }
         return all
     }
 

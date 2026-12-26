@@ -156,6 +156,67 @@ final class CameraScreensCrawl: XCTestCase {
         app.buttons["photo.panorama"].tap()
     }
 
+    /// What a setting does is said over the picture once it is chosen and its menu closed, once since the app opened, and goes
+    /// by itself (the owner, 2026-12-26); not at the menus' foot.
+    @MainActor
+    func testASettingIsExplainedOnceItIsChosen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteVideoScreen", "-photo.panorama", "NO", "-photo.threeCameras", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"], note = app.descendants(matching: .any)["camera.note"].firstMatch
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["camera.mode.video"].waitForExistence(timeout: 5), "the camera button's menu has no Video")
+        app.buttons["camera.mode.video"].tap()
+        func control(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch }
+        func leaves() -> Bool {
+            let until = Date().addingTimeInterval(15)
+            while Date() < until, note.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+            return !note.exists
+        }
+        XCTAssertTrue(control("Shutter").waitForExistence(timeout: 15), "no Shutter in the video camera")
+        // Looked at and closed: nothing said.
+        control("Shutter").tap()
+        XCTAssertTrue(app.buttons["Angle"].waitForExistence(timeout: 3), "the shutter's menu did not open")
+        control("Shutter").tap()
+        XCTAssertFalse(note.waitForExistence(timeout: 1.5), "a menu looked at says something")
+        // Chosen: said once the menu is closed, not before, and gone by itself.
+        control("Shutter").tap()
+        app.buttons["Angle"].tap()
+        XCTAssertFalse(note.exists, "said with the menu still open")
+        keep(app, "the shutter's menu, an angle")
+        control("Shutter").tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 2), "nothing says what an angle is")
+        keep(app, "a setting explained, video")
+        XCTAssertTrue(leaves(), "the explanation stays")
+        // Again: known by now.
+        control("Shutter").tap()
+        app.buttons["Auto"].firstMatch.tap()
+        control("Shutter").tap()
+        control("Shutter").tap()
+        app.buttons["Angle"].tap()
+        control("Shutter").tap()
+        XCTAssertFalse(note.waitForExistence(timeout: 1.5), "said a second time")
+        control("Tools").tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, "the Tools menu")
+        control("Tools").tap()
+        // Photo mode's Mode, whose menu closes as one is chosen.
+        app.buttons["camera.mode.photo"].tap()
+        let mode = app.buttons["photo.series"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 15), "no Mode in photo mode")
+        if mode.label != "Mode Single" { mode.tap(); app.buttons["photo.single"].tap() }
+        mode.tap()
+        keep(app, "Mode's menu")
+        app.buttons["photo.burst"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 2), "nothing says what a burst is")
+        keep(app, "a setting explained, photo")
+        XCTAssertTrue(leaves(), "the explanation stays")
+        mode.tap()
+        app.buttons["photo.single"].tap()
+    }
+
     /// Three cameras with Depth, merged: the merge has the Depth tool, as each of its photos does.
     @MainActor
     func testThreeCamerasMergedKeepTheirDepth() throws {

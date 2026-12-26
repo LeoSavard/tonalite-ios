@@ -888,6 +888,8 @@ public struct CameraView: View {
                 }
                 .padding(8)
             }
+            // What the settings just chosen do, once their menu is closed: over the chip at the foot, and gone by itself.
+            .settingNotes(open: open != nil, now: { CameraNotes.now(model) }, inset: monitorView ? 8 : 44)
             .overlay {
                 switch model.state {
                 case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
@@ -1328,11 +1330,6 @@ public struct CameraView: View {
             toolRow("Details") {
                 choice("The recorder's", details) { details.toggle() }
             }
-            Text(model.monitoring
-                 ? "Zebras: stripes where the sensor clips, thin ones within half a stop of it. False colour: red clipped, yellow within half a stop, pink a stop over grey, green middle grey, blue 3 to 5 stops under it, purple the noise. The waveform: stops under the clip, middle grey in green. Final: the screen's approximation of a finished picture; the recording keeps the sensor's."
-                 : model.previewMode == .developed ? "Recording developed: the waveform of what is recorded."
-                 : "The camera's own picture: our picture has the waveform, zebras and false colour, judged by the sensor.")
-                .font(.caption).foregroundStyle(Color.muted)
         }
         .padding(12)
         .background(Color.panel.opacity(0.94), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))

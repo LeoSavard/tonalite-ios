@@ -84,10 +84,6 @@ struct ExposureControls: View {
                     seconds = seconds == s ? nil : s
                     open = nil
                 }
-                if let s = seconds, s > longestFrame * 1.01 {
-                    Text("A long exposure: frames of \(HandExposure.label(seconds: longestFrame)) added up to \(HandExposure.label(seconds: s)).")
-                        .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
-                }
             case .iso:
                 values(HandExposure.isos.filter { isoRange.contains($0) }, chosen: iso, label: HandExposure.label(iso:),
                        id: { "photo.iso." + HandExposure.label(iso: $0) }, auto: ("photo.iso.auto", { iso = nil; open = nil })) { i in
@@ -101,10 +97,6 @@ struct ExposureControls: View {
                         series.wrappedValue = kind
                         open = nil
                     }
-                    Text("Single: one photo. HDR: a few photos, some brighter and some darker, merged into one. "
-                         + "Burst: \(Bracketing.burstFrames) photos merged for less grain. One lens at a time.")
-                        .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             case .scope:
                 // The lit one tapped again: neither, and nothing is read for them.
