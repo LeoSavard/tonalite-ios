@@ -4,6 +4,10 @@
 // `DefringeFilter.apply`), which describes each step; keep the two identical. Ported from Tonalité's WGSL
 // (tonality-editor, shaders/client/lens.wgsl and defringe.wgsl, the owner's Apache-2.0 work).
 
+// IEEE semantics, as the server's Vulkan render has them (docs/PARITY.md, "Numerics"): SwiftPM compiles these shaders
+// with the Metal compiler's default, fast math, and the app project's MTL_FAST_MATH does not reach a package.
+#pragma METAL fp math_mode(safe)
+
 #include <metal_stdlib>
 using namespace metal;
 

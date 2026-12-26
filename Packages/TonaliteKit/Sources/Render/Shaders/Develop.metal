@@ -2,7 +2,14 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The develop step, process 1: Tonalité's core rendering. Reference: Sources/Develop (Develop.swift, Tone.swift,
 // Colour.swift), which describes each step; keep the two identical. Ported from Tonalité's WGSL (tonality-editor,
-// shaders/develop/*.wgsl and shaders/common/*.wgsl, the owner's Apache-2.0 work).
+// shaders/develop/*.wgsl and shaders/common/*.wgsl, the owner's Apache-2.0 work). Every formula is written as the
+// WGSL writes it (docs/PARITY.md, "Numerics"): the server's render is the reference, and a spelling of its own here
+// is drift.
+
+// IEEE semantics, as the server's Vulkan render has them: SwiftPM compiles these shaders with the Metal compiler's
+// default, which is fast math, and the app project's MTL_FAST_MATH does not reach a package; this pragma (MSL 3.2)
+// takes precedence over both (docs/PARITY.md, "Numerics").
+#pragma METAL fp math_mode(safe)
 
 #include <metal_stdlib>
 using namespace metal;
@@ -20,7 +27,7 @@ struct DevelopUniforms {
     float4 gradeSplit;    // crossover, exponent
     float4 mixer[8];      // hue (radians), chroma − 1, lightness
     float4 grade[4];      // a, b, lightness: shadows, midtones, highlights, global
-    float4 region;        // Highlights by region: how far, 0…1; map texels per pixel (x, y); 1 with a map
+    float4 region;        // Highlights by region: how far, 0…1; the frame's pixels per map texel (x, y); 1 with a map
     float4 origin;        // where this image's first pixel sits in the map's frame, in pixels; unused ×2
     float4 film;          // film rendering: amount 0…1 (0 neutral), interlayer spread in log exposure, halation's share
                           // of the red layer's exposure (0 none), unused
@@ -31,7 +38,7 @@ struct DevelopUniforms {
     float4 process;       // 1 cyanotype, 2 tintype (0 none); unused; a cyanotype's luminance absorbance; unused
     float4 processDark;   // a cyanotype's absorbance per channel, or a tintype's japan; w its luminance
     float4 processLight;  // the paper or the silver; w its luminance
-    float4 density;       // the density map: its texels per pixel (x, y), 1 with a map; unused
+    float4 density;       // the density map: the frame's pixels per texel (x, y), 1 with a map; unused
     float4 local;         // Texture's change in contrast (−1…1), Clarity's (before process version 14) or its gain on its
                           // band (from 14), 0 at rest / 1 before 14 / 2 from it, Dehaze (−1…1)
     float4 haze;          // 1 with a haze map; unused ×3
@@ -89,20 +96,43 @@ constant float3 kLuma = float3(0.2627002120f, 0.6779980715f, 0.0593017165f);
 constant float kTau = 6.283185307f;
 constant float kPi = 3.141592654f;
 constant int kLutSize = 4096;
+// The shoulder's order (`SHOULDER_ORDER`, tone.wgsl).
+constant float kShoulderOrder = 3.0f;
+// Where Highlights' and Shadows' ramps begin, in stops from grey, and how wide they are (light.wgsl).
+constant float kLightRampFrom = 0.5f;
+constant float kLightRampWidth = 1.0f;
 
 static float3x3 mat(constant float4 *c) { return float3x3(c[0].xyz, c[1].xyz, c[2].xyz); }
-static float sgn(float x) { return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); }
 
-// MARK: Transfer, extended past 1
+// MARK: Transfer (common/transfer.wgsl, develop/tone.wgsl)
 
-static float encode1(float y) {
-    if (y <= 0.0f) { return 0.0f; }
-    return y <= 0.0031308f ? 12.92f * y : 1.055f * pow(y, 1.0f / 2.4f) - 0.055f;
+// `srgb_encode1`: clamped to white.
+static float encode1(float x) {
+    const float v = clamp(x, 0.0f, 1.0f);
+    if (v <= 0.0031308f) { return 12.92f * v; }
+    return 1.055f * pow(v, 1.0f / 2.4f) - 0.055f;
 }
 
-static float decode1(float e) {
-    if (e <= 0.0f) { return 0.0f; }
-    return e <= 0.04045f ? e / 12.92f : pow((e + 0.055f) / 1.055f, 2.4f);
+// `srgb_decode1`: clamped to white.
+static float decode1(float x) {
+    const float v = clamp(x, 0.0f, 1.0f);
+    if (v <= 0.04045f) { return v / 12.92f; }
+    return pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+// `tone_encode`: `encode1` up to the headroom `h` rather than white.
+static float toneEncode(float x, float h) {
+    const float v = clamp(x, 0.0f, max(h, 1.0f));
+    if (v <= 0.0031308f) { return 12.92f * v; }
+    return 1.055f * pow(v, 1.0f / 2.4f) - 0.055f;
+}
+
+// `tone_decode`: `decode1`, past white when there is headroom (`h` > 1).
+static float toneDecode(float e, float h) {
+    if (h <= 1.0f) { return decode1(e); }
+    const float v = max(e, 0.0f);
+    if (v <= 0.04045f) { return v / 12.92f; }
+    return pow((v + 0.055f) / 1.055f, 2.4f);
 }
 
 // MARK: OKLab on linear Rec. 2020
@@ -111,9 +141,9 @@ static float3 toOKLab(float3 c) {
     const float3 l0 = float3(0.6166884418f, 0.3601590705f, 0.0230432935f);
     const float3 l1 = float3(0.2651401962f, 0.6358564847f, 0.0990302336f);
     const float3 l2 = float3(0.1001506451f, 0.2040043234f, 0.6963246774f);
-    const float l = sgn(dot(l0, c)) * pow(abs(dot(l0, c)), 1.0f / 3.0f);
-    const float m = sgn(dot(l1, c)) * pow(abs(dot(l1, c)), 1.0f / 3.0f);
-    const float s = sgn(dot(l2, c)) * pow(abs(dot(l2, c)), 1.0f / 3.0f);
+    const float l = sign(dot(l0, c)) * pow(abs(dot(l0, c)), 1.0f / 3.0f);
+    const float m = sign(dot(l1, c)) * pow(abs(dot(l1, c)), 1.0f / 3.0f);
+    const float s = sign(dot(l2, c)) * pow(abs(dot(l2, c)), 1.0f / 3.0f);
     return float3(
         0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s,
         1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s,
@@ -143,13 +173,13 @@ constant float kTK = 0.895217885f;
 
 static float jmhAdapt(float x) {
     const float t = pow(kFL * abs(x) / 100.0f, 0.42f);
-    return sgn(x) * 400.0f * t / (t + 27.13f) + 0.1f;
+    return sign(x) * 400.0f * t / (t + 27.13f) + 0.1f;
 }
 
 static float jmhUnadapt(float y) {
     const float v = y - 0.1f;
     const float a = min(abs(v), 399.999f);
-    return sgn(v) * (100.0f / kFL) * pow(27.13f * a / (400.0f - a), 1.0f / 0.42f);
+    return sign(v) * (100.0f / kFL) * pow(27.13f * a / (400.0f - a), 1.0f / 0.42f);
 }
 
 static float3 toJMh(float3 c) {
@@ -348,9 +378,10 @@ static float3 gamutMapJMh(float3 c, float3x3 toDisplay, float amount, float ceil
 
 // MARK: Tone
 
+// `light_ramp`.
 static float ramp(float t) {
-    const float x = clamp(t, 0.0f, 1.0f);
-    return x * x * x * (1.0f - 0.5f * x) + max(t - 1.0f, 0.0f);
+    const float x = clamp(t / kLightRampWidth, 0.0f, 1.0f);
+    return kLightRampWidth * x * x * x * (1.0f - 0.5f * x) + max(t - kLightRampWidth, 0.0f);
 }
 
 static float3 lightApply(float3 c, float4 light, float regional, float detail) {
@@ -359,7 +390,7 @@ static float3 lightApply(float3 c, float4 light, float regional, float detail) {
     if (y <= 1e-10f) { return c; }
     const float u = log2(y / 0.18f);
     const float b = u - regional * detail;
-    const float v = (1.0f + light.z) * (u + light.x * ramp(b - 0.5f) + light.y * ramp(-u - 0.5f));
+    const float v = (1.0f + light.z) * (u + light.x * ramp(b - kLightRampFrom) + light.y * ramp(-u - kLightRampFrom));
     return c * exp2(v - u);
 }
 
@@ -434,10 +465,11 @@ static float3 hazeApply(float3 c, float3 air, float t, float amount) {
 
 static float logistic(float x, float k, float p) { return 1.0f / (1.0f + exp(-k * (x - p))); }
 
-static float straightStops(float u, float white, float headroom) {
+// `straight_stops`.
+static float straightStops(float u, float white, float order, float headroom) {
     const float w = max(white, 1e-6f);
     if (w <= headroom) { return u; }
-    const float n = 3.0f;
+    const float n = max(order, 1.000001f);
     const float k = clamp((n * headroom - w) / (n - 1.0f), 0.0f, headroom);
     if (u <= k) { return u; }
     if (u >= w) { return headroom; }
@@ -445,8 +477,13 @@ static float straightStops(float u, float white, float headroom) {
     return k + (headroom - k) * (1.0f - pow(1.0f - t, n));
 }
 
+// `tone_curve_stops`: the shoulder's white and the headroom over grey arrive with the screen's extra stops added
+// (`shoulder` y and x), and the encoding reaches the screen's headroom (`shoulder` z: 1 on an SDR screen, where
+// `toneEncode` is `encode1`).
 static float rawCurve(float u, thread const ToneShape &u_) {
-    if (u >= 0.0f) { return encode1(0.18f * exp2(straightStops(u, u_.shoulder.y, u_.shoulder.x))); }
+    if (u >= 0.0f) {
+        return toneEncode(0.18f * exp2(straightStops(u, u_.shoulder.y, kShoulderOrder, u_.shoulder.x)), u_.shoulder.z);
+    }
     const float x = clamp((u - u_.toe.x) / (u_.toe.y - u_.toe.x), 0.0f, 1.0f);
     const float s0 = logistic(0.0f, u_.toe.z, u_.toe.w);
     const float s1 = logistic(1.0f, u_.toe.z, u_.toe.w);
@@ -455,7 +492,9 @@ static float rawCurve(float u, thread const ToneShape &u_) {
 
 static float displayCurve(float3 c, thread const ToneShape &u) {
     const float y = max(dot(c, kLuma), 0.0f);
-    float e = encode1(y);
+    // Not `encode1`, which clamps at white: exposure can take values past it, and the shoulder below is what
+    // brings them back (`tone_display_curve_in`).
+    float e = y <= 0.0031308f ? 12.92f * y : 1.055f * pow(y, 1.0f / 2.4f) - 0.055f;
     const float top = u.shoulder.w;
     const float knee = u.levels.z;
     if (e > knee) {
@@ -470,8 +509,10 @@ static float displayCurve(float3 c, thread const ToneShape &u) {
     return outLo + (outHi - outLo) * clamp(x, 0.0f, 1.0f);
 }
 
-static float curveSample(constant float *lut, float v) {
-    if (v > 1.0f) { return lut[kLutSize - 1] + (v - 1.0f); }
+// `lut_sample`, and past 1 the continuation at slope 1 (`user_curve` on an HDR screen, `h` > 1; a layer's curve,
+// `layer_curve_at`, continues whatever the screen: its callers pass `h` as 2).
+static float curveSample(constant float *lut, float v, float h) {
+    if (v > 1.0f && h > 1.0f) { return lut[kLutSize - 1] + (v - 1.0f); }
     const float f = clamp(v, 0.0f, 1.0f) * float(kLutSize - 1);
     const int i0 = min(int(floor(f)), kLutSize - 1);
     const int i1 = min(i0 + 1, kLutSize - 1);
@@ -481,11 +522,11 @@ static float curveSample(constant float *lut, float v) {
 // The user's curve, then the mask layers' own on the value it gives, each by its weight (`MaskMix.curved`; the web's
 // `layer_curves`): every layer's curve reads the same value, and adds what it moves it by. `layerCurves`: a row of
 // `kLutSize` entries a layer.
-static float curvesSample(constant float *lut, constant float *layerCurves, thread const MaskCurves &k, float v) {
-    const float e = curveSample(lut, v);
+static float curvesSample(constant float *lut, constant float *layerCurves, thread const MaskCurves &k, float v, float h) {
+    const float e = curveSample(lut, v, h);
     float o = e;
     for (uint i = 0; i < k.count; i++) {
-        if (k.weight[i] > 0.0f) { o += k.weight[i] * (curveSample(layerCurves + i * kLutSize, e) - e); }
+        if (k.weight[i] > 0.0f) { o += k.weight[i] * (curveSample(layerCurves + i * kLutSize, e, 2.0f) - e); }
     }
     return o;
 }
@@ -501,16 +542,16 @@ static float3 filmHalation(float3 c, float halo, float share) {
 // base curve and the curves on its own, after interlayer effects spread the channels apart in log exposure.
 static float3 film(
     float3 c, constant DevelopUniforms &u, thread const ToneShape &t, constant float *lut, constant float *layerCurves,
-    thread const MaskCurves &k)
+    thread const MaskCurves &k, float h)
 {
     // A channel at zero has no log: hold it four stops under the black point, where the curve is flat anyway.
     const float lowest = 0.18f * exp2(t.toe.x - 4.0f);
     const float3 x = log2(max(c, float3(lowest)) / 0.18f);
     const float3 s = x + u.film.y * (x - float3((x.x + x.y + x.z) / 3.0f));
     return float3(
-        decode1(curvesSample(lut, layerCurves, k, rawCurve(s.x, t))),
-        decode1(curvesSample(lut, layerCurves, k, rawCurve(s.y, t))),
-        decode1(curvesSample(lut, layerCurves, k, rawCurve(s.z, t))));
+        toneDecode(curvesSample(lut, layerCurves, k, rawCurve(s.x, t), h), h),
+        toneDecode(curvesSample(lut, layerCurves, k, rawCurve(s.y, t), h), h),
+        toneDecode(curvesSample(lut, layerCurves, k, rawCurve(s.z, t), h), h));
 }
 
 // MARK: Black and white (Sources/Develop: Spectral, Developer, Grain, Process)
@@ -672,8 +713,9 @@ static float3 processTones(float3 c, constant DevelopUniforms &u) {
     return mix(u.processDark.rgb, u.processLight.rgb, y);
 }
 
-static float3 toneApply(float3 c, float e, bool developed) {
-    const float yOut = decode1(e);
+// `tone_apply`.
+static float3 toneApply(float3 c, float e, bool developed, float h) {
+    const float yOut = toneDecode(e, h);
     const float y = dot(c, kLuma);
     if (y <= 1e-10f) { return developed ? float3(yOut) : float3(0.0f); }
     return c * (yOut / y);
@@ -733,6 +775,13 @@ static float3 siteChannels(float3 c, constant DevelopUniforms &u) {
     return float3(dot(u.sites[0], v), dot(u.sites[1], v), dot(u.sites[2], v));
 }
 
+// The opacity the photosites feeding alpha give (`site_alpha`): their light, encoded as a picture shows it.
+static float siteAlpha(float3 c, constant DevelopUniforms &u) {
+    const float v = clamp(dot(u.sites[3], float4(c, 1.0f)), 0.0f, 1.0f);
+    if (v <= 0.0031308f) { return 12.92f * v; }
+    return min(1.055f * pow(v, 1.0f / 2.4f) - 0.055f, 1.0f);
+}
+
 // The sRGB curve carried past 0 and 1, for colours outside sRGB and an HDR screen's.
 static float encodeAny(float x) {
     const float v = abs(x);
@@ -780,6 +829,7 @@ static float3 develop(
     const float vibrance = u.flags.x;
     const bool mono = u.mono.x > 0.5f;
     const ToneShape shape = m.tone;
+    const float h = u.shoulder.z;
     const float gain = u.light.w * exp2(m.ev);
     float3 c = mat(u.wb) * input;
     if (mu.count.y > 0.5f) { c = mat(mu.fromCone) * (m.cone * (mat(mu.toCone) * c)); }
@@ -795,7 +845,7 @@ static float3 develop(
     }
     // The photosites' channels changed places: every tool after this one works on what they became.
     if (u.sites[4].x > 0.5f) {
-        opacity = encodeAny(clamp(dot(u.sites[3], float4(c, 1.0f)), 0.0f, 1.0f));
+        opacity = siteAlpha(c, u);
         c = siteChannels(c, u);
     }
     c = lightApply(c, u.light, u.region.x, detail);
@@ -831,27 +881,27 @@ static float3 develop(
     } else {
         e = displayCurve(c, shape);
     }
-    e = curvesSample(lut, layerCurves, m.curves, e);
+    e = curvesSample(lut, layerCurves, m.curves, e, h);
     const float3 before = c;
-    c = toneApply(c, e, !raw);
+    c = toneApply(c, e, !raw, h);
     if (u.look.x > 0.0f) {
         const float lowest = 0.18f * exp2(shape.toe.x - 4.0f);
         const float3 x = log2(max(before, float3(lowest)) / 0.18f);
         const float3 o = float3(
-            decode1(curvesSample(lut, layerCurves, m.curves, rawCurve(x.x, shape))),
-            decode1(curvesSample(lut, layerCurves, m.curves, rawCurve(x.y, shape))),
-            decode1(curvesSample(lut, layerCurves, m.curves, rawCurve(x.z, shape))));
+            toneDecode(curvesSample(lut, layerCurves, m.curves, rawCurve(x.x, shape), h), h),
+            toneDecode(curvesSample(lut, layerCurves, m.curves, rawCurve(x.y, shape), h), h),
+            toneDecode(curvesSample(lut, layerCurves, m.curves, rawCurve(x.z, shape), h), h));
         c = mix(c, hueHold(before, o), u.look.x);
     }
     c = toWhite(c, u.look.y);
-    if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, shape, lut, layerCurves, m.curves), u.film.x); }
+    if (raw && u.film.x > 0.0f) { c = mix(c, film(before, u, shape, lut, layerCurves, m.curves, h), u.film.x); }
     // A colour stock's chain in place of the neutral rendering, graded as a developed file (the knee at white), mixed
     // in by its amount (`Develop.apply`).
     if (u.slide.x > 0.0f) {
         const float3 s = slideColour(scene, slideExposures, slideResponses, u.slide, u.slideLogH);
         const ToneShape slideTone = ToneShape{u.toe, u.shoulder, float4(u.slideTone.x, u.slideTone.y, 1.0f, 0.0f)};
-        const float graded = curvesSample(lut, layerCurves, m.curves, displayCurve(s, slideTone));
-        c = mix(c, toneApply(s, graded, true), u.slide.x);
+        const float graded = curvesSample(lut, layerCurves, m.curves, displayCurve(s, slideTone), h);
+        c = mix(c, toneApply(s, graded, true, h), u.slide.x);
     }
     c = saturate(maskContrast(c, m.contrast, u.shoulder.z), u.look.w + m.saturation);
     if (!mixerScene && mixerOn) { c = mixerOKLab(c, bands); }
@@ -1147,8 +1197,8 @@ kernel void develop_image(
     if (profile.hueSat.w + profile.look.w > 0.5f) {
         input = negativeInvert(profilePass(decoded, profile, profileTables), u.negative);
     }
-    // Where this pixel is on the maps: its centre over the scale, less half a texel.
-    const float2 onMap = (float2(gid) + u.origin.xy + 0.5f) * u.region.yz - 0.5f;
+    // Where this pixel is on the maps (`map_texel`): its centre over the frame's pixels per texel, less half a texel.
+    const float2 onMap = (float2(gid) + u.origin.xy + 0.5f) / u.region.yz - 0.5f;
     float detail = 0.0f;
     float4 model = float4(0.0f);
     if (u.region.w > 0.5f) {
@@ -1166,7 +1216,7 @@ kernel void develop_image(
     }
     const int2 at = int2(gid) + int2(u.frame.xy);
     float around = 0.0f;
-    if (u.density.z > 0.5f) { around = densitySample(density, (float2(at) + 0.5f) * u.density.xy - 0.5f); }
+    if (u.density.z > 0.5f) { around = densitySample(density, (float2(at) + 0.5f) / u.density.xy - 0.5f); }
     // The mask layers at this pixel, each weighted by its mask (`MaskParameters.mix`): masks cover the whole frame as
     // shown, read at this pixel's place in it through a linear filter.
     MaskMix m;
@@ -1192,7 +1242,7 @@ kernel void develop_image(
             if (l.tone.w > 0.5f) { w = 1.0f - w; }
             w *= l.tone.z;
             if (w <= 0.0f) { continue; }
-            m.cone *= pow(max(l.cone.xyz, float3(1e-6f)), float3(w));
+            m.cone *= pow(l.cone.xyz, float3(w));
             m.ev += w * l.cone.w;
             m.contrast += w * l.tone.x;
             m.saturation += w * l.tone.y;

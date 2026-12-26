@@ -205,8 +205,8 @@ public struct ChannelSites: Sendable, Equatable {
     }
 
     public func colour(_ c: RGB) -> RGB { RGB(over(rows[0], c), over(rows[1], c), over(rows[2], c)) }
-    /// The opacity the photosites feeding alpha give: their light, encoded as a picture shows it.
-    public func opacity(_ c: RGB) -> Double { SRGB.encode(min(max(over(rows[3], c), 0), 1)) }
+    /// The opacity the photosites feeding alpha give (`site_alpha`): their light, encoded as a picture shows it.
+    public func opacity(_ c: RGB) -> Double { min(SRGB.encode(min(max(over(rows[3], c), 0), 1)), 1) }
 }
 
 /// The tool on the finished picture, linear Rec. 2020 (the server's `ChannelParams`, which has it in the display's).
@@ -217,8 +217,9 @@ public struct ChannelFinish: Sendable, Equatable {
     /// The colour behind, sRGB-encoded; nil leaves the picture transparent.
     public var background: RGB?
 
-    public static let toSRGB = RGBColorSpace.rec2020.conversion(to: .sRGB)
-    public static let fromSRGB = RGBColorSpace.sRGB.conversion(to: .rec2020)
+    /// The server's `REC2020_TO_SRGB` and its `mat::inverse` of it (`Channels::uniform`).
+    public static let toSRGB = DisplayMatrices.rec2020ToSRGB
+    public static let fromSRGB = DisplayMatrices.inverse(DisplayMatrices.rec2020ToSRGB)
 
     /// `opaque`: for something that holds no transparency (a JPEG, a HEIC, a film's frame), where no fill is black.
     public init(_ c: Channels, stage: ChannelStage, opaque: Bool) {

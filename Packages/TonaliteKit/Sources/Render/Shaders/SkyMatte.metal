@@ -5,6 +5,10 @@
 // Filter", 2015). Reference: Sources/Masks/SkyMatte.swift, which describes each step; keep the two identical. The
 // window means are LocalMap.metal's `localmap_box`.
 
+// IEEE semantics, as the server's Vulkan render has them (docs/PARITY.md, "Numerics"): SwiftPM compiles these shaders
+// with the Metal compiler's default, fast math, and the app project's MTL_FAST_MATH does not reach a package.
+#pragma METAL fp math_mode(safe)
+
 #include <metal_stdlib>
 using namespace metal;
 
