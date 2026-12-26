@@ -31,7 +31,7 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | Light | Light | Done (Info on each slider, 2026-12-15) | — |
 | Light | Texture, Clarity, Dehaze (`presence`) | Done (2026-12-14) | — |
 | Light | Curve | Done | — (the web has one curve) |
-| Colour | White balance | Done | — |
+| Colour | White balance | Done; the server's own model where the camera that made the working image is known, the re-adaptation where not (2026-12-26, "Numerics") | — |
 | Colour | Mixer | Done: a RAW's on the scene's light (the server's `Mixer::scene`), a developed file's in OKLab; Primaries (2026-12-15: red, green and blue hue and strength, a white-keeping 3×3 after the white balance, `Primaries.matrix`) | — (a RAW's mixer from before `scene`, in OKLab after the tones, renders there since 2026-12-15: `EditRecipe.mixerScene`, evidence `develop.raw-mixer-after-tones`) |
 | Colour | Colour grading | Done | — |
 | Colour | LUT (module `luts`) | A `.cube` file brought in from Files (kept on the iPhone by its hash, as the server keeps it), None or one of those kept, Amount, Built for (sRGB, Rec.709 video, Display P3); the look after everything else on the screen, in the loupe, the thumbnail and the export (2026-12-15); a `.cube` shared from another app (2026-12-16) | A LUT the edit names fetched from the user's server (`GET /api/luts/{id}`) when this iPhone hasn't it |
@@ -149,6 +149,18 @@ the server's WGSL spells it (2026-12-26; PEER.md P-80):
   the picture there with the server's own matrices for that display (`Channels::uniform`'s `to_srgb`,
   `LookLut::uniform`'s `to_lut`). Before, the develop went to Display P3, clamped, and came back to Rec. 2020, and
   Present went to P3 again: one more matrix each way than the server, in half precision.
+- **The global white balance is the server's model where the camera is known** (the owner, 2026-12-26). The server
+  resolves the camera's multipliers and its matrix at the edit's white (`camera::resolve`, `pack_with`) and the shader
+  applies them to camera RGB; the phone has the working image, developed at the as-shot white, so where the camera
+  that made it is known (the phone's own decode of a mosaic, a server's proxy: `DecodedImage.balance`) its develop
+  applies the one matrix that takes that image to the server's rendering at the chosen white
+  (`CameraColor.rebalance`: the target's resolution over the inverse of the as-shot's, the baseline exposure
+  cancelling), the same uniform the kernel took before. Where the phone has no such camera (a RAW Core Image decoded,
+  a developed file) the working image is re-adapted from the as-shot white to the chosen one as before
+  (`ChromaticAdaptation.rebalance`, Bradford held on the working space's green): the same matrix for a camera whose
+  RGB is Rec. 2020's, a model of its own otherwise. The mask layers' own white is unchanged (the owner's L1: a
+  diagonal in Bradford's cone space, `MaskParameters`). Measured by the develop vectors' white-balance edits: the
+  `balance` group's camera is of a real one's shape (docs/TESTING.md, "The whole develop").
 - **The display matrices are the server's digits.** `ColorScience/DisplayMatrices.swift` copies `REC2020_TO_P3` and
   `REC2020_TO_SRGB` from `crates/color/src/mat.rs` (ten digits), and inverts them as `mat::inverse` does, operation
   for operation; the phone's own derivation from chromaticities is within 5 × 10⁻¹¹ of them

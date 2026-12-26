@@ -19,7 +19,12 @@
 //! controls, Texture, Clarity and Dehaze; the mixer, Vibrance, Saturation, the primaries, colour grading and mask
 //! layers; film rendering, negatives and grain; black and white, its filters, lights, developers, processes and a
 //! stock; a developed file's rendering of all of it; the channels' tool on the
-//! photosites and on the finished picture, over a colour and over nothing (`opacity`, the pass's alpha).
+//! photosites and on the finished picture, over a colour and over nothing (`opacity`, the pass's alpha); and the
+//! global white balance alone (`balance`), on the one group whose camera is a real one's shape: the camera-profile
+//! case's synthetic camera (two calibrations, as-shot multipliers that aren't 1, a baseline exposure; its profile
+//! left out), so that the phone's white balance is measured as a camera's and not as the identity's. The samples are
+//! that camera's RGB there, and the file carries the camera (`camera`: the server's `CameraColor` JSON) for the
+//! phone to make its working image from, as its decoder would.
 //!
 //! What the pass reads of the whole frame is given, the same to both sides, in place of maps made from a real picture:
 //! Texture and Clarity's map holds `MODELS` in turn (sample i reads entry i mod n; the first is the identity, a = 1,
@@ -30,13 +35,13 @@
 //! none (`maps` false), and a developer's adjacency under grain is read nowhere on either side. The server's one CPU mirror of a stage of the pass, `params::light_stops`, is written beside the GPU's result
 //! where the light controls move (`cpu.lightStops`); the rest of the pass has none, and the GPU is the vector.
 //!
-//!   tonalite-reference develop --group tone|light|colour|film|mono|developed|channels [--name <name>] --gpu <out.json>
+//!   tonalite-reference develop --group tone|light|colour|film|mono|developed|channels|balance [--name <name>] --gpu <out.json>
 
 use serde_json::Value;
 
 use crate::common::option;
 
-pub const GROUPS: [&str; 7] = ["tone", "light", "colour", "film", "mono", "developed", "channels"];
+pub const GROUPS: [&str; 8] = ["tone", "light", "colour", "film", "mono", "developed", "channels", "balance"];
 
 pub fn run(args: &[String]) -> Result<(String, Value), String> {
     let group = option(args, "--group").unwrap_or("tone");
@@ -60,7 +65,7 @@ mod gpu {
 #[cfg(feature = "gpu")]
 mod gpu {
     use serde_json::{Value, json};
-    use tonality_color::camera::{Calibration, CameraColor};
+    use tonality_color::camera::{self, Calibration, CameraColor};
     use tonality_color::channels::{Backdrop, Channel, ChannelStage, Channels};
     use tonality_color::mat;
     use tonality_color::params::{
@@ -209,8 +214,9 @@ mod gpu {
         vec![[0.0, 0.1], [0.5, 0.55], [1.0, 0.9]]
     }
 
-    /// The edits of a group, each moving controls the others leave alone.
-    fn specs(group: &str) -> Vec<Spec> {
+    /// The edits of a group, each moving controls the others leave alone. `as_shot` is the group's camera's white,
+    /// as `pack_with` resolves it for an edit at as-shot, for the white balance edits that move from it.
+    fn specs(group: &str, as_shot: (f64, f64)) -> Vec<Spec> {
         match group {
             "tone" => vec![
                 raw("default", base()),
@@ -516,6 +522,20 @@ mod gpu {
                     developed("developed-channels-sites", on(Channels { background: blue, ..sites })),
                 ]
             }
+            // The global white balance alone, from the camera's own white: the temperature 1500 K either way, the
+            // tint 20 either way, and both at once. The as-shot edit is the group's base, the camera's own rendering.
+            "balance" => {
+                let (t, tint) = as_shot;
+                let white = |dt: f64, dtint: f64| EditParams { white_balance: custom_white(t + dt, tint + dtint), ..base() };
+                vec![
+                    raw("balance-as-shot", base()),
+                    raw("balance-temperature-1500", white(-1500.0, 0.0)),
+                    raw("balance-temperature+1500", white(1500.0, 0.0)),
+                    raw("balance-tint+20", white(0.0, 20.0)),
+                    raw("balance-tint-20", white(0.0, -20.0)),
+                    raw("balance-temperature+1500-tint-20", white(1500.0, -20.0)),
+                ]
+            }
             _ => vec![],
         }
     }
@@ -566,13 +586,23 @@ mod gpu {
     }
 
     pub fn render(group: &str) -> Result<Value, String> {
-        // A camera whose matrix is Rec. 2020's: its neutral is D65, its multipliers 1, no baseline to add.
-        let camera = CameraColor {
-            as_shot_mul: [1.0; 3],
-            calibrations: vec![Calibration { temperature_k: 6504.0, xyz_to_camera: mat::XYZ_TO_REC2020 }],
-            baseline_exposure: Some(0.0),
-            profile: None,
+        // A camera whose matrix is Rec. 2020's: its neutral is D65, its multipliers 1, no baseline to add; so the
+        // samples are the working image itself. The `balance` group's camera is the camera-profile case's synthetic
+        // one without its profile: two calibrations, multipliers that aren't 1, a baseline of its own; the samples are
+        // its camera RGB, and the phone makes its working image of them as its decoder does (`proxyMatrix`).
+        let camera = if group == "balance" {
+            CameraColor { profile: None, ..crate::camera_profile::synthetic() }
+        } else {
+            CameraColor {
+                as_shot_mul: [1.0; 3],
+                calibrations: vec![Calibration { temperature_k: 6504.0, xyz_to_camera: mat::XYZ_TO_REC2020 }],
+                baseline_exposure: Some(0.0),
+                profile: None,
+            }
         };
+        // The camera's own white as the packer resolves it for an edit at as-shot (`camera::resolve` at `as_shot_xy`).
+        let as_shot_xy = camera.as_shot_xy();
+        let as_shot = camera::resolve(&camera, as_shot_xy);
         let samples: Vec<[f32; 3]> = samples().iter().map(|c| c.map(held)).collect();
         let width = samples.len() as u32;
         let gpu = Gpu::new_headless().map_err(e)?;
@@ -608,7 +638,7 @@ mod gpu {
         let stock = synthetic_stock()?;
 
         let mut edits = vec![];
-        for spec in specs(group) {
+        for spec in specs(group, (as_shot.temperature_k, as_shot.tint)) {
             let source_kind = if spec.developed { SourceKind::Developed } else { SourceKind::Raw };
             let provided = Provided { stock: spec.stock.then(|| stock.clone()), ..Default::default() };
             let packed =
@@ -708,7 +738,17 @@ mod gpu {
                 "driverInfo": info.driver_info,
             },
             "group": group,
-            "camera": { "asShot": mat::D65, "matrix": "Rec. 2020 (XYZ_TO_REC2020)", "baselineExposure": 0.0 },
+            "camera": if group == "balance" {
+                // The camera itself, as the server's `CameraColor` writes it, with the white it implies.
+                let mut c = serde_json::to_value(&camera).map_err(e)?;
+                c["asShot"] = json!(as_shot_xy);
+                c["asShotTemperatureK"] = json!(as_shot.temperature_k);
+                c["asShotTint"] = json!(as_shot.tint);
+                c["about"] = json!("the camera-profile case's synthetic camera, its profile left out");
+                c
+            } else {
+                json!({ "asShot": mat::D65, "matrix": "Rec. 2020 (XYZ_TO_REC2020)", "baselineExposure": 0.0 })
+            },
             "output": "display-p3-linear",
             "processVersion": PROCESS_VERSION,
             "width": width,

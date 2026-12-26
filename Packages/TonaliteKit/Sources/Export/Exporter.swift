@@ -253,7 +253,7 @@ public final class Exporter: @unchecked Sendable {
         }
         let parameters = DevelopParameters(
             recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, stock: stock, slide: slide,
-            sensor: decoded.camera, opaque: opaque, display: display)
+            sensor: decoded.camera, balance: decoded.balance, opaque: opaque, display: display)
         // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
         // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
         // is not needed again), so a 48 MP export needs no third picture in memory. A mask layer's own sharpness and

@@ -19,8 +19,12 @@ struct DevelopReferenceTests {
         let group: String
         let adapter: Adapter
         let output: String
-        /// The camera RGB of each sample as the half-precision texture held it: linear Rec. 2020, since the camera's
-        /// matrix is Rec. 2020's and its white D65.
+        /// The group's camera: the one whose matrix is Rec. 2020's and white D65 (described in words, `color` nil), or,
+        /// for the `balance` group, a camera of a real one's shape, written as the server's `CameraColor`.
+        let camera: Camera
+        /// The camera RGB of each sample as the half-precision texture held it: the working image itself where the
+        /// camera's matrix is Rec. 2020's and its white D65; the `balance` group's camera's RGB, which the phone's
+        /// decoder would take through `CameraColor.proxyMatrix`.
         let samples: [[Double]]
         /// Texture and Clarity's map: sample i reads entry i mod n, the texture band's (a, b), the edge-preserving
         /// band's and the wide band's.
@@ -37,6 +41,21 @@ struct DevelopReferenceTests {
         struct Adapter: Decodable {
             let name: String
             let backend: String
+        }
+
+        struct Camera: Decodable {
+            let asShotMul: [Double]?
+            let calibrations: [CameraColor.Calibration]?
+            let baselineExposure: Double?
+            /// The white the server's packer resolves an as-shot edit at, in its own units.
+            let asShotTemperatureK: Double?
+            let asShotTint: Double?
+
+            /// The camera where the file carries one.
+            var color: CameraColor? {
+                guard let asShotMul, let calibrations else { return nil }
+                return CameraColor(asShotMul: asShotMul, calibrations: calibrations, baselineExposure: baselineExposure)
+            }
         }
 
         struct Edit: Decodable {
@@ -70,7 +89,7 @@ struct DevelopReferenceTests {
     }
 
     static let files = ReferenceVectors.files(case: "develop")
-    static let groups = ["tone", "light", "colour", "film", "mono", "developed", "channels"]
+    static let groups = ["tone", "light", "colour", "film", "mono", "developed", "channels", "balance"]
 
     @Test("The vectors kept in the repository are found")
     func found() {
@@ -99,10 +118,13 @@ struct DevelopReferenceTests {
     static let channels = (max: 0.15, mean: 0.025)
 
     /// The phone's develop of one sample under an edit, given what the server's pass was given of the whole frame.
+    /// `working`: the matrix the phone's decoder makes the working image with from the camera RGB the vectors hold
+    /// (`CameraColor.proxyMatrix`), where the file's camera isn't the working space itself.
     static func develop(
-        _ v: Vectors, _ i: Int, _ p: DevelopParameters, masks: MaskParameters?, edit: Vectors.Edit
+        _ v: Vectors, _ i: Int, _ p: DevelopParameters, masks: MaskParameters?, edit: Vectors.Edit, working: Matrix3? = nil
     ) -> (colour: RGB, opacity: Double) {
-        let input = ReferenceVectors.colour(v.samples[i])
+        var input = ReferenceVectors.colour(v.samples[i])
+        if let working { input = working * input }
         let place = FramePlace(x: Int32(i), y: 0, longEdge: Double(edit.frame[0]))
         // The channels on the finished picture, and their background, come after the develop (and a LUT).
         func finished(_ d: (colour: RGB, opacity: Double)) -> (colour: RGB, opacity: Double) {
@@ -123,7 +145,7 @@ struct DevelopReferenceTests {
         return finished(out)
     }
 
-    /// The vectors' camera: its matrix is Rec. 2020's, its white D65.
+    /// The vectors' camera where the file describes it in words: its matrix is Rec. 2020's, its white D65.
     static let camera: CameraColor = {
         let m = RGBColorSpace.rec2020.fromXYZ
         return CameraColor(asShotMul: [1, 1, 1], calibrations: [
@@ -132,15 +154,26 @@ struct DevelopReferenceTests {
     }()
 
     /// The phone's parameters for an edit: the server's JSON through the translation, then `DevelopParameters` as
-    /// the app makes them for a photo whose decoder made D65 neutral, on an SDR screen.
-    static func parameters(_ edit: Vectors.Edit, stock: StockModel?) throws -> (DevelopParameters, MaskParameters?) {
+    /// the app makes them for a photo the phone's own decoder (or a server's proxy) made at the camera's as-shot white
+    /// (`DecodedImage.asShot`, `.camera`, `.balance`), on an SDR screen. With the file's camera, the matrix its working
+    /// image is made with (`working`), as `ImageDecoder.working` makes it.
+    static func parameters(_ v: Vectors, _ edit: Vectors.Edit, stock: StockModel?) throws
+        -> (DevelopParameters, MaskParameters?, working: Matrix3?) {
         let recipe = edit.edit.recipe
         #expect(edit.edit.missing.isEmpty, "\(edit.label): the phone renders all of it")
         let given = try edit.stock.map { id in try #require(stock.flatMap { $0.id == id ? $0 : nil }, "the stock \(id)") }
-        let p = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: edit.isRAW, stock: given, sensor: Self.camera, opaque: false)
+        let camera = v.camera.color ?? Self.camera
+        let asShot = v.camera.color == nil ? WhitePoint.d65 : camera.asShot
+        if let t = v.camera.asShotTemperatureK, let tint = v.camera.asShotTint {
+            // The phone finds the camera's white as the server's packer does.
+            let own = WhiteBalance(asShot)
+            #expect(abs(own.temperature - t) < 0.5 && abs(own.tint - tint) < 0.05, "\(v.name): as shot \(own), the server's \(t) K, \(tint)")
+        }
+        let p = DevelopParameters(
+            recipe, asShot: asShot, headroom: 1, isRAW: edit.isRAW, stock: given, sensor: camera, balance: camera, opaque: false)
         let masks = recipe.masks.isEmpty
-            ? nil : MaskParameters(recipe, global: p, asShot: WhitePoint.d65, headroom: 1, isRAW: edit.isRAW)
-        return (p, masks)
+            ? nil : MaskParameters(recipe, global: p, asShot: asShot, headroom: 1, isRAW: edit.isRAW)
+        return (p, masks, v.camera.color?.proxyMatrix(developed: !edit.isRAW))
     }
 
     @Test("Each sample under each edit is what the server's own develop pass renders", arguments: files)
@@ -150,8 +183,8 @@ struct DevelopReferenceTests {
         let stock = try StockFile.parsed(StockFixture.synthetic).model
         var all: (got: [RGB], want: [RGB]) = ([], [])
         for edit in v.edits {
-            let (p, masks) = try Self.parameters(edit, stock: stock)
-            let both = v.samples.indices.map { Self.develop(v, $0, p, masks: masks, edit: edit) }
+            let (p, masks, working) = try Self.parameters(v, edit, stock: stock)
+            let both = v.samples.indices.map { Self.develop(v, $0, p, masks: masks, edit: edit, working: working) }
             let got = both.map(\.colour)
             if let opacity = edit.opacity {
                 let worst = zip(both, opacity).map { abs($0.opacity - $1) }.max() ?? 0
@@ -203,16 +236,17 @@ struct DevelopReferenceTests {
     }
 
     /// The vectors do exercise the controls: every edit moves the picture from its source's default rendering (the
-    /// tone group's `default`, the developed group's own) by a mean ΔE2000 over 0.05 (`gamut-50` moves only what lies
-    /// beyond the display: 0.099); and a developed file's film rendering and negative, a RAW's alone, leave it as the
-    /// default renders it, on the server as on the phone.
+    /// tone group's `default`, the developed group's own, the balance group's own camera's as-shot rendering) by a mean
+    /// ΔE2000 over 0.05 (`gamut-50` moves only what lies beyond the display: 0.099); and a developed file's film
+    /// rendering and negative, a RAW's alone, leave it as the default renders it, on the server as on the phone.
     @Test("The edits move the picture, and what is a RAW's leaves a developed file alone", arguments: files)
     func theEditsMatter(file: URL) throws {
         let v = try ReferenceVectors.read(Vectors.self, file)
         let tone = try ReferenceVectors.read(
             Vectors.self, try #require(Self.files.first { $0.lastPathComponent == "develop-tone.json" }))
-        let base = v.group == "developed" ? "developed-default" : "default"
-        let edits = v.group == "developed" ? v.edits : tone.edits
+        let own = ["developed": "developed-default", "balance": "balance-as-shot"]
+        let base = own[v.group] ?? "default"
+        let edits = own[v.group] != nil ? v.edits : tone.edits
         let plain = try #require(edits.first { $0.label == base }).gpu.map(ReferenceVectors.colour)
         for edit in v.edits where edit.label != base {
             let d = ReferenceVectors.Difference(edit.gpu.map(ReferenceVectors.colour), plain, in: .displayP3)

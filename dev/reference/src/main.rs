@@ -17,7 +17,7 @@
 //!   tonalite-reference ingest --made bayer|shifted|xtrans | --mosaic <file.mosaic> [--long-edge <n>]
 //!                             [--name <name>] <out.json>
 //!   tonalite-reference local-contrast [--gpu] [--name <name>] <out.json>
-//!   tonalite-reference develop --group tone|light|colour|film|mono|developed [--name <name>] --gpu <out.json>
+//!   tonalite-reference develop --group tone|light|colour|film|mono|developed|channels|balance [--name <name>] --gpu <out.json>
 //!   tonalite-reference pack [--name <name>] <out.json>
 
 mod camera_profile;

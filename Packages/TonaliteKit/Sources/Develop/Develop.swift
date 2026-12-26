@@ -5,8 +5,11 @@
 // together (docs/CI.md). Each formula is written as the server's WGSL writes it, its clamps included (docs/PARITY.md,
 // "Numerics"). In order, on linear Rec. 2020:
 //
-//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure; Texture and
-//     Clarity (LocalMap), a gain from the source's own detail; Dehaze (HazeMap), the airlight at the pixel's exposure;
+//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one: the server's own model, its
+//     multipliers and camera matrix resolved at the chosen white, where the camera that made the working image is
+//     known, `CameraColor.rebalance`; a re-adaptation of the working image, `ChromaticAdaptation.rebalance`, where
+//     not) and exposure; Texture and Clarity (LocalMap), a gain from the source's own detail; Dehaze (HazeMap), the
+//     airlight at the pixel's exposure;
 //  2. the light: Highlights, Shadows and Contrast on each pixel's luminance, in stops from grey;
 //     black and white: the film's exposure in place of the colour (Spectral), then what the developer makes of it
 //     (Developer), its adjacency read from the frame's density map (DensityMap); grain (Grain.swift), in colour or
@@ -47,9 +50,9 @@ import Foundation
 public struct DevelopParameters: Sendable {
     /// A RAW (scene-referred) rather than a developed file (JPEG, HEIC: already rendered by the camera).
     public var isRAW: Bool
-    /// The working image to white-balanced linear Rec. 2020: from the decoder's as-shot white to the chosen one, or,
-    /// under a camera profile, through the camera's own multipliers and the profile's forward matrix
-    /// (`CameraProfileSource.rendering`).
+    /// The working image to white-balanced linear Rec. 2020: from the decoder's as-shot white to the chosen one
+    /// (`whiteBalance(asShot:target:camera:)`), or, under a camera profile, through the camera's own multipliers and
+    /// the profile's forward matrix (`CameraProfileSource.rendering`).
     public var whiteBalance: Matrix3
     /// The camera profile's pass over the develop's input (its HueSatMap and LookTable), where the edit renders
     /// with the file's profile and it has a table; nil otherwise.
@@ -173,17 +176,22 @@ public struct DevelopParameters: Sendable {
     ///   - sensor: the photo's camera, where it is known (`DecodedImage.camera`): what the channels' tool needs to reach
     ///     the photosites. Without it that swap is made on the finished picture, as on a developed file; the panel offers
     ///     it only with it.
+    ///   - balance: the camera whose multipliers and matrix made the working image (`CameraColor.proxyMatrix`: the
+    ///     phone's own decode of a mosaic, a server's proxy; `DecodedImage.balance`): the global white balance is then
+    ///     the server's, resolved at the chosen white (`CameraColor.rebalance`). Without it (a RAW Core Image decoded,
+    ///     a developed file) the working image is re-adapted from the as-shot white to the chosen one instead
+    ///     (`ChromaticAdaptation.rebalance`). The owner's choice, 2026-12-26; the mask layers' own white is as it was.
     ///   - opaque: what is rendered holds no transparency: the channels' tool with no fill is over black.
     ///   - display: the space the develop ends in: Display P3 (the screen's) unless an export or video chooses another.
     public init(
         _ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil,
-        camera: CameraProfileSource? = nil, slide: SlideStock? = nil,
-        sensor: CameraColor? = nil, opaque: Bool = true, display: DevelopPack.Display = .displayP3
+        camera: CameraProfileSource? = nil, slide: SlideStock? = nil, sensor: CameraColor? = nil,
+        balance: CameraColor? = nil, opaque: Bool = true, display: DevelopPack.Display = .displayP3
     ) {
         self.isRAW = isRAW
         self.display = display
         let target = r.whiteBalance?.chromaticity ?? asShot
-        whiteBalance = ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
+        whiteBalance = Self.whiteBalance(asShot: asShot, target: target, camera: balance)
         if isRAW, r.cameraProfile == EditRecipe.fileProfile, let camera {
             (whiteBalance, profile) = camera.rendering(white: target, exposure: r.exposure)
         }
@@ -309,6 +317,17 @@ public struct DevelopParameters: Sendable {
             }
             finish = ChannelFinish(c, stage: stage, opaque: opaque, display: display)
         }
+    }
+
+    /// The global white balance on the working image, from `asShot` (the white its decoder made neutral) to `target`
+    /// (the edit's): the server's model where `camera` made the image (`CameraColor.rebalance`: its multipliers and
+    /// matrix resolved at `target`, so the phone's pixels are the server's), the re-adaptation of the working image
+    /// where the phone has no such camera (`ChromaticAdaptation.rebalance`; the two are the same matrix for a camera
+    /// whose RGB is Rec. 2020's). Measured by the develop vectors' white-balance edits (docs/TESTING.md, "The whole
+    /// develop"). The identity when the two whites are one.
+    public static func whiteBalance(asShot: Chromaticity, target: Chromaticity, camera: CameraColor?) -> Matrix3 {
+        if let camera { return camera.rebalance(from: asShot, to: target) }
+        return ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
     }
 
     /// Whether the photo is rendered in black and white.

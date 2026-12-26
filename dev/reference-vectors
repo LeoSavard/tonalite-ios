@@ -22,8 +22,8 @@
 #       ingest --mosaic <file.mosaic> [--long-edge <n>] --name <name>      (a mosaic the phone's unpacker wrote with
 #                                                 `raw-unpack`, or the LibRaw oracle's: the server's GPU ingest of it,
 #                                                 the pictures beside the vectors as .full.f16 and .proxy.f16)
-#       develop --group tone|light|colour|film|mono|developed|channels --name <name>   (the whole develop pass on the GPU under
-#                                                 the group's edits; the kept ones are the seven groups)
+#       develop --group tone|light|colour|film|mono|developed|channels|balance --name <name>   (the whole develop pass on the
+#                                                 GPU under the group's edits; the kept ones are the eight groups)
 #
 # The server's code is checked out under ~/.cache (TONALITE_REFERENCE, default ~/.cache/tonality-ref) by this script
 # alone; no other checkout is touched. To move to a newer server: put its commit in dev/reference/server-commit, run
@@ -83,7 +83,7 @@ if [[ $# -eq 0 ]]; then
     done
     # The whole develop pass under edits that move every control the phone renders (docs/TESTING.md, "The whole
     # develop"): one file a group.
-    for group in tone light colour film mono developed channels; do
+    for group in tone light colour film mono developed channels balance; do
       run develop --group "$group" --gpu "$kept/develop-$group.json"
     done
   fi

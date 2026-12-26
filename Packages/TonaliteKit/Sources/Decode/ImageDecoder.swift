@@ -60,6 +60,11 @@ public struct DecodedImage: @unchecked Sendable {
     /// A RAW's camera, where it is known: its own file's colour (`RawFile.camera`) or the server's. With it the working
     /// image can be taken back to the photosites' red, green and blue (`DevelopParameters.sites`).
     public var camera: CameraColor?
+    /// The camera whose multipliers and matrix made `texture` (`CameraColor.proxyMatrix`: the phone's own decode of a
+    /// mosaic, `rawDecode` `.tonalite`, or a server's proxy), for the develop's global white balance to be the server's
+    /// (`DevelopParameters`, `balance`). nil for a RAW Core Image decoded, whose picture is Apple's rendering at the
+    /// as-shot white, and for a developed file: the develop re-adapts those from their as-shot white instead.
+    public var balance: CameraColor? { rawDecode == .apple ? nil : camera }
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).

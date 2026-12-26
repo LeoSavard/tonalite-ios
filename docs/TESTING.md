@@ -210,13 +210,13 @@ two pipelines are to agree "in terms of delta E" on every step, "a user must hav
 platforms". The harness runs the server's develop pass itself (`tonality_engine::DevelopPass`, `client/develop.wgsl`
 and every shader it requires) on the GPU over 528 linear Rec. 2020 colours (black; a grey ramp over 15 stops in half
 stops; 18 hues at three strengths over 9 stops; four beyond Display P3; six with a negative channel), the camera's
-matrix Rec. 2020's and its white D65, under 70 edits in seven groups, one file each: `tone` (exposure, Blacks and
+matrix Rec. 2020's and its white D65, under 76 edits in eight groups, one file each: `tone` (exposure, Blacks and
 Whites, the curve, the pad, Out-of-gamut colour), `light` (white balance and tint, Highlights, Shadows, Contrast,
 Texture, Clarity at process 13 and 14, Dehaze), `colour` (the mixer on the scene and in OKLab, Vibrance, Saturation,
 the primaries, colour grading, two brush layers with the light and a curve and a mixer band, a layer's own white),
 `film` (a negative, colour film with its interlayer and halation, grain and grain per dye layer), `mono` (the
-sensitivities, filters and lights, four developers, the processes, a stock from its file) and `developed` (a developed
-file under the same controls). Each edit is the server's `EditParams` at process version 14, packed by its own
+sensitivities, filters and lights, four developers, the processes, a stock from its file), `developed` (a developed
+file under the same controls) and `balance` (the global white balance alone, below). Each edit is the server's `EditParams` at process version 14, packed by its own
 `pack_with`; the phone's test (`DevelopReferenceTests`) reads it through the phone's translation (`ServerEdit`), so the
 translation is held too. What the pass reads of the whole frame is given to both sides in place of maps made from a
 picture: Texture and Clarity's models (the identity first), Dehaze's transmission and airlight, the density map, each
@@ -252,6 +252,7 @@ them the tool (made at 5598057 and at the tool's commit, all fourteen are the sa
 | `develop-mono` (kept) | 528 × 11 | 0.068 / 0.0057 | the same grey under the panchromatic and the orthochromatic films |
 | `develop-developed` (kept) | 528 × 10 | 0.086 / 0.0070 | the ramp's grey at 0.5, at the default |
 | `develop-channels` (kept; limits 0.15 / 0.025) | 528 × 8 | 0.130 / 0.0132 | the same grey at 0.5, a developed file's photosites |
+| `develop-balance` (kept) | 528 × 6 | 0.048 / 0.0073 | a dark orange under 7446 K and tint −12 (both controls moved) |
 | `cpu.lightStops`, the server's CPU against `Tone.lightStops` | 3156 values | 2.6 × 10⁻⁷ stop | |
 
 The first run (2026-12-22) found two disagreements, both fixed on the phone: a developed file with a `negative` in its
@@ -263,6 +264,22 @@ to decide: a layer's own white balance is the server's multipliers in camera RGB
 diagonal in Bradford's cone space over the global one, the same on neutrals and apart on saturated colours (max
 0.184, mean 0.025, 15 samples of 528 over 0.1, under the owner's 0.5 mean); the test holds that edit to 0.3 / 0.05.
 The Metal kernel is held to the Swift in turn by the evidence cases (docs/CI.md).
+
+The eighth group, `balance` (2026-12-26), is the global white balance alone, on a camera of a real one's shape: the
+camera-profile case's synthetic camera without its profile (two calibrations, 2856 K and 6504 K; as-shot multipliers
+1.9, 1, 1.6; a baseline exposure of 0.4), which the server resolves at 5946 K, tint 7.9. The other groups' camera is
+Rec. 2020 itself, under which the phone's two ways of changing the white are one matrix, so they measured nothing of
+the difference. The samples are that camera's RGB; the phone's test makes its working image of them as its decoder does
+(`CameraColor.proxyMatrix`, the as-shot white's multipliers and matrix and the baseline), then develops it under the
+as-shot and five white-balance edits: the temperature 1500 K either way, the tint 20 either way, both at once. The
+Bradford re-adaptation of the working image (`ChromaticAdaptation.rebalance`, the only way until then) measured against
+the server's own resolution at the chosen white: the as-shot 0.039 / 0.0074 (the proxy path itself), −1500 K 5.71 / 2.31
+(p99 4.78; 514 of 528 over 0.1), +1500 K 2.11 / 0.73, tint +20 0.081 / 0.043, tint −20 0.104 / 0.056, both 2.43 / 0.74.
+The server's model on the phone (`CameraColor.rebalance`, the owner's choice of 2026-12-26; docs/PARITY.md,
+"Numerics"): 0.035 / 0.0074, 0.031 / 0.0071, 0.044 / 0.0074, 0.036 / 0.0073, 0.048 / 0.0075, the as-shot unchanged;
+the seven other files' edits came out the same to the digit (their camera is the working space), and the seven files
+themselves byte for byte the same when made again for this group. The fallback stays for a RAW Core Image decodes and
+a developed file (`DecodedImage.balance` is nil there); a mask layer's own white is as it was (above).
 
 **Adding a case**:
 
