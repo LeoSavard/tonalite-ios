@@ -209,45 +209,58 @@ public struct ChannelSites: Sendable, Equatable {
     public func opacity(_ c: RGB) -> Double { min(SRGB.encode(min(max(over(rows[3], c), 0), 1)), 1) }
 }
 
-/// The tool on the finished picture, linear Rec. 2020 (the server's `ChannelParams`, which has it in the display's).
+/// The tool on the finished picture, in the display's linear space where the develop left it (the server's
+/// `ChannelParams`, `Channels::uniform`).
 public struct ChannelFinish: Sendable, Equatable {
     public var rows: [SIMD4<Double>]
     /// Whether the channels change places here; not where the photosites' already did.
     public var swaps: Bool
     /// The colour behind, sRGB-encoded; nil leaves the picture transparent.
     public var background: RGB?
-
-    /// The server's `REC2020_TO_SRGB` and its `mat::inverse` of it (`Channels::uniform`).
-    public static let toSRGB = DisplayMatrices.rec2020ToSRGB
-    public static let fromSRGB = DisplayMatrices.inverse(DisplayMatrices.rec2020ToSRGB)
+    /// The display's linear primaries → linear sRGB, and back, as the server builds them for the display: the identity
+    /// on an sRGB display; `REC2020_TO_SRGB` over the inverse of `REC2020_TO_P3` on Display P3; `REC2020_TO_SRGB` on
+    /// Rec. 2020; `from_srgb` its `mat::inverse` (the identity's left as is).
+    public var toSRGB: Matrix3
+    public var fromSRGB: Matrix3
 
     /// `opaque`: for something that holds no transparency (a JPEG, a HEIC, a film's frame), where no fill is black.
-    public init(_ c: Channels, stage: ChannelStage, opaque: Bool) {
+    /// `display`: the space the develop ends in, which the picture arrives here in.
+    public init(_ c: Channels, stage: ChannelStage, opaque: Bool, display: DevelopPack.Display = .displayP3) {
         rows = c.rows
         swaps = stage == .picture
         background = c.fill ? c.background.srgb : opaque ? .zero : nil
+        switch display {
+        case .srgb:
+            toSRGB = .identity
+            fromSRGB = .identity
+        case .displayP3:
+            toSRGB = DisplayMatrices.rec2020ToSRGB * DisplayMatrices.inverse(DisplayMatrices.rec2020ToP3)
+            fromSRGB = DisplayMatrices.inverse(toSRGB)
+        case .rec2020:
+            toSRGB = DisplayMatrices.rec2020ToSRGB
+            fromSRGB = DisplayMatrices.inverse(toSRGB)
+        }
     }
 
-    /// The colour and its opacity: an opacity is a channel's encoded value, and the mix over the background is of
-    /// encoded values, as every viewer of a transparent file makes it.
+    /// The colour (in the display's space, as the develop left it) and its opacity: an opacity is a channel's encoded
+    /// value, and the mix over the background is of encoded values, as every viewer of a transparent file makes it.
     public func apply(_ colour: RGB, opacity: Double = 1, _ p: DevelopParameters) -> (colour: RGB, opacity: Double) {
         var c = colour, a = min(max(opacity, 0), 1)
         if swaps {
-            let s = Self.toSRGB * c
-            c = Self.fromSRGB * RGB(over(rows[0], s), over(rows[1], s), over(rows[2], s))
+            let s = toSRGB * c
+            c = fromSRGB * RGB(over(rows[0], s), over(rows[1], s), over(rows[2], s))
             a = min(max(SRGB.encode(over(rows[3], s)), 0), 1)
         }
         if let background {
             if a < 1 {
-                let s = Self.toSRGB * c
+                let s = toSRGB * c
                 let e = background * (1 - a) + RGB(SRGB.encode(s.x), SRGB.encode(s.y), SRGB.encode(s.z)) * a
-                c = Self.fromSRGB * SRGB.decode(e)
+                c = fromSRGB * SRGB.decode(e)
             }
             a = 1
         }
-        // Within the display, as the develop's own output is.
-        let d = p.toDisplay * c
+        // Within the display, as the develop's own output is (`flags.y`).
         func held(_ v: Double) -> Double { min(max(v, 0), p.headroom) }
-        return (p.fromDisplay * RGB(held(d.x), held(d.y), held(d.z)), a)
+        return (RGB(held(c.x), held(c.y), held(c.z)), a)
     }
 }

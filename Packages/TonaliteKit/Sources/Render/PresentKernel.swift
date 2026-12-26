@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Draws a linear Rec. 2020 texture onto a linear display texture: fitted, with a gain, in the display's primaries.
+// Draws the developed texture, already in the screen's linear space (the develop ends there), onto the display
+// texture: fitted, with a gain.
 
 #if canImport(Metal)
 import ColorScience
@@ -68,13 +69,15 @@ public final class PresentKernel {
     /// tool with no fill) and a board shows through it: any other source's alpha says nothing, and is not read.
     public func encode(
         into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
-        geometry: Matrix3 = .identity, pane: Pane.Map? = nil, stops: Float = 0, displaySpace: RGBColorSpace = .displayP3,
+        geometry: Matrix3 = .identity, pane: Pane.Map? = nil, stops: Float = 0,
         background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02), clip: Clipping = Clipping(), nearest: Bool = false,
         columns: Range<Float>? = nil, mask: ShownMask? = nil, focus: MTLTexture? = nil,
         transparent: Bool = false
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
-        var matrix = DisplayMatrices.fromRec2020(to: displaySpace).metalFloat3x3
+        // The develop ends in the screen's space (Display P3; `DevelopParameters.display`), so nothing is converted
+        // here: the kernel's matrix is the identity.
+        var matrix = Matrix3.identity.metalFloat3x3
         var map = geometry.metalFloat3x3
         var through = Pane.Map.metal(pane)
         var params = PresentParams(

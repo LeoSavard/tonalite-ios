@@ -46,7 +46,8 @@ struct StockRenderTests {
         }
         func expected(_ stock: StockModel?) -> Int {
             let linear = RGB(SRGB.decode(200.0 / 255), SRGB.decode(40.0 / 255), SRGB.decode(30.0 / 255))
-            let p = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false, stock: stock)
+            // The export develops into the file's space, sRGB here: the reference does the same.
+            let p = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: 1, isRAW: false, stock: stock, display: .srgb)
             let out = Develop.apply(RGBColorSpace.sRGB.conversion(to: .rec2020) * linear, p)
             return Int((SRGB.encode(out.x) * 255).rounded())
         }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The histogram of the developed photo as the screen shows it, as Tonalité computes it (tonality-editor,
-// shaders/client/histogram.wgsl): Display P3, sRGB-encoded, 4 × 256 bins (red, green, blue, luma) and two counts, of
-// pixels at white and at black. Only these 1,026 integers are read back.
+// shaders/client/histogram.wgsl): Display P3 (the develop's own output; `toDisplay` is the identity), sRGB-encoded,
+// 4 × 256 bins (red, green, blue, luma) and two counts, of pixels at white and at black. Only these 1,026 integers are
+// read back.
 
 // IEEE semantics, as the server's Vulkan render has them (docs/PARITY.md, "Numerics"): SwiftPM compiles these shaders
 // with the Metal compiler's default, fast math, and the app project's MTL_FAST_MATH does not reach a package.

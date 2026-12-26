@@ -143,6 +143,12 @@ the server's WGSL spells it (2026-12-26; PEER.md P-80):
   does.
 - **`mix`** is `a + (b - a) * t` on both (WGSL's definition; Metal's and the Swift reference's), not `a * (1 - t) +
   b * t`.
+- **The develop ends in the display's space**, as the server's `output_transform` leaves it (2026-12-26): Display P3
+  on screen, the file's space (sRGB, Display P3 or Rec. 2020) on export, Rec. 2020 for a video frame
+  (`DevelopParameters.display`). Present and the histogram convert nothing; the channels' finish and the look read
+  the picture there with the server's own matrices for that display (`Channels::uniform`'s `to_srgb`,
+  `LookLut::uniform`'s `to_lut`). Before, the develop went to Display P3, clamped, and came back to Rec. 2020, and
+  Present went to P3 again: one more matrix each way than the server, in half precision.
 - **The display matrices are the server's digits.** `ColorScience/DisplayMatrices.swift` copies `REC2020_TO_P3` and
   `REC2020_TO_SRGB` from `crates/color/src/mat.rs` (ten digits), and inverts them as `mat::inverse` does, operation
   for operation; the phone's own derivation from chromaticities is within 5 × 10⁻¹¹ of them

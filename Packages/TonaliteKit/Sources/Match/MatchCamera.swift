@@ -488,9 +488,10 @@ public enum MatchCamera {
 }
 
 extension MatchImage {
-    /// An image from linear Rec. 2020 pixels (RGB triples), as the screen would show it at SDR: sRGB, 8-bit.
-    public static func fromLinearRec2020(_ rgb: [Float], width: Int, height: Int) -> MatchImage {
-        let toSRGB = RGBColorSpace.rec2020.conversion(to: .sRGB)
+    /// Linear RGB triples in `space` (the develop's output, Display P3 unless chosen otherwise) as the 8-bit sRGB picture
+    /// the camera's is compared with.
+    public static func fromLinear(_ rgb: [Float], space: RGBColorSpace, width: Int, height: Int) -> MatchImage {
+        let toSRGB = space.conversion(to: .sRGB)
         var data = [UInt8](repeating: 255, count: width * height * 4)
         for i in 0..<(width * height) {
             let s = toSRGB * SIMD3(Double(rgb[3 * i]), Double(rgb[3 * i + 1]), Double(rgb[3 * i + 2]))

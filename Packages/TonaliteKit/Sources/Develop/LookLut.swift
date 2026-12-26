@@ -4,8 +4,8 @@
 // its DESIGN.md §15, "3D LUTs"): a `.cube` file (Adobe's Cube LUT Specification 1.0, which Resolve and most grading
 // tools write) applied after the develop. A creative LUT maps display-encoded colour to display-encoded colour in the
 // space it was built in, which the file doesn't say, so the edit does (`LutSpace`): the develop's display-linear
-// output (linear Rec. 2020 on the phone) is taken into that space and encoding, held to its gamut, through the table
-// by tetrahedral interpolation, and back. Shaders/Look.metal is the same arithmetic on the GPU.
+// output (the display's space, Display P3 on screen) is taken into that space and encoding, held to its gamut, through
+// the table by tetrahedral interpolation, and back. Develop.metal's `applyLook` is the same arithmetic on the GPU.
 
 import ColorScience
 import Foundation
@@ -67,14 +67,22 @@ public struct LookLut: Codable, Sendable, Hashable {
         space = try c.decodeIfPresent(LutSpace.self, forKey: .space) ?? .srgb
     }
 
-    /// The look on one colour of the develop's output, linear Rec. 2020 (the pass's `main`): the colour taken into
-    /// the LUT's space and held to its gamut, encoded, through the table, mixed by the amount in that encoding,
-    /// decoded and back; what the gamut held back returns in proportion to what the LUT left, so an amount of 0
-    /// changes nothing.
-    public func apply(_ c: RGB, _ lut: CubeLut) -> RGB {
+    /// The matrices the pass runs with for a develop that ended in `display` (`LookLut::uniform`): the display's
+    /// linear colour into the LUT's own primaries, `from_rec2020(space) × inverse(display_from_rec2020(display))`,
+    /// and its `mat::inverse` back.
+    public func matrices(for display: DevelopPack.Display) -> (toLut: Matrix3, fromLut: Matrix3) {
+        let toLut = space.fromRec2020 * DisplayMatrices.inverse(display.fromRec2020)
+        return (toLut, DisplayMatrices.inverse(toLut))
+    }
+
+    /// The look on one colour of the develop's output, in the display's space it ended in (the pass's `main`): the
+    /// colour taken into the LUT's space and held to its gamut, encoded, through the table, mixed by the amount in that
+    /// encoding, decoded and back; what the gamut held back returns in proportion to what the LUT left, so an amount of
+    /// 0 changes nothing.
+    public func apply(_ c: RGB, _ lut: CubeLut, display: DevelopPack.Display = .displayP3) -> RGB {
         let amount = min(max(self.amount, 0), 100) / 100
         guard amount > 0 else { return c }
-        let toLut = space.fromRec2020, fromLut = space.fromRec2020.inverse
+        let (toLut, fromLut) = matrices(for: display)
         let inside = (toLut * c).clamped(lowerBound: RGB(repeating: 0), upperBound: RGB(repeating: 1))
         let e = RGB(encode(inside.x), encode(inside.y), encode(inside.z))
         let t = (e - lut.domainMin) / (lut.domainMax - lut.domainMin)
