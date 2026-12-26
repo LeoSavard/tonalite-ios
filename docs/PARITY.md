@@ -31,7 +31,7 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | Light | Light | Done (Info on each slider, 2026-12-15) | — |
 | Light | Texture, Clarity, Dehaze (`presence`) | Done (2026-12-14) | — |
 | Light | Curve | Done | — (the web has one curve) |
-| Colour | White balance | Done; the server's own model where the camera that made the working image is known, the re-adaptation where not (2026-12-26, "Numerics") | — |
+| Colour | White balance | Done; the server's own model where the camera that made the working image is known, the re-adaptation where not (2026-12-26, "Numerics"); the eyedropper (2026-12-26: `WhitePick`, the web's `pickWhite`) | — |
 | Colour | Mixer | Done: a RAW's on the scene's light (the server's `Mixer::scene`), a developed file's in OKLab; Primaries (2026-12-15: red, green and blue hue and strength, a white-keeping 3×3 after the white balance, `Primaries.matrix`) | — (a RAW's mixer from before `scene`, in OKLab after the tones, renders there since 2026-12-15: `EditRecipe.mixerScene`, evidence `develop.raw-mixer-after-tones`) |
 | Colour | Colour grading | Done | — |
 | Colour | LUT (module `luts`) | A `.cube` file brought in from Files (kept on the iPhone by its hash, as the server keeps it), None or one of those kept, Amount, Built for (sRGB, Rec.709 video, Display P3); the look after everything else on the screen, in the loupe, the thumbnail and the export (2026-12-15); a `.cube` shared from another app (2026-12-16) | A LUT the edit names fetched from the user's server (`GET /api/luts/{id}`) when this iPhone hasn't it |

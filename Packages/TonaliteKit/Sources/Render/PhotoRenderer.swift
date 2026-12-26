@@ -793,6 +793,29 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         return (rgb, w, h)
     }
 
+    /// The decoded photo's colours in a rectangle of it, linear Rec. 2020 as the develop reads them, rows from the top: what
+    /// the white balance eyedropper averages (`WhitePick.patch`). Waits for the GPU. Nil without a photo.
+    public func sourcePatch(x: Range<Int>, y: Range<Int>) -> [SIMD3<Double>]? {
+        guard let image, let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+              let picture = CIImage(mtlTexture: image, options: [.colorSpace: linear]) else { return nil }
+        let x = x.clamped(to: 0..<image.width), y = y.clamped(to: 0..<image.height)
+        guard !x.isEmpty, !y.isEmpty else { return nil }
+        // Core Image's rows run from the bottom; the bitmap's come out from the top.
+        let rect = CGRect(x: x.lowerBound, y: image.height - y.upperBound, width: x.count, height: y.count)
+        var pixels = [Float](repeating: 0, count: x.count * y.count * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            CIContext(mtlCommandQueue: gpu.queue).render(
+                picture.oriented(.downMirrored), toBitmap: bytes.baseAddress!, rowBytes: x.count * 16, bounds: rect, format: .RGBAf, colorSpace: linear)
+        }
+        var rgb: [SIMD3<Double>] = []
+        rgb.reserveCapacity(x.count * y.count)
+        for p in stride(from: 0, to: pixels.count, by: 4) {
+            let c = SIMD3<Float>(pixels[p], pixels[p + 1], pixels[p + 2])
+            rgb.append(SIMD3<Double>(c))
+        }
+        return rgb
+    }
+
     /// Measures the photo's noise on its centre, once, off the main thread, and draws again with it.
     private func measureNoise(of image: MTLTexture) {
         guard measuresNoise, !measuringNoise, let centre = detailKernel.centre(of: image, queue: gpu.queue) else { return }

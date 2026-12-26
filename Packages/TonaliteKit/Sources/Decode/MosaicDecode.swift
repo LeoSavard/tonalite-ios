@@ -26,6 +26,32 @@ public enum RawDecodeKind: String, Sendable, Equatable {
     case apple
 }
 
+/// Where the ingest found a picture clipped: its alpha, the clip coverage (the server's `rcd_rb_green`: any of
+/// the pixel's sensels at the clip level; reduced, the share of them), above 0. A bit a pixel, row-major,
+/// upright as the picture; nil where nothing clipped. Kept beside the picture rather than in its alpha: Core
+/// Image takes a bitmap's alpha for coverage and would divide the colour by it, and the editor's picture is
+/// opaque. The merges read it (`ImageDecoder.decodeRows`), and the white balance
+/// eyedropper (`DecodedImage.clipped`), as the server's merge reads the alpha
+/// (crates/devtools/src/merge.rs: `clipped`, `p[3] > 0`).
+public struct ClipMask: Sendable {
+    public let width: Int
+    public let height: Int
+    let bits: [UInt8]
+
+    public func contains(x: Int, y: Int) -> Bool {
+        let p = y * width + x
+        return bits[p >> 3] & (1 << UInt8(p & 7)) != 0
+    }
+
+    /// From what `set` marks of `width × height` pixels, row-major; nil where it marks none.
+    static func make(width: Int, height: Int, _ mark: (_ set: (Int) -> Void) -> Void) -> ClipMask? {
+        var bits = [UInt8](repeating: 0, count: (width * height + 7) / 8)
+        var any = false
+        mark { p in bits[p >> 3] |= 1 << UInt8(p & 7); any = true }
+        return any ? ClipMask(width: width, height: height, bits: bits) : nil
+    }
+}
+
 enum MosaicDecode {
     /// A file's picture at full size, upright: camera-native linear RGB, alpha 1, half floats; and where it clipped.
     struct Full {
@@ -35,31 +61,6 @@ enum MosaicDecode {
         let height: Int
         let camera: CameraColor
         let clipped: ClipMask?
-    }
-
-    /// Where the ingest found a picture clipped: its alpha, the clip coverage (the server's `rcd_rb_green`: any of
-    /// the pixel's sensels at the clip level; reduced, the share of them), above 0. A bit a pixel, row-major,
-    /// upright as the picture; nil where nothing clipped. Kept beside the picture rather than in its alpha: Core
-    /// Image takes a bitmap's alpha for coverage and would divide the colour by it, and the editor's picture is
-    /// opaque. Only the merges read it (`ImageDecoder.decodeRows`), as the server's merge reads the alpha
-    /// (crates/devtools/src/merge.rs: `clipped`, `p[3] > 0`).
-    struct ClipMask: Sendable {
-        let width: Int
-        let height: Int
-        let bits: [UInt8]
-
-        func contains(x: Int, y: Int) -> Bool {
-            let p = y * width + x
-            return bits[p >> 3] & (1 << UInt8(p & 7)) != 0
-        }
-
-        /// From what `set` marks of `width × height` pixels, row-major; nil where it marks none.
-        static func make(width: Int, height: Int, _ mark: (_ set: (Int) -> Void) -> Void) -> ClipMask? {
-            var bits = [UInt8](repeating: 0, count: (width * height + 7) / 8)
-            var any = false
-            mark { p in bits[p >> 3] |= 1 << UInt8(p & 7); any = true }
-            return any ? ClipMask(width: width, height: height, bits: bits) : nil
-        }
     }
 
     /// The GPU's ingest and the last file's picture at full size, one decode at a time: a loupe asks for tiles of
@@ -124,10 +125,10 @@ enum MosaicDecode {
     /// the mosaic for the picture kept for a loupe (the photo's key and the samples' ETag).
     static func load(key: String, sensels: Int, maxDimension: CGFloat,
                      mosaic: () throws -> (RawMosaic, wb: [Float], clip: Float?, camera: CameraColor)) throws
-        -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity, camera: CameraColor) {
+        -> (image: CIImage, fullSize: CGSize, asShot: Chromaticity, camera: CameraColor, clipped: ClipMask?) {
         guard fits(sensels: sensels) else { throw Ingest.Failure("a mosaic of \(sensels) sensels is more than this device decodes") }
         let developed = try develop(key: "mosaic|" + key, maxDimension: maxDimension, mosaic)
-        return (developed.image, developed.fullSize, developed.camera.asShot, developed.camera)
+        return (developed.image, developed.fullSize, developed.camera.asShot, developed.camera, developed.clipped)
     }
 
     /// The ingest on the GPU, then the picture upright at full size (kept for the loupe) or reduced to `maxDimension`,
@@ -240,7 +241,7 @@ extension ImageDecoder {
         case .file(let url):
             return try load(url, maxDimension: .greatestFiniteMagnitude, toneMap: toneMap)
         case .mosaic(let key, let sensels, let input):
-            let (image, fullSize, asShot, _) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: .greatestFiniteMagnitude, mosaic: input)
+            let (image, fullSize, asShot, _, _) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: .greatestFiniteMagnitude, mosaic: input)
             return (image, true, fullSize, asShot, false)
         }
     }
@@ -262,11 +263,12 @@ extension ImageDecoder {
         mosaicKey key: String, sensels: Int, maxDimension: Int, label: String,
         mosaic: () throws -> (RawMosaic, wb: [Float], clip: Float?, camera: CameraColor)
     ) throws -> DecodedImage {
-        let (image, fullSize, asShot, camera) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: CGFloat(maxDimension), mosaic: mosaic)
+        let (image, fullSize, asShot, camera, clipped) = try MosaicDecode.load(key: key, sensels: sensels, maxDimension: CGFloat(maxDimension), mosaic: mosaic)
         let texture = try render(image, label: label, managed: false)
         var decoded = DecodedImage(texture: texture, isRAW: true, fullSize: fullSize, asShot: asShot, carriesToneMap: false)
         decoded.rawDecode = .tonalite
         decoded.camera = camera
+        decoded.clipped = clipped
         return decoded
     }
 

@@ -41,6 +41,41 @@ struct ToolPanel: View {
     }
 }
 
+/// White balance from the photo itself: the eyedropper, then a tap on something grey or white (the owner, 2026-12-26; the
+/// web's WhiteBalanceSection.svelte). On the sheet's title line, in reach whatever the sheet's height and never under its
+/// foot; what to tap, and why a spot was no good, are said over the photo (`WhitePickHint`). One pick and it is put away;
+/// tapped again it is put away unused.
+struct WhitePickButton: View {
+    let model: EditorModel
+
+    var body: some View {
+        Button("Pick a grey", systemImage: "eyedropper") { model.pickingWhite.toggle() }
+            .controlButton(pressed: model.pickingWhite)
+            .accessibilityAddTraits(model.pickingWhite ? .isSelected : [])
+            .accessibilityHint("Then tap something grey or white in the photo")
+            .identified("whiteBalance.pick")
+            .onDisappear { model.pickingWhite = false }
+    }
+}
+
+/// What the eyedropper waits for, or why the spot tapped gave nothing, at the photo's foot.
+struct WhitePickHint: View {
+    let model: EditorModel
+
+    var body: some View {
+        Text(model.whiteTrouble ?? "Tap something that should be grey or white.")
+            .font(.footnote).foregroundStyle(model.whiteTrouble == nil ? Color.fg : Color.warning)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+            .identified(model.whiteTrouble == nil ? "whiteBalance.hint" : "whiteBalance.trouble")
+            // Over the zoom's reading, in the same corner.
+            .padding(.horizontal, 16).padding(.bottom, 44)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
+    }
+}
+
 /// Apple's ProRAW carries the tone map the iPhone made for it: on for a new photo, saved with each one (the owner's
 /// choice, 2026-12-08), as the web's Light section offers it (web/src/lib/ui/sections/LightSection.svelte).
 private struct CameraToneMapRow: View {
