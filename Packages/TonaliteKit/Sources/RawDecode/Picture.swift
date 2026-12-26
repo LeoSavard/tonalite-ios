@@ -66,9 +66,11 @@ public struct LinearPicture: Sendable, Equatable {
         return reduced(to: tw, th, storage)
     }
 
-    /// The size `reduced` gives a picture of `width` × `height`.
+    /// The size `reduced` gives a picture of `width` × `height`: the server's `downsample`, in double precision as
+    /// there (`long_edge as f64 / sw.max(sh) as f64`, `.min(1.0)`; `(sw as f64 * scale).round() as u32`, `.max(1)`;
+    /// Rust's `round` is half away from zero, as `rounded()` is).
     public static func reducedSize(width: Int, height: Int, longEdge: Int) -> (width: Int, height: Int) {
-        let scale = min(Double(longEdge) / Double(max(width, height)), 1)
+        let scale = min(Double(longEdge) / Double(max(width, height)), 1.0)
         return (max(Int((Double(width) * scale).rounded()), 1), max(Int((Double(height) * scale).rounded()), 1))
     }
 
@@ -219,13 +221,24 @@ public enum Half {
     /// How a GPU turns a value into the half float its texture holds. WebGPU and Metal leave the choice to the
     /// GPU: the reference vectors' Mac cuts the value off toward zero (measured 2026-12-20 on an Intel MacBook Pro,
     /// AMD Radeon Pro 5500M, through wgpu and through Metal: every value of the server's ingest came out at or one
-    /// step under the nearest), others round to the nearest. One step is 1/1024 of the value at most. What the
-    /// phone's GPU and the server's own do is not measured yet (docs/TESTING.md, "The RAW decode").
+    /// step under the nearest), and so do the server's own NVIDIA under Vulkan and its software renderer (the
+    /// server's PEER.md, S-38, 2026-12-22); others may round to the nearest. One step is 1/1024 of the value at
+    /// most. A reference vector made since 2026-12-26 says which its GPU did (`halfRounding`, measured by
+    /// dev/reference's probe; docs/TESTING.md, "The RAW decode"); the phone's own GPU is not measured yet.
     public enum Storage: Sendable {
         case nearest
         case towardZero
-        /// What the Mac that makes the reference vectors does.
+        /// What the Mac that makes the reference vectors does, and what a vector that doesn't say is taken as.
         public static let reference = Storage.towardZero
+
+        /// A vector's `halfRounding`: "towardZero" or "nearest"; anything else is nil.
+        public static func named(_ name: String) -> Storage? {
+            switch name {
+            case "towardZero": return .towardZero
+            case "nearest": return .nearest
+            default: return nil
+            }
+        }
     }
 
     /// The half float's bits for `value`: the nearest (ties to even; beyond its range, infinity), or the next toward

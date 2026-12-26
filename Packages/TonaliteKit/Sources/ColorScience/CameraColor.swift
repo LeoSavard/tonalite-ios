@@ -82,7 +82,10 @@ public struct CameraColor: Codable, Sendable, Equatable {
     }
 
     /// The white point under which `neutral`, a camera RGB, is grey. Iterates because the colour matrix depends
-    /// on the temperature it finds (the server's `neutral_xy`).
+    /// on the temperature it finds (the server's `neutral_xy`). The guard inside is the phone's own: the server's
+    /// `xyz_to_xy` divides by X + Y + Z with no check, so on a degenerate neutral (a zero, a NaN, an infinity) it
+    /// returns NaN where this returns D65; a camera that gives one is broken, and the two agree on every other
+    /// (docs/PARITY.md, "Ingest").
     public func neutral(_ neutral: SIMD3<Double>) -> Chromaticity {
         var xy = WhitePoint.d65
         for _ in 0..<30 {
@@ -95,7 +98,8 @@ public struct CameraColor: Codable, Sendable, Equatable {
         return xy
     }
 
-    /// The white point implied by the as-shot multipliers.
+    /// The white point implied by the as-shot multipliers. The guard is the phone's own, as `neutral`'s: the
+    /// server's `as_shot_xy` divides by the multipliers unchecked (a zero multiplier gives NaN there, D65 here).
     public var asShot: Chromaticity {
         guard asShotMul.count == 3, asShotMul.allSatisfy({ $0 > 0 && $0.isFinite }) else { return WhitePoint.d65 }
         let m = asShotMul

@@ -234,3 +234,29 @@ folder.
   made again after it; the branch it was asked from stays as it was, with the phone's own masks. A version therefore
   records whose masks it uses.
 - **Still open from the video plans:** an SDR clip in an HLG render, and the HDR shoulder (VIDEO.md, "Open questions").
+
+### Ingest: one spelling on both sides, and the differences that stay (2026-12-26)
+
+The owner (2026-12-26): every formula of the pipeline in one canonical form, written identically on the phone and the
+server, the server's WGSL and Rust being the form. The ingest's Swift (`RawDecode/IngestPasses.swift`) now spells
+each step as its shader does — `mix` as `a + (b - a) * t`, `dot` where the shader has `dot`, a vector's largest
+channel as `max(c.r, max(c.g, c.b))`, `all(rgb < white)` for the three comparisons, `sum / max(n, 1)` in
+`hilite_fill`, `desat²` inside the reduce's loop — the same values on the kept vectors to the digit but one proxy's
+last bit (PEER.md P-81 has the before-and-after). `Levels.swift`, `Mosaic.swift`, `Ingest.swift` and `Picture.swift` were read
+against `levels.rs`, `raw/src/lib.rs` and `engine/src/ingest.rs` the same day and already matched, `reducedSize` in
+double precision as the server's `downsample` is. Three differences are kept, each on purpose:
+
+- **Degenerate white points.** `CameraColor.neutral` and `asShot` return D65 where the server's `neutral_xy` and
+  `as_shot_xy` have no guard and return NaN: a neutral with a zero, a NaN or an infinity, or a zero multiplier. Only a
+  broken file reaches them; on any other input the two agree.
+- **Swift has no `clamp`:** `clamp(x, 0, 1)` is `min(max(x, 0), 1)` throughout; the same value.
+- **`doub`'s Bayer block** is four scalars where the shader has one `vec4f`; the operations and their order are the
+  same (read side by side 2026-12-26), and a `k[c] = 1` store where the shader `select`s component `c` (a driver's
+  bug the shader works around) is the same value.
+
+The sRGB curve has the server's two spellings (`ColorScience/TransferFunction.swift`): `SRGB.encode`/`decode`,
+unclamped and mirrored, is `dcp.rs`'s `srgb_encode`; `encodeClamped`/`decodeClamped` is `shaders/common/transfer.wgsl`'s
+`srgb_encode1`/`srgb_decode1` (and `lut.rs`'s). Callers today all clamp before the plain pair or mirror `dcp.rs`
+(`Develop/Channels.swift` → `channels.rs`/`channels.wgsl`, which clamp their own input; `Masks/SkyMatte.swift` → the
+server's sky guide, clamped before; `Render/PresentKernel.swift` → `look.wgsl`'s `srgb_decode1` on a constant in 0…1),
+so none changes value; a new caller whose twin is the WGSL takes the clamped pair.
