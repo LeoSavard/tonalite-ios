@@ -16,8 +16,7 @@ using namespace metal;
 
 struct DevelopUniforms {
     float4 wb[3];         // white balance, columns
-    float4 toDisplay[3];  // Rec. 2020 → Display P3, columns
-    float4 fromDisplay[3];
+    float4 toDisplay[3];  // Rec. 2020 → the display's space (Display P3 on screen), columns: the picture leaves in it
     float4 light;         // Highlights, Shadows, Contrast − 1, exposure gain
     float4 toe;           // black, white (stops from grey), steepness, pivot
     float4 shoulder;      // headroom over grey (stops), shoulder's white, headroom, encoded top
@@ -52,7 +51,7 @@ struct DevelopUniforms {
     float4 clarityRange;  // Clarity's midtone weight from process version 14: black and white in stops from grey; unused ×2
     float4 sites[5];      // the channels' tool on the photosites: red's, green's, blue's and alpha's rows over the working
                           // colour, each with a constant; then x 1 when on
-    float4 toSRGB[3];     // Rec. 2020 → linear sRGB, columns, and back
+    float4 toSRGB[3];     // the display's space → linear sRGB, columns, and back (`ChannelFinish.toSRGB`)
     float4 fromSRGB[3];
     float4 channelRows[4]; // the tool on the finished picture: the same four rows, over linear sRGB
     float4 channelBack;   // the background, sRGB-encoded; w 1, or 0 for no fill
@@ -793,7 +792,7 @@ static float decodeAny(float x) {
     return v <= 0.04045f ? x / 12.92f : sign(x) * pow((v + 0.055f) / 1.055f, 2.4f);
 }
 
-// The tool on the finished picture and the background (`ChannelFinish.apply`); w the opacity.
+// The tool on the finished picture (in the display's space) and the background (`ChannelFinish.apply`); w the opacity.
 static float4 finishChannels(float3 colour, float opacity, constant DevelopUniforms &u) {
     float3 c = colour;
     float a = clamp(opacity, 0.0f, 1.0f);
@@ -810,8 +809,8 @@ static float4 finishChannels(float3 colour, float opacity, constant DevelopUnifo
         }
         a = 1.0f;
     }
-    const float3 d = clamp(mat(u.toDisplay) * c, 0.0f, u.shoulder.z);
-    return float4(mat(u.fromDisplay) * d, a);
+    // Within the display, as the develop's own output is (the server's `flags.y`).
+    return float4(clamp(c, 0.0f, u.shoulder.z), a);
 }
 
 // `input`: the pixel the develop renders, through the camera profile's pass where there is one; `plain`: the pixel as
@@ -910,11 +909,11 @@ static float3 develop(
     c = maskUniformity(c, m);
     if (u.process.x > 0.5f) { c = processTones(c, u); }
 
+    // `output_to`: the picture leaves in the display's space, as the server's does; Present shows it as it is.
     const float3x3 toDisplay = mat(u.toDisplay);
     const float headroom = u.shoulder.z;
     float3 d = u.look.z > 0.0f ? gamutMapJMh(c, toDisplay, u.look.z, headroom) : toDisplay * c;
-    d = clamp(d, 0.0f, headroom);
-    return mat(u.fromDisplay) * d;
+    return clamp(d, 0.0f, headroom);
 }
 
 // The density map at a point in its own texels (texel centres at whole numbers), blended from the four around it,
@@ -997,8 +996,8 @@ kernel void density_blur(
 
 // MARK: The look (a 3D LUT, after everything else)
 
-// The LUT's uniforms (`LookUniforms`; Tonalité's `LookParams`): linear Rec. 2020 into the LUT's own primaries and
-// back, its domain, the amount, its curve and its size.
+// The LUT's uniforms (`LookUniforms`; Tonalité's `LookParams`): the display's linear colour (the develop's output)
+// into the LUT's own primaries and back, its domain, the amount, its curve and its size.
 struct LookUniforms {
     float4 toLut[3];   // columns
     float4 fromLut[3]; // columns

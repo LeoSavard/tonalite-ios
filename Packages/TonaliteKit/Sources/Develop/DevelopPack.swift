@@ -12,9 +12,28 @@ import DevelopUniforms
 import Foundation
 
 public enum DevelopPack {
-    /// The server's `DisplaySpace`: what `workToDisp` takes the working space to.
-    public enum Display: Sendable {
+    /// The server's `DisplaySpace`: what `workToDisp` takes the working space to, and the develop ends in.
+    public enum Display: Sendable, Hashable {
         case srgb, displayP3, rec2020
+
+        /// Linear Rec. 2020 → the space's linear primaries: `mat.rs`'s `REC2020_TO_SRGB` and `REC2020_TO_P3` as the
+        /// server packs them (`DisplayMatrices`), the identity for Rec. 2020 itself.
+        public var fromRec2020: Matrix3 {
+            switch self {
+            case .srgb: DisplayMatrices.rec2020ToSRGB
+            case .displayP3: DisplayMatrices.rec2020ToP3
+            case .rec2020: .identity
+            }
+        }
+
+        /// The same space as ColorScience names it.
+        public var colorSpace: RGBColorSpace {
+            switch self {
+            case .srgb: .sRGB
+            case .displayP3: .displayP3
+            case .rec2020: .rec2020
+            }
+        }
     }
 
     /// The camera's side, where the kernel reads camera-native RGB as the server's proxy holds it (a photo from the
@@ -76,13 +95,7 @@ public enum DevelopPack {
             camToWork = p.primaries * p.whiteBalance
         }
         u.camToWork = columns(camToWork)
-        // `mat.rs`'s `REC2020_TO_SRGB` and `REC2020_TO_P3`, as the server packs them (`DisplayMatrices`).
-        let toDisplay: Matrix3 = switch display {
-        case .srgb: DisplayMatrices.rec2020ToSRGB
-        case .displayP3: DisplayMatrices.rec2020ToP3
-        case .rec2020: Matrix3.identity
-        }
-        u.workToDisp = columns(toDisplay)
+        u.workToDisp = columns(display.fromRec2020)
         // The server's `black_ev` and `white_ev`, from the sliders the recipe holds them as.
         let blackEV = defaultBlackEV - r.blacks / 100 * 3
         let whiteEV = defaultWhiteEV - r.whites / 100 * 2

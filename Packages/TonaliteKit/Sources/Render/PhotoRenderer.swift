@@ -473,13 +473,16 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 develop(split.recipe, from: otherSource, into: other, headroom: headroom, lensed: true, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
-                    into: commands, source: other, destination: target, placement: placement, geometry: map, pane: pane,
+                    into: commands, source: other, space: .developed, destination: target, placement: placement, geometry: map, pane: pane,
                     background: background, clip: clip, nearest: pixelated, columns: 0..<line, focus: peaking,
                     transparent: split.recipe.channels?.isTransparent == true)
                 columns = line..<Float(target.width)
             }
+            // The camera's rendering (`develops` off: `image` itself, `ImageDecoder.cameraTexture`, linear Rec. 2020) is
+            // taken to the screen's space here; the develop's output is there already.
             present.encode(
-                into: commands, source: developed, destination: target, placement: placement, geometry: map, pane: pane,
+                into: commands, source: developed, space: develops ? .developed : .rec2020(), destination: target,
+                placement: placement, geometry: map, pane: pane,
                 background: background, clip: clip, nearest: pixelated, columns: columns,
                 mask: develops ? maskShown(headroom: headroom, size: SIMD2(developed.width, developed.height), commands: commands) : nil,
                 focus: peaking.map { focusThroughLens($0, for: recipe, commands: commands) },
@@ -491,7 +494,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 }
             }
         } else {
-            present.encode(into: commands, source: blank, destination: target, placement: .zero, background: background)
+            present.encode(into: commands, source: blank, space: .developed, destination: target, placement: .zero, background: background)
         }
         commands.present(drawable)
         commands.commit()
@@ -1042,8 +1045,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         }
         commands.commit()
         commands.waitUntilCompleted()
+        // The develop ends in Display P3 (`DevelopParameters.display`), so the texture is tagged as that.
         guard commands.status == .completed,
-              let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+              let linear = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
               let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
               let developed = CIImage(mtlTexture: cropped, options: [.colorSpace: linear])
         else { return nil }
@@ -1054,8 +1058,9 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
     }
 
     /// The map Highlights by region reads: the whole frame's, placed for a part of it; else the image's own, made
-    /// The developed picture's luminance (Rec. 2020 weights on the linear develop at headroom 1), box-averaged to
-    /// at most `edge` on its long side, rows top first: what Upright finds lines in. Nil without a photo.
+    /// The developed picture's luminance (Rec. 709's weights on the display-linear develop, Display P3, at headroom
+    /// 1), box-averaged to at most `edge` on its long side, rows top first: what Upright finds lines in. Nil without a
+    /// photo.
     public func luminance(edge: Int) -> (lum: [Float], width: Int, height: Int)? {
         guard let image, let commands = gpu.queue.makeCommandBuffer() else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -1072,7 +1077,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed,
-              let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020),
+              let linear = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
               let developed = CIImage(mtlTexture: target, options: [.colorSpace: linear])
         else { return nil }
         // Box-averaged by k, as the web does it, so the lines are the picture's and not the noise's.

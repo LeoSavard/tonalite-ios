@@ -106,8 +106,8 @@ struct DevelopReferenceTests {
         let place = FramePlace(x: Int32(i), y: 0, longEdge: Double(edit.frame[0]))
         // The channels on the finished picture, and their background, come after the develop (and a LUT).
         func finished(_ d: (colour: RGB, opacity: Double)) -> (colour: RGB, opacity: Double) {
-            let f = p.finish?.apply(d.colour, opacity: d.opacity, p) ?? d
-            return (p.toDisplay * f.colour, f.opacity)
+            // The develop ends in Display P3, as the vectors are.
+            return p.finish?.apply(d.colour, opacity: d.opacity, p) ?? d
         }
         guard edit.maps else { return finished(Develop.develop(input, p, at: place)) }
         // The maps are read against the source as the pass reads it: a negative, inverted.

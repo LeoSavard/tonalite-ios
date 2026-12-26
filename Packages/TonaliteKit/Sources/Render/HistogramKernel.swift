@@ -43,13 +43,15 @@ public final class HistogramKernel {
         return (Float(decode(254.5 / 255) * max(headroom, 1)), Float(decode(0.5 / 255)))
     }
 
-    /// Counts `developed` (linear Rec. 2020) into `buffer`, every `stride`-th pixel.
+    /// Counts `developed` (in the screen's linear space, Display P3, as the develop leaves it) into `buffer`, every
+    /// `stride`-th pixel.
     public func encode(
         into commands: MTLCommandBuffer, developed: MTLTexture, buffer: MTLBuffer, headroom: Double, stride: Int = 2
     ) {
         memset(buffer.contents(), 0, buffer.length)
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
-        var matrix = DisplayMatrices.rec2020ToP3.metalFloat3x3
+        // The develop ends in the screen's space; the kernel's matrix is the identity.
+        var matrix = Matrix3.identity.metalFloat3x3
         let t = Self.thresholds(headroom: headroom)
         var params = HistogramParams(stride: SIMD2(UInt32(stride), UInt32(stride)), hiT: t.high, loT: t.low)
         encoder.label = "histogram"

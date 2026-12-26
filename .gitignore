@@ -21,3 +21,5 @@ App/Build.local.xcconfig
 # The reference harness (dev/reference-vectors): the link to the server's checkout, and a build made in place
 dev/reference-server
 dev/reference/target/
+# The Linux test build (docs/CI.md: swift test --scratch-path Packages/TonaliteKit/.build-linux in a container)
+Packages/TonaliteKit/.build-linux/
