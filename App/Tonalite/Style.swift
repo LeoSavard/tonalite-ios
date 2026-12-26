@@ -68,6 +68,9 @@ struct ControlButtonStyle: ButtonStyle {
     var tone: Tone = .panel
     var pressed = false
     var chip = false
+    /// Alone in a list's row, all of which takes the tap, as iOS's own does: a chip there answered on the chip only, and its
+    /// element is the row (the walk, 2026-12-25).
+    var row = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -93,10 +96,11 @@ struct ControlButtonStyle: ButtonStyle {
                     }
                 }
             }
-            .contentShape(Rectangle().inset(by: -4))  // the 44-point target around a 36-point control
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
             .opacity(isEnabled ? 1 : 0.4)
+            .frame(maxWidth: row ? .infinity : nil, alignment: .leading)
+            .contentShape(Rectangle().inset(by: -4))  // the 44-point target around a 36-point control
     }
 }
 
