@@ -6,6 +6,10 @@
 import Foundation
 
 public enum DeltaE {
+    /// What `ciede2000` is, as the parity contract names it (the server's `parity::DELTA_E`, held by
+    /// PipelineContractTests as `parity.deltaE`): CIEDE2000 as Sharma, Wu and Dalal (2005) write it.
+    public static let definition = "ciede2000-sharma2005"
+
     /// ΔE00 between two colours, with the parametric factors kL = kC = kH = 1 unless given.
     public static func ciede2000(_ c1: Lab, _ c2: Lab, kL: Double = 1, kC: Double = 1, kH: Double = 1) -> Double {
         let pow25to7 = 6_103_515_625.0  // 25^7

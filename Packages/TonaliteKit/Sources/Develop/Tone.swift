@@ -10,6 +10,7 @@
 // shoulder reaches H instead of 1 and the white point moves up by the extra stops, so the light past SDR white is
 // shown instead of compressed; the user's curve continues past 1 at slope 1. At H = 1 everything is Tonalité's.
 
+import ColorScience
 import Foundation
 
 public enum Tone {
@@ -92,30 +93,30 @@ public enum Tone {
     /// `srgb_encode1`: linear light to its sRGB-encoded value, clamped to white.
     public static func encode(_ x: Double) -> Double {
         let v = clamp(x, 0, 1)
-        if v <= 0.0031308 { return 12.92 * v }
-        return 1.055 * pow(v, 1 / 2.4) - 0.055
+        if v <= SRGB.linearLimit { return SRGB.slope * v }
+        return SRGB.scale * pow(v, 1 / SRGB.gamma) - SRGB.offset
     }
 
     /// `srgb_decode1`: an sRGB-encoded value to linear light, clamped to white.
     public static func decode(_ x: Double) -> Double {
         let v = clamp(x, 0, 1)
-        if v <= 0.04045 { return v / 12.92 }
-        return pow((v + 0.055) / 1.055, 2.4)
+        if v <= SRGB.encodedLimit { return v / SRGB.slope }
+        return pow((v + SRGB.offset) / SRGB.scale, SRGB.gamma)
     }
 
     /// `tone_encode`: `encode` up to the screen's `headroom` over SDR white rather than white (an HDR screen's values).
     public static func encode(_ x: Double, headroom h: Double) -> Double {
         let v = clamp(x, 0, max(h, 1))
-        if v <= 0.0031308 { return 12.92 * v }
-        return 1.055 * pow(v, 1 / 2.4) - 0.055
+        if v <= SRGB.linearLimit { return SRGB.slope * v }
+        return SRGB.scale * pow(v, 1 / SRGB.gamma) - SRGB.offset
     }
 
     /// `tone_decode`: `decode`, past white when there is headroom (`h` > 1).
     public static func decode(_ e: Double, headroom h: Double) -> Double {
         if h <= 1 { return decode(e) }
         let v = max(e, 0)
-        if v <= 0.04045 { return v / 12.92 }
-        return pow((v + 0.055) / 1.055, 2.4)
+        if v <= SRGB.encodedLimit { return v / SRGB.slope }
+        return pow((v + SRGB.offset) / SRGB.scale, SRGB.gamma)
     }
 
     // MARK: The user's curve

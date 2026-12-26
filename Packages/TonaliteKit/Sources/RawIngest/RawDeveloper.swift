@@ -292,7 +292,7 @@ public final class RawDeveloper {
     /// the camera screen's monitor's (NLECapture's `SensorMonitor`).
     public static func toOutput(frame: Btp2Frame, exposure: Float) -> [Float] {
         // HLG's scale: diffuse white (1 after the camera's gain) at E = 0.2647, 75 % signal (ITU-R BT.2408).
-        let scale = 0.2647 * frame.gain * powf(2, exposure)
+        let scale = HLG.captureScale * frame.gain * powf(2, exposure)
         let toBT2020 = xyzToBT2020
         var m = [Float](repeating: 0, count: 9)
         for r in 0..<3 { for c in 0..<3 { for k in 0..<3 { m[3 * r + c] += toBT2020[3 * r + k] * frame.cameraToXYZ[3 * k + c] } } }
