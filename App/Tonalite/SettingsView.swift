@@ -56,6 +56,15 @@ struct SettingsView: View {
                 LibrarySection()
                 YourServerSection()
                 UsageSection()
+                #if DEBUG
+                // Debug builds alone: docs/SHADER-COMPARISON.md step 3, the generated develop against the hand-written one.
+                section("Debug") {
+                    Text("For development builds: the develop kernel tonality-editor generates from its WGSL against the one this app renders with, on a photo from Recent. The editor's picture does not change.")
+                    NavigationLink { GeneratedDevelopDebugView() } label: { Text("Generated develop").padding(.horizontal, 12) }
+                        .controlButton()
+                        .identified("settings.debug.generated")
+                }
+                #endif
                 // The projects Tonalité is built on, as the first start showed them (CreditsView.swift).
                 NavigationLink { CreditsView() } label: {
                     HStack(spacing: 12) {

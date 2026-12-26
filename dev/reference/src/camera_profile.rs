@@ -69,7 +69,7 @@ pub fn run(args: &[String]) -> Result<(String, Value), String> {
 
 /// The profile as the server's `camera-profile` route answers it (`dcp::Profile`'s own form), its tables' numbers
 /// at their shortest.
-fn written(p: &Profile) -> Value {
+pub(crate) fn written(p: &Profile) -> Value {
     let table = |t: &HsvTable| {
         json!({ "dims": t.dims, "data": t.data.iter().map(|v| short(*v)).collect::<Vec<_>>(), "srgb": t.srgb })
     };
@@ -105,7 +105,7 @@ fn source(args: &[String]) -> Result<(CameraColor, String), String> {
 /// A camera and a profile made of formulas, so the vectors can be kept in the repository: no maker's data. The
 /// profile has what a real one has: two forward matrices, a HueSatMap at each calibration (with value divisions),
 /// and a LookTable whose value divisions are spaced as sRGB encodes.
-fn synthetic() -> CameraColor {
+pub(crate) fn synthetic() -> CameraColor {
     // White-balanced camera RGB → XYZ under D50; each row sums to D50's own X, Y, Z, so a neutral is white.
     let forward = |k: f64| -> M3 {
         [

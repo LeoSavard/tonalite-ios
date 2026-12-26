@@ -463,6 +463,177 @@
         1
       ]
     },
+    "develop": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 688,
+          "slot": 0,
+          "type": "DevelopParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "source_tex",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "dimension": "1d",
+          "kind": "texture",
+          "name": "tone_lut",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "dimension": "3d",
+          "kind": "texture",
+          "name": "mono_lut",
+          "sample": "Float",
+          "slot": 2
+        },
+        {
+          "binding": 4,
+          "dimension": "2d_array",
+          "kind": "texture",
+          "name": "maps",
+          "sample": "Float",
+          "slot": 3
+        },
+        {
+          "binding": 5,
+          "kind": "texture",
+          "name": "density_map",
+          "sample": "Float",
+          "slot": 4
+        },
+        {
+          "binding": 6,
+          "dimension": "3d",
+          "kind": "texture",
+          "name": "slide_exposures",
+          "sample": "Float",
+          "slot": 5
+        },
+        {
+          "binding": 7,
+          "dimension": "3d",
+          "kind": "texture",
+          "name": "slide_responses",
+          "sample": "Float",
+          "slot": 6
+        },
+        {
+          "binding": 0,
+          "group": 1,
+          "kind": "uniform",
+          "name": "M",
+          "size": 1696,
+          "slot": 1,
+          "type": "MaskParams"
+        },
+        {
+          "binding": 1,
+          "group": 1,
+          "kind": "sampler",
+          "name": "mask_sampler",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "group": 1,
+          "kind": "texture",
+          "name": "mask0",
+          "sample": "Float",
+          "slot": 7
+        },
+        {
+          "binding": 3,
+          "group": 1,
+          "kind": "texture",
+          "name": "mask1",
+          "sample": "Float",
+          "slot": 8
+        },
+        {
+          "binding": 4,
+          "group": 1,
+          "kind": "texture",
+          "name": "mask2",
+          "sample": "Float",
+          "slot": 9
+        },
+        {
+          "binding": 5,
+          "group": 1,
+          "kind": "texture",
+          "name": "mask3",
+          "sample": "Float",
+          "slot": 10
+        },
+        {
+          "binding": 6,
+          "group": 1,
+          "kind": "texture",
+          "name": "mask4",
+          "sample": "Float",
+          "slot": 11
+        },
+        {
+          "binding": 7,
+          "group": 1,
+          "kind": "texture",
+          "name": "mask5",
+          "sample": "Float",
+          "slot": 12
+        },
+        {
+          "binding": 8,
+          "group": 1,
+          "kind": "texture",
+          "name": "mask6",
+          "sample": "Float",
+          "slot": 13
+        },
+        {
+          "binding": 9,
+          "group": 1,
+          "kind": "texture",
+          "name": "mask7",
+          "sample": "Float",
+          "slot": 14
+        },
+        {
+          "binding": 10,
+          "group": 1,
+          "kind": "texture",
+          "name": "layer_curves_tex",
+          "sample": "Float",
+          "slot": 15
+        },
+        {
+          "binding": 0,
+          "format": "Rgba16Float",
+          "group": 2,
+          "kind": "storage_texture",
+          "name": "developed_tex",
+          "slot": 16,
+          "writes": true
+        }
+      ],
+      "entry": "client/develop.wgsl",
+      "function": "develop",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
     "half_hlg_p010": {
       "bindings": [
         {
@@ -961,6 +1132,41 @@
         1
       ]
     },
+    "ingest_downsample": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "src",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "dst",
+          "slot": 1,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/downsample.wgsl",
+      "function": "ingest_downsample",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
     "ingest_normalize": {
       "bindings": [
         {
@@ -989,6 +1195,47 @@
       ],
       "entry": "ingest/normalize.wgsl",
       "function": "ingest_normalize",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
+    },
+    "ingest_resample": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "src",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "sampler",
+          "name": "bilinear",
+          "slot": 0
+        },
+        {
+          "binding": 3,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "dst",
+          "slot": 1,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/resample.wgsl",
+      "function": "ingest_resample",
       "threadgroupMemory": [],
       "workgroupSize": [
         16,
@@ -2790,6 +3037,48 @@
         16,
         1
       ]
+    },
+    "xtrans_bin": {
+      "bindings": [
+        {
+          "binding": 0,
+          "kind": "uniform",
+          "name": "P",
+          "size": 224,
+          "slot": 0,
+          "type": "IngestParams"
+        },
+        {
+          "binding": 1,
+          "kind": "texture",
+          "name": "cfa",
+          "sample": "Float",
+          "slot": 0
+        },
+        {
+          "binding": 2,
+          "kind": "texture",
+          "name": "norm_tex",
+          "sample": "Float",
+          "slot": 1
+        },
+        {
+          "binding": 3,
+          "format": "Rgba16Float",
+          "kind": "storage_texture",
+          "name": "dst",
+          "slot": 2,
+          "writes": true
+        }
+      ],
+      "entry": "ingest/xtrans_bin.wgsl",
+      "function": "xtrans_bin",
+      "threadgroupMemory": [],
+      "workgroupSize": [
+        16,
+        16,
+        1
+      ]
     }
   },
   "metalVersion": "3.0",
@@ -2810,6 +3099,179 @@
         }
       ],
       "size": 16
+    },
+    "DevelopParams": {
+      "fields": [
+        {
+          "name": "wb_mul",
+          "offset": 0,
+          "scalar": "f32",
+          "size": 12
+        },
+        {
+          "name": "exposure",
+          "offset": 12,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "cam_to_work",
+          "offset": 16,
+          "scalar": "f32",
+          "size": 48
+        },
+        {
+          "name": "work_to_disp",
+          "offset": 64,
+          "scalar": "f32",
+          "size": 48
+        },
+        {
+          "name": "tone",
+          "offset": 112,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "display_referred",
+          "offset": 128,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "saturation",
+          "offset": 132,
+          "scalar": "f32",
+          "size": 4
+        },
+        {
+          "name": "tone_mix",
+          "offset": 136,
+          "scalar": "f32",
+          "size": 8
+        },
+        {
+          "name": "mixer",
+          "offset": 144,
+          "scalar": "f32",
+          "size": 128
+        },
+        {
+          "name": "mono",
+          "offset": 272,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "grain",
+          "offset": 288,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "grade",
+          "offset": 304,
+          "scalar": "f32",
+          "size": 64
+        },
+        {
+          "name": "grade_split",
+          "offset": 368,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "local",
+          "offset": 384,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "light",
+          "offset": 400,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "negative",
+          "offset": 416,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "developer",
+          "offset": 432,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "stock",
+          "offset": 448,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "shoulder",
+          "offset": 464,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "film",
+          "offset": 480,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "slide",
+          "offset": 496,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "slide_log_h",
+          "offset": 512,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "slide_tone",
+          "offset": 528,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "process",
+          "offset": 544,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "process_dark",
+          "offset": 560,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "process_light",
+          "offset": 576,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "pipeline",
+          "offset": 592,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "sites",
+          "offset": 608,
+          "scalar": "f32",
+          "size": 80
+        }
+      ],
+      "size": 688
     },
     "GreyParams": {
       "fields": [
@@ -3041,6 +3503,89 @@
         }
       ],
       "size": 224
+    },
+    "MaskLayer": {
+      "fields": [
+        {
+          "name": "gain",
+          "offset": 0,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "tone",
+          "offset": 16,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "tone_map",
+          "offset": 32,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "flags",
+          "offset": 48,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "mixer",
+          "offset": 64,
+          "scalar": "f32",
+          "size": 128
+        },
+        {
+          "name": "uniformity",
+          "offset": 192,
+          "scalar": "f32",
+          "size": 16
+        }
+      ],
+      "size": 208
+    },
+    "MaskParams": {
+      "fields": [
+        {
+          "name": "frame",
+          "offset": 0,
+          "scalar": "f32",
+          "size": 16
+        },
+        {
+          "name": "count",
+          "offset": 16,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_pad0",
+          "offset": 20,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_pad1",
+          "offset": 24,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "name": "_pad2",
+          "offset": 28,
+          "scalar": "u32",
+          "size": 4
+        },
+        {
+          "count": 8,
+          "name": "layers",
+          "offset": 32,
+          "size": 1664,
+          "struct": "MaskLayer"
+        }
+      ],
+      "size": 1696
     },
     "MonitorParams": {
       "fields": [

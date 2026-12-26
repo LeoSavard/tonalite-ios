@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios (from Tonalité NLE's NLEKit)
 //
-// The kernels in `Kernels/`, as `nle-msl` wrote them from the WGSL, compiled for this device when first used, and
-// dispatched by name with their uniforms, textures and storage buffers in binding order (`kernels.json` says which
-// Metal slot each one takes). A uniform is filled field by field, by the names the WGSL gives them, at the offsets
-// naga read there: no layout is copied into Swift.
+// The kernels in `Kernels/`, as `tonality-capture-msl` wrote them from the WGSL, compiled for this device when first
+// used, and dispatched by name with their uniforms, textures, samplers and storage buffers in binding order
+// (`kernels.json` says which Metal slot each one takes). A uniform is filled field by field, by the names the WGSL
+// gives them, at the offsets naga read there (`Uniform`), or given whole as the bytes a generated Swift mirror
+// encodes (`Uniform(type:bytes:)`, the develop's `DevelopParams` from `DevelopUniforms.swift`): no layout is copied
+// into Swift by hand.
 //
 // A kernel that cannot be built on the device (its source does not compile, its function is missing, the GPU refuses
 // its pipeline) is an error, not a crash: `prepare` throws it (`KernelFailure`), `dispatch` encodes nothing for it and
@@ -14,21 +16,36 @@
 // reads the source. A file missing, unreadable or of another GPU is compiled again and rewritten. The `compile`
 // events say which (`archived`).
 
-#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
-import CryptoKit
 import Foundation
+#if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux the runner compiles to nothing (docs/CI.md)
+import CryptoKit
 import Metal
 import os
+#endif
 
+// The table and the uniforms are plain Swift: read and checked on Linux too (MetalKernelsTests), where the kernels
+// themselves cannot be compiled.
 public struct KernelTable: Decodable, Sendable {
     public struct Binding: Decodable, Sendable {
         public let binding: Int
+        /// `uniform`, `texture`, `storage_texture`, `storage` or `sampler`. A kind this runner does not know is kept
+        /// as it is read: the kernel that has it is refused by `build`, the others load.
         public let kind: String
         public let slot: Int
         public let name: String?
         /// A uniform's struct.
         public let type: String?
         public let size: Int?
+        /// The bind group, where it is not 0 (the develop's masks are group 1, its output group 2).
+        public let group: Int?
+        /// A texture's dimension where it is not a plain 2D one: `1d`, `3d`, `2d_array`.
+        public let dimension: String?
+        /// A storage texture's format, and whether the kernel writes it.
+        public let format: String?
+        public let writes: Bool?
+
+        /// The bind group, 0 when the entry says none.
+        public var bindGroup: Int { group ?? 0 }
     }
 
     public struct Entry: Decodable, Sendable {
@@ -46,8 +63,11 @@ public struct KernelTable: Decodable, Sendable {
             public let name: String
             public let offset: Int
             public let size: Int
-            /// `f32`, `u32` or `i32`.
-            public let scalar: String
+            /// `f32`, `u32` or `i32`; nil for a field that is a struct, or an array of them (`struct`, `count`).
+            public let scalar: String?
+            /// The struct a field holds, or its array's element (`MaskParams.layers`: `MaskLayer`, `count` 8).
+            public let `struct`: String?
+            public let count: Int?
         }
         public let size: Int
         public let fields: [Field]
@@ -81,6 +101,14 @@ public struct Uniform {
         data = Data(count: layout.size)
     }
 
+    /// The struct named so in the WGSL, as bytes a generated mirror encoded (`DevelopParams.bytes`); they must be
+    /// the struct's whole size.
+    public init(_ type: String, bytes: [UInt8]) {
+        self.init(type)
+        precondition(bytes.count == layout.size, "\(type) is \(layout.size) bytes, not \(bytes.count)")
+        data = Data(bytes)
+    }
+
     public mutating func set(_ field: String, _ values: [Float]) { put(field, values, "f32") }
     public mutating func set(_ field: String, _ values: [UInt32]) { put(field, values, "u32") }
     public mutating func set(_ field: String, _ value: Float) { put(field, [value], "f32") }
@@ -88,7 +116,7 @@ public struct Uniform {
 
     private mutating func put<T>(_ name: String, _ values: [T], _ scalar: String) {
         guard let f = layout.fields.first(where: { $0.name == name }) else { preconditionFailure("\(type) has no field \(name)") }
-        precondition(f.scalar == scalar, "\(type).\(name) holds \(f.scalar), not \(scalar)")
+        precondition(f.scalar == scalar, "\(type).\(name) holds \(f.scalar ?? f.struct ?? "?"), not \(scalar)")
         values.withUnsafeBytes { src in
             precondition(src.count == f.size, "\(type).\(name) is \(f.size) bytes, not \(src.count)")
             data.withUnsafeMutableBytes { dst in
@@ -117,6 +145,7 @@ public struct KernelFailure: LocalizedError, CustomStringConvertible {
     public var errorDescription: String? { description }
 }
 
+#if canImport(Metal)
 public final class Kernels {
     public let device: MTLDevice
     public let queue: MTLCommandQueue
@@ -223,7 +252,7 @@ public final class Kernels {
     /// Compiles one kernel, its GPU binary read from the archive where it was kept before, else compiled and kept.
     private func build(_ name: String) throws -> (MTLComputePipelineState, KernelTable.Entry) {
         guard let entry = table.kernels[name] else { throw KernelFailure(kernel: name, reason: "not in kernels.json") }
-        if let b = entry.bindings.first(where: { !["uniform", "texture", "storage_texture", "storage"].contains($0.kind) }) {
+        if let b = entry.bindings.first(where: { !["uniform", "texture", "storage_texture", "storage", "sampler"].contains($0.kind) }) {
             throw KernelFailure(kernel: name, reason: "binding \(b.binding) is of a kind not supported here (\(b.kind))")
         }
         let t0 = Date()
@@ -285,17 +314,18 @@ public final class Kernels {
         SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// One pass: binds `uniforms`, `textures` and `buffers` (storage) to the kernel's bindings of their kinds, in
-    /// binding order, and dispatches threads enough to cover `grid` (rounded up to whole workgroups of the kernel's
-    /// own size). A kernel that cannot be built encodes nothing (`firstFailure`, `check`). A binding that does not fit
-    /// the kernel's is a mistake in the code, and stops here as one.
+    /// One pass: binds `uniforms`, `textures`, `samplers` and `buffers` (storage) to the kernel's bindings of their
+    /// kinds, in binding order (group by group, as the table lists them), and dispatches threads enough to cover
+    /// `grid` (rounded up to whole workgroups of the kernel's own size). A kernel that cannot be built encodes
+    /// nothing (`firstFailure`, `check`). A binding that does not fit the kernel's is a mistake in the code, and stops
+    /// here as one.
     public func dispatch(_ name: String, _ enc: MTLComputeCommandEncoder, uniforms: [Uniform], textures: [MTLTexture],
-                         buffers: [MTLBuffer] = [], grid: (Int, Int)) {
+                         samplers: [MTLSamplerState] = [], buffers: [MTLBuffer] = [], grid: (Int, Int)) {
         // A kernel that could not be built encodes nothing; it is logged and kept as `firstFailure`.
         guard let built = try? self.pipeline(name) else { return }
         let (pipeline, entry) = built
         enc.setComputePipelineState(pipeline)
-        var next = 0, nextUniform = 0, nextBuffer = 0
+        var next = 0, nextUniform = 0, nextBuffer = 0, nextSampler = 0
         for b in entry.bindings {
             switch b.kind {
             case "uniform":
@@ -309,6 +339,9 @@ public final class Kernels {
             case "storage":
                 enc.setBuffer(buffers[nextBuffer], offset: 0, index: b.slot)
                 nextBuffer += 1
+            case "sampler":
+                enc.setSamplerState(samplers[nextSampler], index: b.slot)
+                nextSampler += 1
             default:
                 preconditionFailure("\(name): binding kind \(b.kind) is not supported")  // refused by `build`
             }
@@ -316,6 +349,7 @@ public final class Kernels {
         precondition(next == textures.count, "\(name): \(textures.count) textures for \(next) bindings")
         precondition(nextUniform == uniforms.count, "\(name): \(uniforms.count) uniforms for \(nextUniform) bindings")
         precondition(nextBuffer == buffers.count, "\(name): \(buffers.count) buffers for \(nextBuffer) bindings")
+        precondition(nextSampler == samplers.count, "\(name): \(samplers.count) samplers for \(nextSampler) bindings")
         for (index, length) in entry.threadgroupMemory.enumerated() { enc.setThreadgroupMemoryLength(length, index: index) }
         let size = MTLSize(width: entry.workgroupSize[0], height: entry.workgroupSize[1], depth: 1)
         let groups = MTLSize(width: (grid.0 + size.width - 1) / size.width, height: (grid.1 + size.height - 1) / size.height, depth: 1)

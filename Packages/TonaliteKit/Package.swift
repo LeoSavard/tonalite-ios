@@ -37,6 +37,7 @@ let package = Package(
         .executable(name: "evidence-check", targets: ["evidence-check"]),
         .library(name: "RawDecode", targets: ["RawDecode"]),
         .library(name: "MetalKernels", targets: ["MetalKernels"]),
+        .library(name: "DevelopUniforms", targets: ["DevelopUniforms"]),
         .library(name: "RawIngest", targets: ["RawIngest"]),
         .library(name: "Video", targets: ["Video"]),
         .library(name: "Capture", targets: ["Capture"]),
@@ -46,8 +47,13 @@ let package = Package(
     targets: [
         .target(name: "ColorScience"),
         .target(name: "Evidence", dependencies: ["ColorScience", "Develop", "Masks", "RawDecode"]),
-        .target(name: "Render", dependencies: ["ColorScience", "Develop", "Masks"], resources: [.process("Shaders")]),
-        .target(name: "Develop", dependencies: ["ColorScience"]),
+        // Render also runs the generated develop (`GeneratedDevelop`, docs/SHADER-COMPARISON.md step 3) beside its own.
+        .target(name: "Render", dependencies: ["ColorScience", "Develop", "Masks", "MetalKernels", "DevelopUniforms"],
+                resources: [.process("Shaders")]),
+        .target(name: "Develop", dependencies: ["ColorScience", "DevelopUniforms"]),
+        // The develop kernel's uniform structs as tonality-capture-msl writes them from the WGSL (DevelopUniforms.swift,
+        // moved here by dev/sync-kernels): plain Swift, so Develop fills them and the tests check them on Linux.
+        .target(name: "DevelopUniforms"),
         .target(name: "Masks", dependencies: ["ColorScience", "Develop"]),
         .target(name: "Decode", dependencies: ["Render", "Develop", "ColorScience", "RawDecode", "RawIngest", "MetalKernels"]),
         // Its fonts: Inter Display for titles, under the SIL Open Font License 1.1 (CLAUDE.md's font exception).
@@ -99,8 +105,12 @@ let package = Package(
         .testTarget(name: "ColorScienceTests", dependencies: ["ColorScience"]),
         .testTarget(name: "EvidenceTests", dependencies: ["Evidence"]),
         // The fixtures are Tonalité's own (tonality-editor, crates/color/testdata): the synthetic stocks, as they are.
-        // Server: the whole-develop reference test reads the server's edits through the phone's translation.
-        .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience", "Server"], resources: [.copy("Fixtures")]),
+        // Server: the whole-develop reference test reads the server's edits through the phone's translation;
+        // the edits of the `pack` reference case are the server's own JSON (`ServerEdit`).
+        .testTarget(name: "DevelopTests", dependencies: ["Develop", "ColorScience", "DevelopUniforms", "Server"],
+                    resources: [.copy("Fixtures")]),
+        // The kernels' table against the generated uniforms: plain Swift, on every machine.
+        .testTarget(name: "MetalKernelsTests", dependencies: ["MetalKernels", "DevelopUniforms"]),
         .testTarget(name: "MasksTests", dependencies: ["Masks", "Develop", "ColorScience"]),
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
