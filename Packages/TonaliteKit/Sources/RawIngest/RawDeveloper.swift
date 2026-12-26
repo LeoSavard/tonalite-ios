@@ -303,7 +303,7 @@ public final class RawDeveloper {
     /// has it (`RGBColorSpace.rec2020.fromXYZ`, held by `ColorScienceTests` to the server's `mat.rs`
     /// `XYZ_TO_REC2020` to its ten digits), in single precision as the kernel's uniform takes it. The server's
     /// `crates/capture/src/develop.rs` `TO_BT2020` types the same matrix to seven digits, one bit of a float apart
-    /// in a few entries (docs/PEER.md, P-80).
+    /// in a few entries (docs/PEER.md, P-81).
     static let xyzToBT2020: [Float] = {
         let m = RGBColorSpace.rec2020.fromXYZ
         return [m.rows.0, m.rows.1, m.rows.2].flatMap { [Float($0.x), Float($0.y), Float($0.z)] }
