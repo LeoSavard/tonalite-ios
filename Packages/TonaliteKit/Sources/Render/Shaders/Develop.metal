@@ -6,10 +6,10 @@
 // WGSL writes it (docs/PARITY.md, "Numerics"): the server's render is the reference, and a spelling of its own here
 // is drift.
 
-// IEEE semantics, as the server's Vulkan render has them: SwiftPM compiles these shaders with the Metal compiler's
-// default, which is fast math, and the app project's MTL_FAST_MATH does not reach a package; this pragma (MSL 3.2)
-// takes precedence over both (docs/PARITY.md, "Numerics").
-#pragma METAL fp math_mode(safe)
+// Relaxed maths (docs/PARITY.md, "Numerics"): NaN and infinity kept, as the server's Vulkan render keeps them; not
+// safe, which cost 1.8–2.8× on the develop for no measured gain. SwiftPM compiles these shaders with the compiler's
+// default (fast), and the app project's MTL_MATH_MODE does not reach a package: the pragma takes precedence over both.
+#pragma METAL fp math_mode(relaxed)
 
 #include <metal_stdlib>
 using namespace metal;

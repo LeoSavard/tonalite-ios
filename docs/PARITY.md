@@ -111,22 +111,31 @@ The server's keys the phone does not implement, so neither writes nor checks:
 ### Numerics
 
 The phone's pipeline is held to the server's reference renders, and those are made on Vulkan (an NVIDIA RTX 4000
-Ada, `dev/reference`), where the maths is IEEE's. So the phone computes the same way, and spells each formula as
+Ada, `dev/reference`), where the maths is IEEE's. So the phone keeps the same semantics, and spells each formula as
 the server's WGSL spells it (2026-12-26; PEER.md P-80):
 
-- **No fast math.** The Metal compiler's default is fast math (reassociation, no NaN/Inf, approximate
-  `pow`/`exp2`/`log2`); the phone turns it off everywhere. The app projects set `MTL_FAST_MATH = NO`, but that
-  setting reaches only the shaders Xcode compiles for the app target: TonaliteKit's live in a SwiftPM package
-  (`Render`, `resources: [.process("Shaders")]`, loaded with `makeDefaultLibrary(bundle:)`), which SwiftPM compiles
-  with the Metal compiler's defaults and gives no way to pass flags to. So each `.metal` source in
-  `Sources/Render/Shaders` begins with `#pragma METAL fp math_mode(safe)`, which the compiler honours over its flags
-  (Metal Shading Language Specification, "Floating-point math mode"; Dawn's Metal backend uses the same pragma for the
-  same reason). The kernels compiled from the server's own WGSL at run time (`MetalKernels/Kernels.swift`) get
-  `MTLCompileOptions.mathMode = .safe` (iOS 18 / macOS 15 on, below the phone's floor). For the record, wgpu's own
-  Metal backend compiles its MSL *relaxed* (`MTLMathMode::Relaxed`; fast math off on older systems), never fast; the
-  server does not render on Metal, so that is not the reference, only a point of interest.
+- **Relaxed math, not fast and not safe.** The Metal compiler's default is fast math: reassociation and contraction,
+  NaN and infinity assumed away, `pow`/`exp2`/`log2` the fast variants. The phone compiles every shader *relaxed*:
+  each `.metal` in `Sources/Render/Shaders` begins with `#pragma METAL fp math_mode(relaxed)`, the kernels compiled at
+  run time from the server's WGSL (`MetalKernels/Kernels.swift`) get `MTLCompileOptions.mathMode = .relaxed` (iOS 18 /
+  macOS 15 on, below the phone's floor), and both Xcode projects set `MTL_MATH_MODE = RELAXED`. The project setting
+  reaches only the shaders an app target compiles itself: TonaliteKit's are a SwiftPM resource (`Render`,
+  `resources: [.process("Shaders")]`, loaded with `makeDefaultLibrary(bundle:)`), compiled with the compiler's
+  defaults and no way to pass a flag, so the pragma governs them; it takes precedence over any flag (Metal Shading
+  Language Specification, "Floating-point math mode"). Relaxed means: no NaN or infinity assumed away (an infinity or a
+  NaN that arises is kept, as the server's Vulkan renders keep theirs), while reassociation and contraction stay
+  permitted, as the server's Vulkan drivers also contract; wgpu's own Metal backend compiles its MSL the same way
+  (`MTLMathMode::Relaxed`). Not *safe*: measured on the owner's Mac (AMD Radeon Pro 5500M, `DevelopKernel` on
+  4224 × 3024, median of 20 runs, 2026-12-26), safe made the develop 1.8–2.8× slower — a RAW with every control
+  41–43 → 106–112 ms, film 63–66 → 120–129 ms, black and white 55–61 → 112–116 ms, a neutral RAW and a developed file
+  unchanged at about 32 ms — for no measured gain: over the 56 evidence cases the mean ΔE2000 against the Swift
+  reference averages 0.0015 under either mode, and no case differs between them by more than 0.00002. Relaxed runs at
+  the times `main` had. Neither mode touches the transcendental functions: in the AIR, `pow`, `exp2` and `log2` remain
+  `air.fast_pow`, `air.fast_exp2` and `air.fast_log2` under safe as under relaxed. Precise ones would need the compiler
+  flag `-fmetal-math-fp32-functions=precise` (Xcode's `MTL_MATH_FP32_FUNCTIONS`; at run time
+  `MTLCompileOptions.mathFloatingPointFunctions = .precise`), untimed, left for the owner.
 - **No `half` arithmetic, no `fma`.** Shaders compute in `float`; textures of `half` are read into `float` and written
-  back. Neither side calls `fma` by name; what the two compilers contract on their own is left to them (safe mode
+  back. Neither side calls `fma` by name; what the two compilers contract on their own is left to them (relaxed mode
   allows contraction, as Vulkan's drivers do), and is part of the bound the vectors are held within.
 - **`exp2`, `log2`, `pow` as the server writes them**, including `sign(x) * pow(abs(x), 1.0/3.0)` for the signed cube
   root (`cbrt_signed`; the Swift reference too, not Foundation's `cbrt`), `x * x * x` for the light ramp's cube, and

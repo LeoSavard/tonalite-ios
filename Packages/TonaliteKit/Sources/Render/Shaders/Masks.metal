@@ -5,9 +5,10 @@
 // shaders/client/gradient.wgsl, brush.wgsl, brush_composite.wgsl, and crates/color/src/color_range.rs; the lens
 // correction's part from shaders/client/lens_mask.wgsl: the green channel's geometry, no vignetting).
 
-// IEEE semantics, as the server's Vulkan render has them (docs/PARITY.md, "Numerics"): SwiftPM compiles these shaders
-// with the Metal compiler's default, fast math, and the app project's MTL_FAST_MATH does not reach a package.
-#pragma METAL fp math_mode(safe)
+// Relaxed maths (docs/PARITY.md, "Numerics"): NaN and infinity kept, as the server's Vulkan render keeps them; not
+// safe, which cost 1.8–2.8× on the develop for no measured gain. SwiftPM compiles these shaders with the compiler's
+// default (fast), and the app project's MTL_MATH_MODE does not reach a package: the pragma takes precedence over both.
+#pragma METAL fp math_mode(relaxed)
 
 #include <metal_stdlib>
 using namespace metal;
