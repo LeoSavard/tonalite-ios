@@ -2,7 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The develop step, process 1: Tonalité's core rendering (tonality-editor, shaders/client/develop.wgsl, DESIGN.md
 // §7), in double precision. Shaders/Develop.metal does exactly this per pixel, and the Mac's evidence holds the two
-// together (docs/CI.md). In order, on linear Rec. 2020:
+// together (docs/CI.md). Each formula is written as the server's WGSL writes it, its clamps included (docs/PARITY.md,
+// "Numerics"). In order, on linear Rec. 2020:
 //
 //  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure; Texture and
 //     Clarity (LocalMap), a gain from the source's own detail; Dehaze (HazeMap), the airlight at the pixel's exposure;
@@ -285,8 +286,9 @@ public struct DevelopParameters: Sendable {
         gradeMid = 0.5 - clamp(g.balance, -100, 100) / 100 * 0.25
         gradeExponent = 2 * pow(0.25, clamp(g.blending, 0, 100) / 100)
 
-        toDisplay = RGBColorSpace.rec2020.conversion(to: .displayP3)
-        fromDisplay = RGBColorSpace.displayP3.conversion(to: .rec2020)
+        // The server's constants (`mat.rs`), not a derivation of the phone's own.
+        toDisplay = DisplayMatrices.rec2020ToP3
+        fromDisplay = DisplayMatrices.p3ToRec2020
 
         if let c = r.channels, !c.isIdentity {
             let known = isRAW ? sensor ?? camera?.camera : nil
@@ -323,8 +325,8 @@ public struct DevelopParameters: Sendable {
     /// has adjacency, or colour film's halation.
     public var needsDensityMap: Bool { mono ? developerAdjacency != 0 : halation > 0 }
 
-    /// The display's white, encoded: where a developed file's shoulder lands.
-    public var encodedTop: Double { headroom <= 1 ? 1 : Tone.encode(headroom) }
+    /// The display's white, encoded: where a developed file's shoulder lands (`tone_top`).
+    public var encodedTop: Double { headroom <= 1 ? 1 : Tone.encode(headroom, headroom: headroom) }
 }
 
 public enum Develop {
@@ -369,7 +371,7 @@ public enum Develop {
         let p = masks.map { $0.shape(global) } ?? global
         // The user's curve, then each layer's own where its mask is.
         func curves(_ v: Double) -> Double {
-            let e = Tone.sample(p.curve, v)
+            let e = Tone.sample(p.curve, v, headroom: p.headroom)
             return masks?.curved(e) ?? e
         }
         var c = p.primaries * (p.whiteBalance * input) * p.gain
@@ -440,15 +442,16 @@ public enum Develop {
         }
         e = curves(e)
         let before = c
-        c = toneApply(c, e, developed: !p.isRAW)
+        c = toneApply(c, e, developed: !p.isRAW, headroom: p.headroom)
         if p.perChannel > 0 {
             let lowest = 0.18 * exp2(p.black - 4)
             let x = RGB(
                 log2(max(before.x, lowest) / 0.18), log2(max(before.y, lowest) / 0.18),
                 log2(max(before.z, lowest) / 0.18))
             let o = RGB(
-                Tone.decode(curves(rawCurve(x.x, p))), Tone.decode(curves(rawCurve(x.y, p))),
-                Tone.decode(curves(rawCurve(x.z, p))))
+                Tone.decode(curves(rawCurve(x.x, p)), headroom: p.headroom),
+                Tone.decode(curves(rawCurve(x.y, p)), headroom: p.headroom),
+                Tone.decode(curves(rawCurve(x.z, p)), headroom: p.headroom))
             c = mix(c, ColourSteps.hueHold(before, o), p.perChannel)
         }
         c = ColourSteps.toWhite(c, p.toWhite)
@@ -459,7 +462,7 @@ public enum Develop {
         if let slide = global.slide, global.slideAmount > 0 {
             let s = Slide.colour(scene, exposures: global.slideExposures, stock: slide)
             let graded = curves(displayCurve(s, p, black: global.levelsBlack, white: global.levelsWhite, knee: 1))
-            c = mix(c, toneApply(s, graded, developed: true), global.slideAmount)
+            c = mix(c, toneApply(s, graded, developed: true, headroom: p.headroom), global.slideAmount)
         }
         if let masks, masks.contrast != 0 { c = MaskMix.contrast(c, masks.contrast, headroom: p.headroom) }
         c = ColourSteps.saturate(c, p.saturation)
@@ -489,7 +492,9 @@ public enum Develop {
         let x = RGB(log2(max(c.x, lowest) / 0.18), log2(max(c.y, lowest) / 0.18), log2(max(c.z, lowest) / 0.18))
         let mean = (x.x + x.y + x.z) / 3
         let s = x + (x - RGB(repeating: mean)) * p.filmSpread
-        return RGB(Tone.decode(curves(rawCurve(s.x, p))), Tone.decode(curves(rawCurve(s.y, p))), Tone.decode(curves(rawCurve(s.z, p))))
+        return RGB(
+            Tone.decode(curves(rawCurve(s.x, p)), headroom: p.headroom), Tone.decode(curves(rawCurve(s.y, p)), headroom: p.headroom),
+            Tone.decode(curves(rawCurve(s.z, p)), headroom: p.headroom))
     }
 
     /// The light stage: a new luminance, the colour's ratios kept. Highlights' ramp is read at the pixel's level
@@ -503,11 +508,14 @@ public enum Develop {
         return c * exp2(v - u)
     }
 
-    /// A RAW's base curve: the encoded value it gives light `u` stops from grey.
+    /// A RAW's base curve (`tone_curve_stops`): the encoded value it gives light `u` stops from grey. The shoulder's
+    /// white and the headroom over grey carry the screen's extra stops, and the encoding reaches the screen's headroom
+    /// (`tone_encode`; `srgb_encode1` on an SDR screen).
     public static func rawCurve(_ u: Double, _ p: DevelopParameters) -> Double {
         if u >= 0 {
-            return Tone.encode(0.18 * exp2(Tone.straightStops(
-                u, white: p.shoulderWhite, order: Tone.shoulderOrder, headroom: p.headroomStops)))
+            return Tone.encode(
+                0.18 * exp2(Tone.straightStops(u, white: p.shoulderWhite, order: Tone.shoulderOrder, headroom: p.headroomStops)),
+                headroom: p.headroom)
         }
         let x = clamp((u - p.black) / (p.white - p.black), 0, 1)
         return Tone.normalized(x, p.toeK, p.toePivot)
@@ -521,7 +529,9 @@ public enum Develop {
     /// `displayCurve` with these levels and knee (a colour stock's slide: the edit's own, the knee at white).
     static func displayCurve(_ c: RGB, _ p: DevelopParameters, black: Double, white: Double, knee: Double) -> Double {
         let y = max(dot(c, luma2020), 0)
-        var e = Tone.encode(y)
+        // Not `Tone.encode`, which clamps at white: exposure can take values past it, and the shoulder below is what
+        // brings them back (`tone_display_curve_in`).
+        var e = y <= 0.0031308 ? 12.92 * y : 1.055 * pow(y, 1 / 2.4) - 0.055
         let top = p.encodedTop
         if e > knee {
             e = knee < top ? knee + (top - knee) * (1 - exp((knee - e) / (top - knee))) : top
@@ -538,9 +548,9 @@ public enum Develop {
         return outLo + (outHi - outLo) * clamp(x, 0, 1)
     }
 
-    /// `c` scaled to the luminance the curves settled on, `e` encoded.
-    static func toneApply(_ c: RGB, _ e: Double, developed: Bool) -> RGB {
-        let yOut = Tone.decode(e)
+    /// `c` scaled to the luminance the curves settled on, `e` encoded (`tone_apply`).
+    static func toneApply(_ c: RGB, _ e: Double, developed: Bool, headroom: Double) -> RGB {
+        let yOut = Tone.decode(e, headroom: headroom)
         let y = dot(c, luma2020)
         if y <= 1e-10 { return developed ? RGB(repeating: yOut) : .zero }
         return c * (yOut / y)

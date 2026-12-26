@@ -18,6 +18,9 @@ public let luma2020 = RGB(0.2627002120, 0.6779980715, 0.0593017165)
 @inline(__always) func clamp(_ x: Double, _ lo: Double, _ hi: Double) -> Double { min(max(x, lo), hi) }
 @inline(__always) func mix(_ a: RGB, _ b: RGB, _ t: Double) -> RGB { a + (b - a) * t }
 @inline(__always) func sign(_ x: Double) -> Double { x > 0 ? 1 : x < 0 ? -1 : 0 }
+/// The signed cube root as the server's `cbrt_signed` (common/color.wgsl) and Develop.metal spell it: not Foundation's
+/// `cbrt`, so the three say the same thing (docs/PARITY.md, "Numerics").
+@inline(__always) func cbrtSigned(_ x: Double) -> Double { sign(x) * pow(abs(x), 1.0 / 3.0) }
 
 /// Metal's smoothstep: 0 below `e0`, 1 above `e1`, a cubic between (`e0 < e1`).
 @inline(__always) public func smoothstep(_ e0: Double, _ e1: Double, _ x: Double) -> Double {
@@ -41,7 +44,7 @@ public enum OKLab {
 
     public static func from(_ c: RGB) -> RGB {
         let lms = toLMS * c
-        let l = cbrt(lms.x), m = cbrt(lms.y), s = cbrt(lms.z)
+        let l = cbrtSigned(lms.x), m = cbrtSigned(lms.y), s = cbrtSigned(lms.z)
         return RGB(
             0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
             1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,

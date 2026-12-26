@@ -217,7 +217,7 @@ struct DevelopUniforms {
     var gradeSplit: F4
     var mixer: (F4, F4, F4, F4, F4, F4, F4, F4)
     var grade: (F4, F4, F4, F4)
-    var region = F4(0, 0, 0, 0)
+    var region = F4(0, 0, 0, 0)  // regional, pixels per map texel (x, y), 1 with a map
     var origin = F4(0, 0, 0, 0)
     var film: F4
     var mono: F4
@@ -227,7 +227,7 @@ struct DevelopUniforms {
     var process: F4
     var processDark: F4
     var processLight: F4
-    var density = F4(0, 0, 0, 0)
+    var density = F4(0, 0, 0, 0)  // pixels per map texel (x, y), 1 with a map
     var local = F4(0, 0, 0, 0)
     var haze = F4(0, 0, 0, 0)
     var negative = F4(0, 0, 0, 0)

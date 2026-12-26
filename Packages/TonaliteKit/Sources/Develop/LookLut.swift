@@ -38,7 +38,7 @@ public enum LutSpace: String, Codable, Sendable, CaseIterable {
 
     /// Linear Rec. 2020 to the space's own linear primaries (Rec. 709's are sRGB's).
     public var fromRec2020: Matrix3 {
-        RGBColorSpace.rec2020.conversion(to: self == .displayP3 ? .displayP3 : .sRGB)
+        self == .displayP3 ? DisplayMatrices.rec2020ToP3 : DisplayMatrices.rec2020ToSRGB
     }
 
     /// γ 2.4 (Rec. 709) rather than the sRGB curve.

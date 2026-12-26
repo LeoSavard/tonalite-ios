@@ -6,6 +6,11 @@
 // band's model (a, b). A source smaller than the array (a 1 × 1 stand-in where the develop reads no such map) is
 // read as zero. For docs/SHADER-COMPARISON.md step 3 alone: no pixel operation of the develop is here.
 
+// Relaxed maths (docs/PARITY.md, "Numerics"): NaN and infinity kept, as the server's Vulkan render keeps them; not
+// safe, which cost 1.8–2.8× on the develop for no measured gain. SwiftPM compiles these shaders with the compiler's
+// default (fast), and the app project's MTL_MATH_MODE does not reach a package: the pragma takes precedence over both.
+#pragma METAL fp math_mode(relaxed)
+
 #include <metal_stdlib>
 using namespace metal;
 

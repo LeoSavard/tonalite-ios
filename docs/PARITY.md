@@ -108,6 +108,58 @@ The server's keys the phone does not implement, so neither writes nor checks:
 | `develop.sky.*` (`far`, `farReach`, `rough`, `green`, `skyDrop`, `band`, `neighbourhood`) | | The server's sky found from the depth map (`tonality_engine::sky`); the phone's `SkyMatte` has constants of its own, none of these. |
 | `parity.meanDeltaE2000`, `parity.p99DeltaE2000` | 0.5, 2.0 | The phone's bounds are this document's words (above); its evidence cases carry bounds of their own (`Evidence.swift`), no shared constant. |
 
+### Numerics
+
+The phone's pipeline is held to the server's reference renders, and those are made on Vulkan (an NVIDIA RTX 4000
+Ada, `dev/reference`), where the maths is IEEE's. So the phone keeps the same semantics, and spells each formula as
+the server's WGSL spells it (2026-12-26; PEER.md P-80):
+
+- **Relaxed math, not fast and not safe.** The Metal compiler's default is fast math: reassociation and contraction,
+  NaN and infinity assumed away, `pow`/`exp2`/`log2` the fast variants. The phone compiles every shader *relaxed*:
+  each `.metal` in `Sources/Render/Shaders` begins with `#pragma METAL fp math_mode(relaxed)`, the kernels compiled at
+  run time from the server's WGSL (`MetalKernels/Kernels.swift`) get `MTLCompileOptions.mathMode = .relaxed` (iOS 18 /
+  macOS 15 on, below the phone's floor), and both Xcode projects set `MTL_MATH_MODE = RELAXED`. The project setting
+  reaches only the shaders an app target compiles itself: TonaliteKit's are a SwiftPM resource (`Render`,
+  `resources: [.process("Shaders")]`, loaded with `makeDefaultLibrary(bundle:)`), compiled with the compiler's
+  defaults and no way to pass a flag, so the pragma governs them; it takes precedence over any flag (Metal Shading
+  Language Specification, "Floating-point math mode"). Relaxed means: no NaN or infinity assumed away (an infinity or a
+  NaN that arises is kept, as the server's Vulkan renders keep theirs), while reassociation and contraction stay
+  permitted, as the server's Vulkan drivers also contract; wgpu's own Metal backend compiles its MSL the same way
+  (`MTLMathMode::Relaxed`). Not *safe*: measured on the owner's Mac (AMD Radeon Pro 5500M, `DevelopKernel` on
+  4224 × 3024, median of 20 runs, 2026-12-26), safe made the develop 1.8–2.8× slower — a RAW with every control
+  41–43 → 106–112 ms, film 63–66 → 120–129 ms, black and white 55–61 → 112–116 ms, a neutral RAW and a developed file
+  unchanged at about 32 ms — for no measured gain: over the 56 evidence cases the mean ΔE2000 against the Swift
+  reference averages 0.0015 under either mode, and no case differs between them by more than 0.00002. Relaxed runs at
+  the times `main` had. Neither mode touches the transcendental functions: in the AIR, `pow`, `exp2` and `log2` remain
+  `air.fast_pow`, `air.fast_exp2` and `air.fast_log2` under safe as under relaxed. Precise ones would need the compiler
+  flag `-fmetal-math-fp32-functions=precise` (Xcode's `MTL_MATH_FP32_FUNCTIONS`; at run time
+  `MTLCompileOptions.mathFloatingPointFunctions = .precise`), untimed, left for the owner.
+- **No `half` arithmetic, no `fma`.** Shaders compute in `float`; textures of `half` are read into `float` and written
+  back. Neither side calls `fma` by name; what the two compilers contract on their own is left to them (relaxed mode
+  allows contraction, as Vulkan's drivers do), and is part of the bound the vectors are held within.
+- **`exp2`, `log2`, `pow` as the server writes them**, including `sign(x) * pow(abs(x), 1.0/3.0)` for the signed cube
+  root (`cbrt_signed`; the Swift reference too, not Foundation's `cbrt`), `x * x * x` for the light ramp's cube, and
+  `n = max(order, 1.000001)` in `straight_stops`.
+- **Clamps as the server's.** `srgb_encode1`/`srgb_decode1` clamp to 0…1; `tone_encode` to 0…max(headroom, 1);
+  `tone_decode` passes white only with headroom; the user's curve continues past 1 only with headroom
+  (`user_curve`), a layer's whatever the screen (`layer_curve_at`); the alpha channel's opacity (`site_alpha`) is
+  clamped after encoding; the display curve's encode is deliberately unclamped (`tone_display_curve_in`).
+- **Tables interpolated by hand**, two texels and a `mix`, as the server does (`lut_sample`, the look's 3D LUT), not a
+  sampler's filtering, so the arithmetic is the same on both. The one hardware sample left is the density map's
+  bilinear read on the server, which the phone writes out as the four texels and two `mix`es.
+- **Map coordinates** `at / k - 0.5`, dividing by `k` (the frame's pixels per map texel), not multiplying by a
+  reciprocal: `RegionMap.scale`, `HazeTexture.scale` and `DensityTexture.scale` hold `k` as the server's `map_texel`
+  does.
+- **`mix`** is `a + (b - a) * t` on both (WGSL's definition; Metal's and the Swift reference's), not `a * (1 - t) +
+  b * t`.
+- **The display matrices are the server's digits.** `ColorScience/DisplayMatrices.swift` copies `REC2020_TO_P3` and
+  `REC2020_TO_SRGB` from `crates/color/src/mat.rs` (ten digits), and inverts them as `mat::inverse` does, operation
+  for operation; the phone's own derivation from chromaticities is within 5 × 10⁻¹¹ of them
+  (`DisplayMatricesTests`), and stays only for spaces the server has no constant for. `HEADROOM_STOPS` is written
+  `2.47393118833241`, `tone.rs`'s digits, in the Swift reference (`Tone.headroomStops`), and the server's `tone.wgsl`
+  moves from its nine digits to the same (the same f32 either way); Develop.metal has no literal of its own, it reads
+  the uniform.
+
 ## The steps
 
 **The order is the owner's (2026-12-14):** the server complements the phone, so the features are built out in the

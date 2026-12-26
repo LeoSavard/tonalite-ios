@@ -11,6 +11,11 @@
 // Then the measure's largest value under each pixel of the mask. Within the reach of the work textures' border the
 // passes write values nothing reads: the measure is right over the tile itself.
 
+// Relaxed maths (docs/PARITY.md, "Numerics"): NaN and infinity kept, as the server's Vulkan render keeps them; not
+// safe, which cost 1.8–2.8× on the develop for no measured gain. SwiftPM compiles these shaders with the compiler's
+// default (fast), and the app project's MTL_MATH_MODE does not reach a package: the pragma takes precedence over both.
+#pragma METAL fp math_mode(relaxed)
+
 #include <metal_stdlib>
 using namespace metal;
 
