@@ -1667,7 +1667,7 @@ public enum EvidenceCheck {
         }
         deltas.sort()
         let mean = deltas.reduce(0, +) / Double(deltas.count)
-        let p99 = deltas[min(deltas.count - 1, Int((Double(deltas.count) * 0.99).rounded(.up)) - 1)]
+        let p99 = deltas[Parity.p99Index(deltas.count)]
         let maximum = deltas.last ?? 0
         let passed = mean <= evidenceCase.maxMeanDeltaE && p99 <= evidenceCase.maxP99DeltaE
         return EvidenceResult(

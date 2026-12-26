@@ -38,21 +38,26 @@ public enum OKLab {
         RGB(2.1401404110, -1.2463559505, 0.1064317259),
         RGB(-0.8848324528, 2.1631727207, -0.2783615921),
         RGB(-0.0485790580, -0.4544909080, 1.5023562946))
+    /// The cube roots of the cone responses to L, a, b, and back (Ottosson's M₂ and its inverse, as the server's
+    /// `mat.rs` `LMS_TO_OKLAB` and `OKLAB_TO_LMS` hold them; `common/color.wgsl` writes the same digits).
+    static let lmsToLab = Matrix3(rows:
+        RGB(0.2104542553, 0.7936177850, -0.0040720468),
+        RGB(1.9779984951, -2.4285922050, 0.4505937099),
+        RGB(0.0259040371, 0.7827717662, -0.8086757660))
+    static let labToLms = Matrix3(rows:
+        RGB(1.0, 0.3963377774, 0.2158037573),
+        RGB(1.0, -0.1055613458, -0.0638541728),
+        RGB(1.0, -0.0894841775, -1.2914855480))
 
     public static func from(_ c: RGB) -> RGB {
         let lms = toLMS * c
         let l = cbrt(lms.x), m = cbrt(lms.y), s = cbrt(lms.z)
-        return RGB(
-            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+        return lmsToLab * RGB(l, m, s)
     }
 
     public static func to(_ lab: RGB) -> RGB {
-        let l = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z
-        let m = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z
-        let s = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z
-        return fromLMS * RGB(l * l * l, m * m * m, s * s * s)
+        let lms = labToLms * lab
+        return fromLMS * (lms * lms * lms)
     }
 }
 
@@ -154,6 +159,12 @@ enum ColourSteps {
     static let gcThreshold = RGB(0.815, 0.803, 0.880)
     static let gcLimit = RGB(1.147, 1.264, 1.312)
     static let gcPower = 1.2
+    /// `gamutMapJMh`'s search for the display's edge in M: the doublings that find a colourfulness outside it, then
+    /// the halvings between (`jmh.rs` `GAMUT_GROW`, `GAMUT_STEPS`).
+    static let gamutGrow = 6
+    static let gamutSteps = 14
+    /// A colour whose channels are closer than this has no hue for `hueHold` to keep (`tone.rs` `HUE_HOLD_EPSILON`).
+    static let hueHoldEpsilon = 1e-7
 
     static func gcCurve(_ d: Double, _ lim: Double, _ thr: Double) -> Double {
         if d < thr { return d }
@@ -265,7 +276,7 @@ enum ColourSteps {
     /// The hue held through a per-channel curve: the method the DNG specification gives for its RGB tone curve.
     static func hueHold(_ c: RGB, _ o: RGB) -> RGB {
         let hi = c.max(), lo = c.min()
-        if hi - lo < 1e-7 { return o }
+        if hi - lo < hueHoldEpsilon { return o }
         let ohi = o.max(), olo = o.min()
         return RGB(repeating: olo) + (ohi - olo) * (c - RGB(repeating: lo)) / (hi - lo)
     }
@@ -280,12 +291,12 @@ enum ColourSteps {
         let grey = at(RGB(jmh.x, 0, jmh.z))
         if !fits(grey) { return grey }
         var hi = max(jmh.y * 2, 1)
-        for _ in 0..<6 {
+        for _ in 0..<gamutGrow {
             if !fits(at(RGB(jmh.x, hi, jmh.z))) { break }
             hi *= 2
         }
         var lo = 0.0
-        for _ in 0..<14 {
+        for _ in 0..<gamutSteps {
             let mid = 0.5 * (lo + hi)
             if fits(at(RGB(jmh.x, mid, jmh.z))) { lo = mid } else { hi = mid }
         }

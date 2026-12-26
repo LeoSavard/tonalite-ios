@@ -161,7 +161,7 @@ struct PictureDifference: CustomStringConvertible {
         guard count > 0 else { return }
         mean = sum / Double(count)
         all.sort()
-        p99 = Double(all[Swift.min(count - 1, Int((Double(count) * 0.99).rounded(.up)) - 1)])
+        p99 = Double(all[Parity.p99Index(count)])
     }
 
     var description: String {

@@ -11,11 +11,16 @@
 // process version bump or a new constant then lands with both files changed, or a test fails on one side.
 // `TONALITE_CONTRACT_WRITE=1` writes the phone's file again, as for its timeline example (ContractTests.swift).
 //
-// What the server has and the phone doesn't (not written, not checked) is listed in docs/PARITY.md, "Constants held
-// to the server".
+// Since 2026-12-26 (the server's S-70: its numerics are canonical, every constant in the file) the phone writes
+// the ingest's, the levels', the camera's, the white balance's, the colour matrices', the tone curve's and the
+// parity bounds too, each from the constant the code computes with, never retyped; a `Float` as its shortest
+// decimal, as the server writes its `f32`s. What the server has and the phone doesn't (not written, not checked)
+// is listed in docs/PARITY.md, "Constants held to the server".
 
-import Develop
+@testable import ColorScience
+@testable import Develop
 import Foundation
+@testable import RawDecode
 @testable import Server
 import Testing
 
@@ -26,6 +31,15 @@ private let contract = URL(fileURLWithPath: #filePath)
 
 private func n(_ v: Double) -> JSONValue { .number(v) }
 private func n(_ v: Int) -> JSONValue { .number(Double(v)) }
+/// A single-precision constant as its shortest decimal, the text the code holds (`0.985`, not the double it widens
+/// to), as the server's `f32_value` writes its own `f32`s: the two sides' texts compare equal.
+private func n(_ v: Float) -> JSONValue { .number(Double(String(v)) ?? Double(v)) }
+private func n(_ v: (Float, Float)) -> JSONValue { .array([n(v.0), n(v.1)]) }
+private func n(_ v: [Double]) -> JSONValue { .array(v.map(n)) }
+private func n(_ v: SIMD3<Double>) -> JSONValue { .array([n(v.x), n(v.y), n(v.z)]) }
+/// A 3×3 matrix as nine numbers, row-major: the way the shaders' rows and the server's `m3` write it.
+private func n(_ m: Matrix3) -> JSONValue { .array([m.rows.0, m.rows.1, m.rows.2].flatMap { [n($0.x), n($0.y), n($0.z)] }) }
+private func n(_ c: Chromaticity) -> JSONValue { .array([n(c.x), n(c.y)]) }
 
 /// The phone's pipeline, in the server's shape and under its keys (each the server constant's name in camelCase),
 /// from the phone's own constants: only what the phone implements.
@@ -58,6 +72,7 @@ private func phonePipeline() -> JSONValue {
             // Where black and white sit (Tone.swift; the translation's zero of Whites and Blacks, which is the
             // stock's default white too), and a new edit's tone pad (EditRecipe's defaults).
             "tone": .object([
+                "baselineEv": n(CameraColor.standInBaselineEV),
                 "defaultBlackEv": n(ServerEdit.blackZeroEV),
                 "defaultWhiteEv": n(ServerEdit.whiteZeroEV),
                 "cameraBlackEv": n(Tone.cameraBlackEV),
@@ -99,6 +114,113 @@ private func phonePipeline() -> JSONValue {
                 "refineEps": n(HazeMap.refineEps),
                 "omega": n(HazeMap.omega),
             ]),
+        ]),
+        // The GPU ingest's constants (RawDecode's IngestConstants, the passes' one place for them). The worker's
+        // `generation`, `metaRevision` and `cameraGeneration` are its caches': the phone has none, so writes none.
+        "ingest": .object([
+            "hiliteHeadroom": n(IngestConstants.hiliteHeadroom),
+            "hilitePyramidWeights": .array(IngestConstants.hilitePyramidWeights.map(n)),
+            "desaturation": n(IngestConstants.desaturation),
+            "softWhite": n(IngestConstants.softWhite),
+            "reduceLumaEdges": n(IngestConstants.reduceLumaEdges),
+            "reduceSaturationEdges": n(IngestConstants.reduceSaturationEdges),
+            "reduceGain": n(IngestConstants.reduceGain),
+            "assembleAlphaGain": n(IngestConstants.assembleAlphaGain),
+            "rcdEpsilon": n(IngestConstants.rcdEpsilon),
+            "rcdLowPassEpsilon": n(IngestConstants.rcdLowPassEpsilon),
+            "rcdClamp": n(IngestConstants.rcdClamp),
+            "hotPixelRatio": n(IngestConstants.hotPixelRatio),
+            "hotPixelFloor": n(IngestConstants.hotPixelFloor),
+        ]),
+        // Where a frame saturates and where the ingest clips (RawDecode's Levels.swift).
+        "levels": .object([
+            "bins": n(TopOfRange.bins),
+            "floor": n(TopOfRange.floor),
+            "share": n(TopOfRange.share),
+            "relief": n(TopOfRange.relief),
+            "declared": n(TopOfRange.declared),
+            "shortOfDeclared": n(Levels.shortOfDeclared),
+            "clipOfObserved": n(Levels.clipOfObserved),
+            "clipCap": n(Levels.clipCap),
+        ]),
+        // A camera's photo: the stand-in baseline (CameraColor's; ImageDecoder reads the same), where its black and
+        // white points open (Tone.swift), and the phone's capture at HLG's scale (RawDeveloper reads it from HLG).
+        "camera": .object([
+            "baselineEv": n(CameraColor.standInBaselineEV),
+            "blackEv": n(Tone.cameraBlackEV),
+            "whiteEv": n(Tone.cameraWhiteEV),
+            "captureScale": n(HLG.captureScale),
+        ]),
+        // Temperature and tint ↔ chromaticity (ColorScience's WhiteBalance.swift): Krystek's locus, its normal, the
+        // slider's scale, the range, and the inverse's search.
+        "whiteBalance": .object([
+            "planckianU": n(WhiteBalance.planckianU),
+            "planckianV": n(WhiteBalance.planckianV),
+            "normalFactors": .array([n(WhiteBalance.normalFactors.0), n(WhiteBalance.normalFactors.1)]),
+            "tintScale": n(WhiteBalance.tintScale),
+            "temperatureRange": .array([n(WhiteBalance.temperatureRange.lowerBound), n(WhiteBalance.temperatureRange.upperBound)]),
+            "inverseScan": .array([n(WhiteBalance.inverseScan.from), n(WhiteBalance.inverseScan.to), n(WhiteBalance.inverseScan.step)]),
+            "goldenIterations": n(WhiteBalance.goldenIterations),
+        ]),
+        // The tone curve's constants (Tone.swift) and the sRGB curve's (ColorScience's SRGB, which Tone reads).
+        "tone": .object([
+            "greyEncoded": n(Tone.greyEncoded),
+            "headroomStops": n(Tone.headroomStops),
+            "shoulderOrder": n(Tone.shoulderOrder),
+            "blacksRange": n(Tone.blacksRange),
+            "whitesRange": n(Tone.whitesRange),
+            "lutSize": n(Tone.lutSize),
+            "srgb": .object([
+                "linearLimit": n(SRGB.linearLimit),
+                "encodedLimit": n(SRGB.encodedLimit),
+                "slope": n(SRGB.slope),
+                "scale": n(SRGB.scale),
+                "offset": n(SRGB.offset),
+                "gamma": n(SRGB.gamma),
+            ]),
+        ]),
+        // The colour matrices and the models on them (Colour.swift, ColorScience, CameraProfile.swift), each
+        // row-major. The three display matrices are derived from the primaries (`RGBColorSpace`), where the server
+        // types ten digits: held within the test's 1e-9.
+        "colour": .object([
+            "luma2020": n(luma2020),
+            "xyzToRec2020": n(RGBColorSpace.rec2020.fromXYZ),
+            "rec2020ToP3": n(RGBColorSpace.rec2020.conversion(to: .displayP3)),
+            "rec2020ToSrgb": n(RGBColorSpace.rec2020.conversion(to: .sRGB)),
+            "bradford": n(ChromaticAdaptation.bradford),
+            "d65": n(WhitePoint.d65),
+            "d50": n(WhitePoint.d50),
+            "prophoto": .array([CameraProfile.proPhoto.red, CameraProfile.proPhoto.green, CameraProfile.proPhoto.blue]
+                .flatMap { [n($0.x), n($0.y)] }),
+            "rec2020ToLms": n(OKLab.toLMS),
+            "lmsToRec2020": n(OKLab.fromLMS),
+            "lmsToLab": n(OKLab.lmsToLab),
+            "labToLms": n(OKLab.labToLms),
+            "jmhIn": n(JMh.inRows),
+            "jmhOut": n(JMh.outRows),
+            "jmhViewing": .object([
+                "fl": n(JMh.fl), "fl4": n(JMh.fl4), "aw": n(JMh.aw), "nbb": n(JMh.nbb), "cz": n(JMh.cz), "nc": n(JMh.nc),
+                "tk": n(JMh.tk),
+            ]),
+            "mixCentres": n(JMh.mixCentres),
+            "rec2020ToAp1": n(ColourSteps.rec2020ToAP1),
+            "ap1ToRec2020": n(ColourSteps.ap1ToRec2020),
+            "gamutThreshold": n(ColourSteps.gcThreshold),
+            "gamutLimit": n(ColourSteps.gcLimit),
+            "gamutPower": n(ColourSteps.gcPower),
+            "gamutGrow": n(ColourSteps.gamutGrow),
+            "gamutSteps": n(ColourSteps.gamutSteps),
+            "hueHoldEpsilon": n(ColourSteps.hueHoldEpsilon),
+        ]),
+        // The parity bounds and the measure's names (ColorScience's Parity and DeltaE: the harness is that
+        // definition). The server's older names of the two bounds, `meanDeltaE2000` and `p99DeltaE2000`, are not
+        // written: one name each here.
+        "parity": .object([
+            "meanLimit": n(Parity.meanLimit),
+            "p99Limit": n(Parity.p99Limit),
+            "lab": .string(Parity.lab),
+            "deltaE": .string(DeltaE.definition),
+            "p99Index": .string(Parity.p99IndexRule),
         ]),
     ])
 }

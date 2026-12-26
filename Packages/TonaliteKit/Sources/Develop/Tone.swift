@@ -9,6 +9,7 @@
 // shoulder reaches H instead of 1 and the white point moves up by the extra stops, so the light past SDR white is
 // shown instead of compressed; the user's curve continues past 1 at slope 1. At H = 1 everything is Tonalité's.
 
+import ColorScience
 import Foundation
 
 public enum Tone {
@@ -89,12 +90,12 @@ public enum Tone {
 
     public static func encode(_ y: Double) -> Double {
         if y <= 0 { return 0 }
-        return y <= 0.0031308 ? 12.92 * y : 1.055 * pow(y, 1 / 2.4) - 0.055
+        return y <= SRGB.linearLimit ? SRGB.slope * y : SRGB.scale * pow(y, 1 / SRGB.gamma) - SRGB.offset
     }
 
     public static func decode(_ e: Double) -> Double {
         if e <= 0 { return 0 }
-        return e <= 0.04045 ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4)
+        return e <= SRGB.encodedLimit ? e / SRGB.slope : pow((e + SRGB.offset) / SRGB.scale, SRGB.gamma)
     }
 
     // MARK: The user's curve
