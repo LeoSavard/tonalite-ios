@@ -199,6 +199,7 @@ public struct CameraControlPanel: View {
         }
     }
 
+    /// What the camera reads now, beside what sets it. What a setting does is said over the picture (`CameraNotes`).
     private func note(_ text: String) -> some View {
         Text(text).font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -210,21 +211,19 @@ public struct CameraControlPanel: View {
                           label: { $0 == .auto ? "Auto" : $0 == .angle ? "Angle" : "Speed" }) { m in set { $0.shutter = m } }
                 switch c.shutter {
                 case .auto:
-                    note("The camera's choice. At a held angle or speed, an automatic ISO follows the meter.")
+                    EmptyView()
                 case .angle:
                     values(CameraControls.angles, chosen: c.shutterAngle, label: CameraControls.angleLabel) { a in set { $0.shutterAngle = a } }
-                    note(String(format: "%@ at %d fps is 1/%.0f s; never longer than a frame.", CameraControls.angleLabel(c.shutterAngle), model.fps,
+                    note(String(format: "%@ at %d fps is 1/%.0f s", CameraControls.angleLabel(c.shutterAngle), model.fps,
                                 360 * Double(model.fps) / c.shutterAngle))
                 case .speed:
                     values(CameraControls.speeds, chosen: c.shutterSpeed, label: { "1/\($0)" }) { v in set { $0.shutterSpeed = v } }
-                    note(String(format: "1/%d s at %d fps is %.0f°; never longer than a frame.", c.shutterSpeed, model.fps,
+                    note(String(format: "1/%d s at %d fps is %.0f°", c.shutterSpeed, model.fps,
                                 360 * Double(model.fps) / Double(c.shutterSpeed)))
                 }
             case .iso:
                 values([0] + CameraControls.isos, chosen: c.iso, label: { $0 == 0 ? "auto" : "\($0)" }) { v in set { $0.iso = v } }
-                note(c.iso > 0 && c.shutter == .auto ? "ISO held: the shutter follows the meter, within a frame's time."
-                     : c.iso == 0 && c.shutter != .auto ? "Shutter held: the ISO follows the meter, exposure compensation and all."
-                     : String(format: "The meter is %+.1f stops from its target.", s.offset))
+                if (c.iso > 0) == (c.shutter != .auto) { note(String(format: "The meter is %+.1f stops from its target", s.offset)) }
             case .whiteBalance:
                 ChoiceRow(name: "White balance", all: [WhiteBalanceMode.auto, .kelvin], chosen: c.whiteBalance,
                           label: { $0 == .auto ? "Auto" : "Manual" }) { m in set { $0.whiteBalance = m } }
@@ -243,7 +242,7 @@ public struct CameraControlPanel: View {
                     }
                 } else {
                     HStack {
-                        note(String(format: "The camera's, now %.0f K, tint %+.0f; held for each take as it begins.", s.kelvin, s.tint))
+                        note(String(format: "Now %.0f K, tint %+.0f", s.kelvin, s.tint))
                         Button("Hold") { model.holdWhiteBalance() }.chip()
                     }
                 }
@@ -256,10 +255,10 @@ public struct CameraControlPanel: View {
                         Slider(value: binding(\.lensPosition), in: 0...1)
                         Text("far").font(.subheadline).foregroundStyle(Color.fg2)
                     }
-                    note(String(format: "Lens at %.2f: 0 nearest, 1 farthest. A tap still sets where it exposes.", c.lensPosition))
+                    note(String(format: "Lens at %.2f", c.lensPosition))
                 } else {
                     HStack {
-                        note("Tap to focus and expose there; hold to keep both; double-tap for the centre.")
+                        Spacer(minLength: 0)
                         Button("Hold here") { set { $0.focus = .manual; $0.lensPosition = s.lensPosition } }.chip()
                     }
                 }
@@ -283,8 +282,6 @@ public struct CameraControlPanel: View {
                     Text("Turned").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 64, alignment: .leading)
                     values(CameraControls.orientations, chosen: c.orientation, label: { $0 < 0 ? "as held" : "\($0)°" }) { v in set { $0.orientation = v } }
                 }
-                note(rateNote)
-                note("Turned: how a player turns the take, from the next one.")
             case .exposure:
                 HStack {
                     Text("Exposure").font(.subheadline).foregroundStyle(Color.fg)
@@ -293,7 +290,6 @@ public struct CameraControlPanel: View {
                     Button("0") { model.setBias(0) }.chip()
                 }
                 Slider(value: Binding(get: { model.bias }, set: { model.setBias(($0 * 3).rounded() / 3) }), in: model.biasRange)
-                note("What the automatic shutter or ISO aims at, in thirds of a stop.")
             case .light:
                 HStack {
                     Text("Light").font(.subheadline).foregroundStyle(Color.fg)
@@ -330,12 +326,52 @@ public struct CameraControlPanel: View {
         if c.light > 0, s.light > 0, s.light < c.light - 0.05 { return String(format: "The phone is warm: it gives %.0f %% now.", s.light * 100) }
         return nil
     }
+}
 
-    private var rateNote: String {
+/// What each of the camera's settings does, as they are set now: said over the picture once chosen (`SettingNotes`).
+@MainActor enum CameraNotes {
+    static func now(_ model: CameraModel) -> [SettingNote] {
+        let c = model.controls
+        var all: [SettingNote] = []
+        switch c.shutter {
+        case .auto: break
+        case .angle: all.append(.init("shutter.angle.\(c.shutterAngle)", topic: "shutter", "Shutter angle", "a share of the frame’s time; an automatic ISO follows the meter."))
+        case .speed: all.append(.init("shutter.speed.\(c.shutterSpeed)", topic: "shutter", "Shutter speed", "never longer than a frame; an automatic ISO follows the meter."))
+        }
+        if c.iso > 0, c.shutter == .auto { all.append(.init("iso.\(c.iso)", topic: "iso", "ISO", "held; the shutter follows the meter, within a frame’s time.")) }
+        all.append(c.whiteBalance == .auto
+            ? .init("wb.auto", "White balance", "the camera’s, held for each take as it begins.")
+            : .init("wb.\(c.kelvin).\(c.tint)", topic: "wb.manual", "White balance", "held at your temperature and tint until you choose Auto."))
+        all.append(c.focus == .manual
+            ? .init("focus.manual", "Manual focus", "a tap on the picture still sets where it exposes.")
+            : .init("focus.auto", "Auto focus", "tap to focus and expose there, hold to keep both, double-tap for the centre."))
         let plays = c.playsAt(model.fps)
-        guard plays != model.fps else { return "Plays as recorded, with sound." }
-        let speed = Double(plays) / Double(model.fps)
-        return String(format: "The next take plays %.2g× as fast, without sound; the mosaic keeps the sound.", speed)
+        if plays != model.fps {
+            all.append(.init("plays.\(plays)", topic: "plays", "Plays at \(plays) fps", String(
+                format: "%.2g× as fast from the next take, without sound; the mosaic keeps the sound.", Double(plays) / Double(model.fps))))
+        }
+        if c.orientation >= 0 { all.append(.init("turned.\(c.orientation)", topic: "turned", "Turned", "how a player turns the take, from the next one.")) }
+        if model.bias != 0 { all.append(.init("bias.\(model.bias)", topic: "bias", "Exposure", "what the automatic shutter or ISO aims at.")) }
+        return all + tools(model)
+    }
+
+    /// The Tools menu's: what the screen shows to judge the picture by.
+    private static func tools(_ model: CameraModel) -> [SettingNote] {
+        guard model.monitoring else {
+            guard model.previewMode == .developed else {
+                return [.init("picture.camera", "The camera’s picture", "the waveform, zebras and false colour are on ours.")]
+            }
+            return model.waveformsOn ? [.init("waveform.\(model.waveform)", topic: "waveform.recorded", "Waveform", "of what is recorded.")] : []
+        }
+        var all: [SettingNote] = []
+        if model.waveformsOn { all.append(.init("waveform.\(model.waveform)", topic: "waveform", "Waveform", "in stops under the clip, middle grey in green.")) }
+        switch model.overlay {
+        case .zebras: all.append(.init("zebras", "Zebras", "stripes where the sensor clips, thin ones within half a stop of it."))
+        case .falseColour: all.append(.init("falseColour", "False colour", "red is clipped, green middle grey, purple noise."))
+        default: break
+        }
+        if model.look == .rendered { all.append(.init("look.final", "Final", "about a finished picture, on this screen; the recording keeps the sensor’s.")) }
+        return all
     }
 }
 #endif

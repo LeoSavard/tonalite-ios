@@ -888,6 +888,8 @@ public struct CameraView: View {
                 }
                 .padding(8)
             }
+            // What the settings just chosen do, once their menu is closed: over the chip at the foot, and gone by itself.
+            .settingNotes(open: open != nil, now: { CameraNotes.now(model) }, inset: monitorView ? 8 : 44)
             .overlay {
                 switch model.state {
                 case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
@@ -1268,23 +1270,6 @@ public struct CameraView: View {
 
     private func closePanel() { withAnimation(.easeOut(duration: 0.15)) { open = nil } }
 
-    /// What explains the aids that are lit, a line each; nothing of the others.
-    private var toolNotes: [String] {
-        guard model.monitoring else {
-            return [model.previewMode == .developed ? "Recording developed: the waveform of what is recorded."
-                    : "The camera's own picture: the waveform, zebras and false colour are on ours."]
-        }
-        var notes: [String] = []
-        if model.waveformsOn { notes.append("Waveform: stops under the clip, middle grey in green.") }
-        switch model.overlay {
-        case .zebras: notes.append("Zebras: stripes where the sensor clips, thin ones within half a stop of it.")
-        case .falseColour: notes.append("False colour: red is clipped, green middle grey, purple noise; the key has the rest.")
-        default: break
-        }
-        if model.look == .rendered { notes.append("Final: about a finished picture, on this screen; the recording keeps the sensor's.") }
-        return notes
-    }
-
     /// What the screen shows to judge the exposure: the waveform and its kind, zebras or false colour over the picture,
     /// the look; which picture; the recorder's details. A choice tapped is set, the panel
     /// staying open; the chosen one tapped again is turned off (the owner's, 2026-12-12).
@@ -1348,7 +1333,6 @@ public struct CameraView: View {
             toolRow("Details") {
                 choice("The recorder's", details) { details.toggle() }
             }
-            ForEach(toolNotes, id: \.self) { Text($0).font(.caption).foregroundStyle(Color.muted) }
         }
         .padding(12)
         .background(Color.panel.opacity(0.94), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
