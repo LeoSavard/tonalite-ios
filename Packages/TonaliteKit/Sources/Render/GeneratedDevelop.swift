@@ -73,7 +73,7 @@ public final class GeneratedDevelop {
         masks: MaskTextures? = nil, models: Set<String> = []
     ) {
         let device = gpu.device
-        let (params, maskParams) = DevelopPack.fill(parameters, recipe: recipe, display: .displayP3, models: models)
+        let (params, maskParams) = DevelopPack.fill(parameters, recipe: recipe, display: parameters.display, models: models)
         guard let tone = try? Self.texture1D(device, .r32Float, width: parameters.curve.count, label: "tone_lut",
                                               data: parameters.curve.map { Float($0) })
         else { return }
@@ -199,14 +199,15 @@ public final class GeneratedDevelop {
     // MARK: Reading the two pictures
 
     /// How far two developed pictures (rgba32Float, readable by the CPU) are apart in ΔE2000 over every `stride`-th
-    /// pixel (both linear Rec. 2020, negatives clipped): mean, 99th percentile, the largest, and how many pixels.
+    /// pixel (both in the display's linear space, Display P3, negatives clipped): mean, 99th percentile, the largest,
+    /// and how many pixels.
     public static func difference(_ a: MTLTexture, _ b: MTLTexture, stride: Int) -> (mean: Double, p99: Double, max: Double, samples: Int) {
         let (w, h) = (a.width, a.height)
         guard w == b.width, h == b.height, w > 0, h > 0 else { return (0, 0, 0, 0) }
         var pa = [Float](repeating: 0, count: w * h * 4), pb = pa
         a.getBytes(&pa, bytesPerRow: w * 16, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
         b.getBytes(&pb, bytesPerRow: w * 16, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        let toXYZ = RGBColorSpace.rec2020.toXYZ
+        let toXYZ = RGBColorSpace.displayP3.toXYZ
         var all: [Double] = []
         all.reserveCapacity(w * h / max(1, stride) + 1)
         for i in Swift.stride(from: 0, to: w * h, by: max(1, stride)) {

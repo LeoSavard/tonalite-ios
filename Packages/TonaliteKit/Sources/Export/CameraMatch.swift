@@ -50,8 +50,8 @@ public enum CameraMatch {
             start: startLook, camera: MatchImage(width: width, height: height, data: camera.rgba),
             render: { recipe in
                 let p = DevelopParameters(recipe, asShot: proxy.asShot, headroom: 1, isRAW: true)
-                return MatchImage.fromLinearRec2020(
-                    try develop.develop(proxy.texture, parameters: p), width: width, height: height)
+                return MatchImage.fromLinear(
+                    try develop.develop(proxy.texture, parameters: p), space: p.display.colorSpace, width: width, height: height)
             },
             progress: progress)
         return Outcome(fit: fit, from: camera.from)

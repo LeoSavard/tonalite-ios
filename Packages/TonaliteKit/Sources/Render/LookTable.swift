@@ -70,15 +70,16 @@ struct LookUniforms {
 
     init() {}
 
-    init(_ look: LookLut, _ lut: CubeLut) {
+    /// `display`: the space the develop's output is in, which the look reads (`LookLut.matrices`).
+    init(_ look: LookLut, _ lut: CubeLut, display: DevelopPack.Display) {
         func columns(_ m: Matrix3) -> (F4, F4, F4) {
             let c = m.transposed.rows
             func f4(_ v: SIMD3<Double>) -> F4 { F4(Float(v.x), Float(v.y), Float(v.z), 0) }
             return (f4(c.0), f4(c.1), f4(c.2))
         }
-        let to = look.space.fromRec2020
-        toLut = columns(to)
-        fromLut = columns(to.inverse)
+        let m = look.matrices(for: display)
+        toLut = columns(m.toLut)
+        fromLut = columns(m.fromLut)
         let amount = Float(min(max(look.amount, 0), 100) / 100)
         domainMin = F4(Float(lut.domainMin.x), Float(lut.domainMin.y), Float(lut.domainMin.z), amount)
         domainMax = F4(Float(lut.domainMax.x), Float(lut.domainMax.y), Float(lut.domainMax.z), look.space.gamma24 ? 1 : 0)

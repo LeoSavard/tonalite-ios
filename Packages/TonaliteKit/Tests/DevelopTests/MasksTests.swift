@@ -276,7 +276,8 @@ struct MasksTests {
         let (p, masks) = parameters(r, raw: false)
         let c = RGB(0.5, 0.2, 0.25)  // a pink, some way from the range's 55°
         let out = Develop.apply(c, p, masks: masks.mix([1]))
-        let before = OKLab.from(Develop.apply(c, p)), after = OKLab.from(out)
+        // OKLab reads Rec. 2020; the develop ends in Display P3.
+        let before = OKLab.from(p.fromDisplay * Develop.apply(c, p)), after = OKLab.from(p.fromDisplay * out)
         #expect(abs(before.x - after.x) < 1e-7)
         let hue = atan2(after.z, after.y) * 180 / .pi
         #expect(abs(hue - 55) < 1e-4, "\(hue)")

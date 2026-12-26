@@ -389,7 +389,10 @@ public final class FrameGrader: @unchecked Sendable {
         context.render(upright, to: source, commandBuffer: commands, bounds: CGRect(x: 0, y: 0, width: w, height: h),
                        colorSpace: linear)
         let stock = recipe.monochrome?.stock.flatMap { stocks[$0] }
-        let parameters = DevelopParameters(recipe, asShot: WhitePoint.d65, headroom: headroom, isRAW: false, stock: stock)
+        // The develop ends in Rec. 2020 here: the frame goes back to Core Image as linear Rec. 2020 (`linear`) and on
+        // to HLG in Rec. 2020's primaries, so the gamut the picture is held to is the container's.
+        let parameters = DevelopParameters(
+            recipe, asShot: WhitePoint.d65, headroom: headroom, isRAW: false, stock: stock, display: .rec2020)
         let look = recipe.lut.flatMap { l in looks[l.id].map { (lut: l, table: $0) } }
         let region = parameters.regional > 0 ? localMap.encode(into: commands, source: source) : nil
         let density = densityMap.encode(into: commands, source: source, parameters: parameters)

@@ -31,7 +31,7 @@ struct MatchTests {
             out[3 * i + 1] = Float(d.y)
             out[3 * i + 2] = Float(d.z)
         }
-        return MatchImage.fromLinearRec2020(out, width: width, height: height)
+        return MatchImage.fromLinear(out, space: p.display.colorSpace, width: width, height: height)
     }
 
     @Test("Least squares solves a known system")

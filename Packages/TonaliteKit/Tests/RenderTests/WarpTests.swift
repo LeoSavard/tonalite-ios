@@ -78,7 +78,7 @@ struct WarpTests {
         let out = try Self.read(gpu, dst) {
             present.encode(
                 into: $0, source: src, destination: dst, placement: CGRect(x: 0, y: 0, width: frame.size.x, height: frame.size.y),
-                geometry: frame.toPicture, displaySpace: .rec2020, nearest: true)
+                geometry: frame.toPicture, nearest: true)
         }
         func at(_ x: Int, _ y: Int) -> [Float] { [out[(y * frame.size.x + x) * 4], out[(y * frame.size.x + x) * 4 + 1]].map { ($0 * 100).rounded() / 100 } }
         #expect(at(9, 0) == [10, 0])
@@ -103,7 +103,7 @@ struct WarpTests {
             let shown = try Self.read(gpu, b) {
                 present.encode(
                     into: $0, source: src, destination: b, placement: CGRect(x: 0, y: 0, width: size.x, height: size.y),
-                    geometry: g.toPicture(g.seenAspect(picture)), pane: g.pane?.map, displaySpace: .rec2020)
+                    geometry: g.toPicture(g.seenAspect(picture)), pane: g.pane?.map)
             }
             for y in stride(from: 3, to: size.y - 3, by: 11) {
                 for x in stride(from: 3, to: size.x - 3, by: 11) {
@@ -131,7 +131,7 @@ struct WarpTests {
             let out = try Self.read(gpu, dst) {
                 present.encode(
                     into: $0, source: src, destination: dst, placement: CGRect(x: 0, y: 0, width: 40, height: 20),
-                    displaySpace: .rec2020, nearest: true, transparent: transparent)
+                    nearest: true, transparent: transparent)
             }
             // Texel (1, 0), red 1, on the board's first square; and (17, 0), red 17, on its second.
             return [out[4], out[17 * 4]]
