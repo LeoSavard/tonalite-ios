@@ -15,7 +15,6 @@ import AVFoundation
 import AVKit
 import Cut
 import Export
-import PhotosUI
 import Server
 import History
 import SwiftUI
@@ -1095,49 +1094,6 @@ final class VideoModel {
     static func time(_ s: Double) -> String {
         let t = max(0, s)
         return String(format: "%d:%05.2f", Int(t) / 60, t.truncatingRemainder(dividingBy: 60))
-    }
-}
-
-/// Where videos come from, for a timeline or for the clips: the phone's clips, Photos or Files.
-struct AddVideoMenu: View {
-    /// Shows the phone's own clips to choose from; nil where they are already in view.
-    var fromClips: (() -> Void)?
-    /// A + alone, as the timeline's tools show it.
-    var compact = false
-    let added: ([String]) -> Void
-    @State private var choosing = false
-    @State private var picked: [PhotosPickerItem] = []
-    @State private var browsing = false
-
-    var body: some View {
-        Menu {
-            if let fromClips {
-                Button("From your clips", systemImage: "film.stack", action: fromClips)
-                    .identified("video.add.clips")
-            }
-            Button("From Photos", systemImage: "photo.on.rectangle") { choosing = true }
-                .identified("video.add.photos")
-            Button("From Files", systemImage: "folder") { browsing = true }
-                .identified("video.add.files")
-        } label: {
-            if compact {
-                Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
-            } else {
-                Label("Add video", systemImage: "plus").fixedSize().padding(.horizontal, 8)
-            }
-        }
-        .buttonStyle(ControlButtonStyle(tone: .primary))
-        .accessibilityLabel("Add video")
-        .identified("video.addVideo")
-        .photosPicker(isPresented: $choosing, selection: $picked, matching: .videos, photoLibrary: .shared())
-        .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
-            picked = []
-            Task { added(await VideoLibrary.shared.bringIn(items)) }
-        }
-        .fileImporter(isPresented: $browsing, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { Task { added(await VideoLibrary.shared.bringIn(urls)) } }
-        }
     }
 }
 

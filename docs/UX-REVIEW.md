@@ -37,7 +37,7 @@ The panorama's screen is the reference because the owner's tests reshaped it unt
 | keeps the rest behind a glyph | who knows is not slowed, who asks is told | `Hint` and the ⓘ in the editor; photo mode's glyph had it already |
 | folds its options behind one chip, two taps deep, which says what is lit | nothing to decide before beginning | Merge photos' Options ("Automatic, smooth tones, cut around moving things") |
 | names the lit one in full, the others by their sign | the state is read at a glance | the lenses and mode chips had it; Automatic in the microphone's row now names the one it chose |
-| shows pictures of what was taken rather than a count | progress is seen, not read | Takes' pictures |
+| shows pictures of what was taken rather than a count | progress is seen, not read | Takes' pictures, before they are developed too (2026-12-26) |
 | gives the picture the whole screen | the photo first | photo and video since this morning (docs/PHOTO-MODE.md, "The screen") |
 
 Left as they are, where it would only have been for its own sake:
@@ -99,13 +99,14 @@ Colour stock had no None by the owner's word of 2026-12-21, given under the old 
 | Focus peaking | the editor | 2 | View, Focus peaking |
 | The next photo | the editor | 1 | where it was opened from a list |
 | Export with what was chosen last | the editor | 2 | Export, Export |
-| Develop every new take | Home | 4 | Videos, Takes, Develop, and where it is asked, On this iPhone |
-| Develop one take | Home | 4 | Videos, Takes, the take, Develop this take |
+| Develop every new take | Home | 4 | Videos, Develop or send all, Develop, and where it is asked, On this iPhone |
+| Develop one take | Home | 2 | Videos, Develop on its tile (4 before 2026-12-26) |
 | Merge photos into a panorama | Home | 4 and the picker | Photos, Merge photos into a panorama, From Photos, …, Merge |
 | A clip into a timeline | a timeline | 3, then 1 each | +, Import from takes, + on each |
 
 Nothing frequent takes more than three. **Focus peaking** stays in View (the owner, 2026-12-25; the web's study had suggested a button on
-the photo). **Develop** on the Videos page itself, when takes wait, would save two taps, and is left for the owner to want.
+the photo). **Develop** is on each take's own tile in Videos since 2026-12-26, when the owner asked for the video library to be as the
+photos' is (docs/VIDEO-EDITOR.md, "What it is"): what was recorded is looked for in Recent, not in a page named for how it is stored.
 
 ## Words
 

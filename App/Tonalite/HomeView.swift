@@ -18,6 +18,8 @@ enum HomePage: Hashable {
     case timeline(String)
     /// A clip's own edit, by its key.
     case clip(String)
+    /// A take's own page: its files, its films and where each is (TakesView.swift), by its id.
+    case take(String)
 }
 
 /// Where Home has got to, kept while the photo editor is open (Home is gone meanwhile); and the camera, opened from
@@ -104,24 +106,33 @@ struct HomeView: View {
         case .timeline(let id):
             if let project = library.project(id) {
                 VideoEditorView(project: project, edit: grade)
+                    .onAppear { VideoRecents.shared.opened(VideoRecents.timeline(id)) }
             } else {
-                // What happened in a sentence, and a way on (the web's 7d4905d).
-                VStack(spacing: 12) {
-                    Text("This timeline isn’t here: it may have been deleted.").foregroundStyle(Color.fg2)
-                        .multilineTextAlignment(.center)
-                    Button("Back to Videos") {
-                        let path = HomeNavigation.shared.path
-                        HomeNavigation.shared.path = Array(path.prefix { $0 != .timeline(id) })
-                    }
-                    .buttonStyle(ControlButtonStyle())
-                    .identified("gone.back")
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
+                gone("This timeline isn’t here: it may have been deleted.", page: page)
             }
         case .clip(let key):
             ClipEditorView(key: key, edit: grade, openServer: openServer)
+                .onAppear { VideoRecents.shared.opened(VideoRecents.clip(key)) }
+        case .take(let id):
+            TakePage(id: id)
+                .onAppear { VideoRecents.shared.opened(VideoRecents.take(id)) }
         }
+    }
+
+    /// What happened in a sentence, and a way on (the web's 7d4905d).
+    private func gone(_ what: String, page: HomePage) -> some View {
+        VStack(spacing: 12) {
+            Text(what).foregroundStyle(Color.fg2)
+                .multilineTextAlignment(.center)
+            Button("Back to Videos") {
+                let path = HomeNavigation.shared.path
+                HomeNavigation.shared.path = Array(path.prefix { $0 != page })
+            }
+            .buttonStyle(ControlButtonStyle())
+            .identified("gone.back")
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
     }
 
     private func zone(_ page: HomePage, title: String, systemImage: String, text: String) -> some View {

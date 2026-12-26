@@ -9,14 +9,24 @@ editor as a colour grading pass." The base is Tonalité NLE's web editor (tonali
 
 Home has two zones since 13 December (the owner: "start with a video or photo choice, then videos and photos each
 have a recents section"), each with a word on what developing means there. **Videos**
-(`App/Tonalite/VideosPage.swift`) holds:
+(`App/Tonalite/VideosPage.swift`) is laid out as Photos is since 26 December (the owner: "The video library should take
+inspiration from the photo library, its confusing to look for movies in takes instead of recents"). It holds:
 
-- **Takes**, where the camera's takes are developed into films, and **New timeline** ("Name of the new timeline").
-- **Timelines**, the latest first, each opening its editor; held, **Delete the timeline** (its clips and exports
-  stay).
-- **Clips**, the latest first, each opening its own edit: the films the phone developed of its takes (Takes,
-  `developed.mov` and the rest of Capture's `MosaicDevelop.filmNames`) and videos brought in, with **Add video**
-  (**From Photos**, **From Files**), copied into Documents/Videos.
+- **From Photos** and **From Files**, copied into Documents/Videos: one video brought in opens on its own page, as a
+  photo chosen does; and **Your server**, where it lets the phone in.
+- **Recent**: what was recorded, brought in or opened lately, the latest first, timelines, films and takes in one row
+  slid sideways, each saying what it is and when; held, **Remove from Recent**. When each was opened is kept in
+  `Recent/videos.json`, beside the photos' own.
+- **Timelines**, the latest first, each opening its editor, and **New timeline** ("Name of the new timeline"); held,
+  **Delete the timeline** (its clips and exports stay).
+- The **Library**: every movie on the phone, two across, newest first by when it was recorded. A film (what the phone
+  developed of a take, `developed.mov` and the rest of Capture's `MosaicDevelop.filmNames`; what your server made of
+  it; a video brought in; a clip of your server) opens its own edit. **A take not developed yet is there too**, with a
+  picture of its own: one frame of its mosaic developed at half size (`TakePoster`), made once and kept in the app's
+  caches. **Develop** is on its tile, as Merge is on a burst's, with its progress and **Pause**; one asked for while
+  another is developed waits its turn. The bin deletes, after a question. A film's tile, held, has **The take's files**
+  (the take's own page: its files, and sending it).
+- **Develop or send all**, on the Library's line: Takes, for every take at once and for your server.
 - The camera button at the bottom right, in video mode (Photos' page has its own, in photo mode; Home's keeps the
   mode last used).
 

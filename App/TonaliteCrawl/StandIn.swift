@@ -16,10 +16,20 @@ struct StandIn {
     static var settingsKept: String { NSTemporaryDirectory() + "tonalite-stress-settings.plist" }
 
     /// The app launched on a new library named `name`, with `arguments` after the stand-in's own; `recent` photos in
-    /// Photos' Recent, and a `panorama` after them.
+    /// Photos' Recent, and a `panorama` after them; `takes` to develop in Videos.
     init(_ test: XCTestCase, _ name: String, arguments: [String] = [], recent: Int = 0, timeline: Bool = true, crowded: Bool = false,
-         panorama: Bool = false) throws {
+         panorama: Bool = false, takes: [(from: URL, path: String)] = []) throws {
         let library = try StressLibrary.make(name, timeline: timeline, recent: recent, crowded: crowded, panorama: panorama)
+        // Takes as though recorded: each a copy of `from` at its path (its run, then its own folder), the last recorded last.
+        for take in takes {
+            let folder = library.appendingPathComponent("Takes/" + take.path, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: take.from, to: folder)
+            let now = Date()
+            for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                try FileManager.default.setAttributes([.creationDate: now, .modificationDate: now], ofItemAtPath: file.path)
+            }
+        }
         self.library = library
         let app = app
         test.addTeardownBlock { @MainActor in

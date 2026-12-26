@@ -82,7 +82,12 @@ final class VideoLibrary {
     private let store: ProjectStore
     private let editStore: ClipEditStore
     let stills: URL
-    private var thumbnails: [String: UIImage] = [:]
+    /// The clips' pictures last shown (`thumbnail`): the Library may hold hundreds, two across.
+    private let thumbnails: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 80
+        return c
+    }()
 
     private init() {
         documents = Storage.documents
@@ -348,14 +353,14 @@ final class VideoLibrary {
 
     /// A clip's name: when its run began, then which take of it (`run-20261213-105028-camera/take-02` → Dec 13 at 10:50 AM · take 2),
     /// so that a name cut short keeps what tells it from the others; a video brought in, its file's.
-    static func name(key: String) -> String {
+    nonisolated static func name(key: String) -> String {
         let parts = key.split(separator: "/").map(String.init)
         if parts.first == importedFolder, let file = parts.last { return (file as NSString).deletingPathExtension }
         guard parts.count >= 3 else { return parts.last ?? key }
         return name(run: parts[parts.count - 3], take: parts[parts.count - 2])
     }
 
-    static func name(run: String, take: String) -> String {
+    nonisolated static func name(run: String, take: String) -> String {
         let digits = run.dropFirst(4).prefix(15)
         let parse = DateFormatter()
         parse.locale = Locale(identifier: "en_US_POSIX")
@@ -630,9 +635,9 @@ final class VideoLibrary {
 
     // MARK: Thumbnails
 
-    /// A frame of the clip a second in (or its middle, if shorter), small; kept while the app runs.
+    /// A frame of the clip a second in (or its middle, if shorter), small; the last ones shown are kept.
     func thumbnail(_ clip: Footage) async -> UIImage? {
-        if let t = thumbnails[clip.key] { return t }
+        if let t = thumbnails.object(forKey: clip.key as NSString) { return t }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: clip.url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 360, height: 360)
@@ -640,7 +645,7 @@ final class VideoLibrary {
         else { return nil }
         let turned: [UIImage.Orientation] = [.up, .right, .down, .left]
         let image = UIImage(cgImage: frame, scale: 1, orientation: turned[(turns[clip.key] ?? 0) % 4])
-        thumbnails[clip.key] = image
+        thumbnails.setObject(image, forKey: clip.key as NSString)
         return image
     }
 }

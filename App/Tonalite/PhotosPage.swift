@@ -75,7 +75,7 @@ struct PhotosPage: View {
     }
 
     private static func note(_ place: String, _ when: Date) -> String {
-        when == .distantPast ? place : place + " · " + when.formatted(.relative(presentation: .numeric, unitsStyle: .narrow))
+        when == .distantPast ? place : place + " · " + when.ago
     }
 
     var body: some View {

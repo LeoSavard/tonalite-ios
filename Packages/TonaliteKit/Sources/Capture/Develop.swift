@@ -36,6 +36,11 @@ public final class DevelopQueue: ObservableObject {
     /// What it is doing, for the screen.
     @Published public private(set) var line = ""
     @Published public private(set) var fraction = 0.0
+    /// The take being developed, and how much of it is done (`fraction` is over every take asked for).
+    @Published public private(set) var current: URL?
+    @Published public private(set) var currentFraction = 0.0
+    /// The last develop was stopped by the person (`cancel`), rather than done or failed.
+    @Published public private(set) var stopped = false
     /// Takes the GPU refused while the app was in the background, developed again when it comes back.
     @Published public private(set) var paused: [URL] = []
 
@@ -155,6 +160,7 @@ public final class DevelopQueue: ObservableObject {
     /// Stops the develop; the segments finished stay, and the takes go on from them when developed again.
     public func cancel() {
         lock.withLock { cancelled = true }
+        stopped = true
         paused = []
         if let folder { Job.remove(folder) }
     }
@@ -179,6 +185,7 @@ public final class DevelopQueue: ObservableObject {
         onRunning(true)
         line = "starting"
         fraction = 0
+        (current, currentFraction, stopped) = (takes.first, 0, false)
         lock.withLock { (cancelled, expired) = (false, false) }
         // A continued processing task: a fresh identifier each time, under the wildcard the Info.plist permits (its
         // handler may be registered after launch).
@@ -228,6 +235,7 @@ public final class DevelopQueue: ObservableObject {
             if lock.withLock({ cancelled }) { ok = false; break }
             let name = take.deletingLastPathComponent().lastPathComponent + "/" + take.lastPathComponent
             let path = folder.map { Self.relative(take, to: $0) }
+            DispatchQueue.main.async { (self.current, self.currentFraction) = (take, 0) }
             if let path { editJob { $0.starts[path, default: 0] += 1 } }
             if let c = MosaicDevelop.checkpoint(take) {
                 say("\(i + 1)/\(takes.count): \(name), going on from frame \(c.frames)")
@@ -273,7 +281,8 @@ public final class DevelopQueue: ObservableObject {
                         task?.progress.completedUnitCount = Int64(before + p.frame)
                         task?.updateTitle("Developing \(i + 1) of \(takes.count)", subtitle: String(format: "%d of %d frames, %.1f fps", p.frame, p.frames, p.fps))
                         let f = Double(before + p.frame) / Double(max(total, 1))
-                        DispatchQueue.main.async { (self.line, self.fraction) = (text, f) }
+                        let own = Double(p.frame) / Double(max(p.frames, 1))
+                        DispatchQueue.main.async { (self.line, self.fraction, self.currentFraction) = (text, f, own) }
                     }
                     return !lock.withLock { cancelled }
                 }
@@ -333,6 +342,7 @@ public final class DevelopQueue: ObservableObject {
         let films = searched.flatMap { MosaicDevelop.films(in: $0) }
         DispatchQueue.main.async { [self] in
             running = false
+            current = nil
             self.films = films
             paused = refused
             line = refused.isEmpty ? (ok ? "done" : "stopped") : "\(refused.count) take(s) wait for the app to come back"
