@@ -667,8 +667,9 @@ in every value. Between GPUs two things may differ, each by one step of a half f
 how a float becomes the half its texture stores (that Mac's AMD GPU cuts toward zero, others round), and a tie in
 one of the demosaic's direction tests, where the last bit decides (a handful of pixels in twenty million between a
 CPU and a GPU). The proxy's reduction runs on the CPU for now (`LinearPicture.reduced`: the server's reduction
-kernels are not among the phone's; asked in docs/PEER.md), with a GPU's fixed-point bilinear weights (1/256): 4,316
-of a proxy's 4,320 values to the bit.
+kernels are not among the phone's; asked in docs/PEER.md); its last bilinear pass is the server's explicit
+arithmetic (`resample.wgsl`, its S-71), not a sampler's fixed-point weights, since 2026-12-26: on the kept vectors the
+Bayer proxy's 4,320 values to the bit (4,316 with the weights emulated in 1/256 before).
 
 **Memory.** The ingest of a mosaic takes about 25 bytes a sensel at its peak (the mosaic, its normalised copy, the
 pyramid, then RCD's tiles: 0.5 GB for 20.8 MP), in two command buffers so the pyramid is let go before RCD's textures

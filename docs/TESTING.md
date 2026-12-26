@@ -237,15 +237,21 @@ them the tool (made at 5598057 and at the tool's commit, all fourteen are the sa
   the same at 69fab25 and at 5598057, and differ from the kept ones by rounding (the ingest's by one half-float step at
   most; proxies 0.02 ΔE2000 on average). That is enough to fail `IngestReferenceTests`, whose limit on a proxy's mean is
   0.001, so make those three where the kept ones were made (a Mac, by the server session's account, 2026-12-25). The
-  ingest vectors are kept at that earlier rendering (69fab25) until the owner chooses the machine that writes them
-  (2026-12-25). Where the 0.02 comes from is not settled. It was first put down to the store of a half float (the
-  Mac's AMD cuts toward zero, `Half.Storage`), but the server measured its own NVIDIA under Vulkan and its software
-  renderer cutting toward zero too (its PEER.md, S-38, 2026-12-22), so the store is the same on both and the likelier
-  cause is the proxy's bilinear resample (`ingest/resample.wgsl`): a sampler's weights are fixed point, in steps the
-  GPU chooses (1/256 on the Mac, `LinearPicture.resampled`), and its texel coordinate rounds in its own way — a
-  hypothesis, not measured (2026-12-26). Since 2026-12-26 a vector made by the harness records what it was made on,
-  so the question can be answered from the files: `adapter` (`wgpu::AdapterInfo`: name, vendor, device, backend,
-  driver), `halfProbe` and `halfRounding` (below, "The decode").
+  ingest vectors were kept at that earlier rendering (69fab25) until the owner chose the machine that writes them
+  (2026-12-25), then made again on the Mac (9324c1e). Where the 0.02 came from is settled (2026-12-26). It was first
+  put down to the store of a half float (the Mac's AMD cuts toward zero, `Half.Storage`), but the server measured its
+  own NVIDIA under Vulkan and its software renderer cutting toward zero too (its PEER.md, S-38, 2026-12-22), so the
+  store is the same on both; the cause was the proxy's bilinear resample (`ingest/resample.wgsl`), which read its four
+  texels through a hardware sampler, whose weights are fixed point in steps of the vendor's choosing (1/256 on the Mac,
+  what `LinearPicture.resampled` emulated): the server measured its NVIDIA and lavapipe disagreeing on 38 % of a
+  proxy's values (mean ΔE2000 0.012 to 0.018) while their full-size pictures agreed, and wrote the pass out in plain
+  arithmetic, the same on every GPU and on a CPU (its PEER.md, S-71; branch `resample-explicit`, its pull request #78,
+  `INGEST_GENERATION` 9). `LinearPicture.resampled` is that expression (P-84), and the three ingest vectors are made
+  again at server d3afd67 on this machine's NVIDIA: against them the Bayer proxy is the CPU's to the bit and the
+  shifted one a half step off in two values of 4,320, the drift gone; what a GPU still decides is the demosaic's
+  last-bit ties (the Mac's and the NVIDIA's full-size pictures 23, 17 and 7 halves apart, one step each). Since
+  2026-12-26 a vector made by the harness records what it was made on: `adapter` (`wgpu::AdapterInfo`: name, vendor,
+  device, backend, driver), `halfProbe` and `halfRounding` (below, "The decode").
 - `develop-*`: the server's default for Out-of-gamut colour, 100 at 69fab25 and 0 since 2dde5b9 (the owner's "Clip by
   default"). An edit here that doesn't name it renders its colours beyond the display differently; the phone follows, and
   its test passes on either set.
@@ -346,7 +352,7 @@ harness's `ingest` case (`dev/reference/src/ingest.rs`, the `gpu` feature) runs 
 
 | What | Command | Where the result is |
 |---|---|---|
-| Mosaics of formulas (RGGB; GBRG with a crop and a quarter turn; X-Trans), kept | `dev/reference-vectors` | `Tests/RawDecodeTests/Fixtures/reference/ingest-*.json`; `IngestReferenceTests` (plain Swift), `MetalIngestTests` (the GPU) |
+| Mosaics of formulas (RGGB; GBRG with a crop and a quarter turn; X-Trans), kept; made at server d3afd67 (its PR #78: the proxy's resample explicit arithmetic on both sides, `resample.wgsl` and `LinearPicture.resampled`, S-71/P-84) on this machine's NVIDIA RTX 4000 Ada under Vulkan, 2026-12-26 | `dev/reference-vectors` | `Tests/RawDecodeTests/Fixtures/reference/ingest-*.json`; `IngestReferenceTests` (plain Swift), `MetalIngestTests` (the GPU) |
 | A real file | `dev/raw-check <file.dng> <name>` | prints the unpack, then ΔE2000 of the plain Swift ingest against the server's: the maximum, the mean, the 99th percentile, the pixels above 0.5 (`RawFileTests`) |
 | The same on the GPU | `TONALITE_RAW_FILE=<file> TONALITE_RAW_VECTORS=~/.cache/tonalite-ios-reference/ingest-<name>.json swift test --filter RawDecodeTests.MetalIngestTests` | as above, for the Metal ingest |
 | The GPU against plain Swift, as evidence | `dev/test "-only-testing:RenderTests/RenderTests/ingest(shifted:)"` | evidence cases `ingest.bayer-128x96`, `ingest.shifted-128x96` (docs/CI.md) |
@@ -377,11 +383,15 @@ exposure in (`CameraColor.proxyMatrix`), which is what the develop starts from. 
 |---|---|---|---|---|
 | The made ones (3) | max 0.046, mean ≤ 0.0002 | max 0.030, mean ≤ 0.0001 | 0 (every value equal) | max 0.024 |
 | Nikon D5, Lightroom's DNG, 5584 × 3728 (3 files) | max 1.7 to 2.4 at 5 to 8 pixels of 20.7 million, mean 0.00001, p99 0 | max 0.25 to 0.44, mean 0.0001, p99 0 | 0 (every value equal; one file) | max 0.15, mean 0.0001, p99 0 |
+| The made ones (3), measured again 2026-12-26: server d3afd67, NVIDIA RTX 4000 Ada (Vulkan), the resample explicit on both sides | max 0.043, mean ≤ 0.00003 (the X-Trans every value equal) | max 0.011, mean ≤ 0.00001 (the Bayer and the X-Trans every value equal; the shifted two values a half step off) | not run | not run |
 
 The pixels above 0.5 in plain Swift are ties of the demosaic's direction tests, where a CPU and a GPU round the last
-bit apart; the proxy's residue is the bilinear resample's fixed-point weights. Not measured yet: the unpack's samples
-against LibRaw's (below), and the phone's own GPU (how it stores a half float). The server's is (its PEER.md, S-38):
-toward zero, as the Mac's.
+bit apart; the proxy's residue was the bilinear resample's fixed-point weights until the server wrote that pass out in
+plain arithmetic (S-71, 2026-12-26), and is now a value here and there a half step off (two of the shifted proxy's
+4,320; one in some sixty thousand on the server's measure), where single precision's last bit crosses a half's edge
+(a GPU may fuse the blend's multiply into its add). Not measured yet: the unpack's samples against LibRaw's (below),
+and the phone's own GPU (how it stores a half float). The server's is (its PEER.md, S-38): toward zero, as the Mac's;
+the harness's probe measured the NVIDIA's the same (`halfProbe` 1).
 
 **What a vector says of its GPU** (since 2026-12-26; `dev/reference/src/common.rs`, `gpu::describe`). The kept
 ingest vectors were made on one GPU and come out 0.02 ΔE2000 apart on another (above, "Against the server's own
@@ -393,8 +403,8 @@ mean of four equal values is exact, so only the store rounds) and comes back as 
 "towardZero", 1 + 2⁻¹⁰ "nearest", anything else leaves `halfRounding` out with the value there to explain.
 `TONALITE_HALF_ROUNDING=towardZero|nearest` overrides the measurement (the probe is still recorded). The Swift side
 (`IngestVectors.storage`) emulates the store the vector names (`Half.Storage.named`) in `Ingest.demosaic`, `proxy`
-and `LinearPicture.reduced`; a vector that doesn't say (the three kept ones, made 2026-12-20) is taken as toward zero,
-what the Mac that made them does, so they pass unchanged. The slide vectors only record it: `SlideReferenceTests`
+and `LinearPicture.reduced`; a vector that doesn't say is taken as toward zero, what the Mac that made the first ones
+did. The kept three say (since 2026-12-26: NVIDIA RTX 4000 Ada, `halfProbe` 1, "towardZero"). The slide vectors only record it: `SlideReferenceTests`
 emulates no store (its `gpuScene` is the half the texture held, written by the harness).
 
 #### The oracle's answers
