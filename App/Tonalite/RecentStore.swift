@@ -12,6 +12,13 @@ import ImageIO
 import Observation
 import UniformTypeIdentifiers
 
+extension Date {
+    /// "3 mins ago", as Recent says it; within the last minute (or a clock's moment ahead), "just now".
+    var ago: String {
+        timeIntervalSinceNow > -60 ? "just now" : formatted(.relative(presentation: .numeric, unitsStyle: .narrow))
+    }
+}
+
 @MainActor @Observable
 final class RecentStore {
     static let shared = RecentStore()

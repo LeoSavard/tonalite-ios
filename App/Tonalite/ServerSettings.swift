@@ -21,8 +21,10 @@ struct YourServerSection: View {
                 if let paired = server.pairing {
                     pairedView(paired)
                 } else {
-                    Text("Your own Tonalité server can do the work a phone does poorly: masks from its models, and full-size exports. Nothing is sent to it until you pair one.")
-                    Text("On the server’s editor, open Settings → Devices → Connect a phone, then point this iPhone’s camera at the code. Or pair by hand:")
+                    Text("Your own Tonalité server can make masks and full-size exports for this iPhone.")
+                    Text("Nothing is sent to it until you pair one.")
+                    Text("In the server’s editor, open Settings → Devices → Connect a phone.")
+                    Text("Point this iPhone’s camera at the code there, or pair by hand:")
                     Button { pairing = true } label: { Text("Pair with a server").padding(.horizontal, 12) }
                         .controlButton(.primary)
                         .identified("server.pair")
@@ -59,7 +61,7 @@ struct YourServerSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
         HStack(spacing: 8) {
             if server.state == .removed {
                 Button { pairing = true } label: { Text("Pair again").padding(.horizontal, 12) }.controlButton(.primary)
@@ -125,7 +127,8 @@ struct PairSheet: View {
                     if let link {
                         Text("Pair with \(link.server.host() ?? link.server.absoluteString)?")
                             .font(.title3.weight(.medium)).foregroundStyle(Color.fg)
-                        Text("This iPhone will be able to send that server the work a phone does poorly. Pair only with your own server. You can unpair here, or remove it in the server’s Settings → Devices.")
+                        Text("Pair only with your own server: this iPhone will be able to send it work.")
+                        Text("You can unpair here, or remove it in the server’s Settings → Devices.")
                     } else {
                         Text("From the server’s editor: Settings → Devices → Connect a phone shows these.")
                         field("Server", text: $address, prompt: "photos.example.com")
@@ -155,7 +158,7 @@ struct PairSheet: View {
             .navigationTitle("Your server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(Color.fg) }
             }
         }
         .presentationDetents([.large])
@@ -170,7 +173,7 @@ struct PairSheet: View {
                 .foregroundStyle(Color.fg)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
-                .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                 .identified("pair.\(label)")
         }
     }

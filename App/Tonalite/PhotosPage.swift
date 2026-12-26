@@ -75,38 +75,32 @@ struct PhotosPage: View {
     }
 
     private static func note(_ place: String, _ when: Date) -> String {
-        when == .distantPast ? place : place + " · " + when.formatted(.relative(presentation: .numeric, unitsStyle: .narrow))
+        when == .distantPast ? place : place + " · " + when.ago
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Develop your photos: open one from your library or from Files and edit it. The edit is kept as you work, and saved into the photo in Photos when you choose; the original is never lost.")
-                    .font(.subheadline).foregroundStyle(Color.fg2)
+                Hint("Open a photo from your library or Files to edit it.",
+                     more: "The edit is kept as you work, and saved into the photo in Photos when you choose; the original is never lost.",
+                     font: .subheadline)
                 // Two ways in, side by side (the owner, 2026-12-08): the library, and the file system, where a
                 // RAW from another camera usually is.
                 HStack(spacing: 8) {
-                    openButton("From Photos", systemImage: "photo.on.rectangle", action: choose)
+                    WideButton("From Photos", systemImage: "photo.on.rectangle", action: choose)
                         .identified("open.photos")
-                    openButton("From Files", systemImage: "folder") { browsing = true }
+                    WideButton("From Files", systemImage: "folder") { browsing = true }
                         .identified("open.files")
                 }
                 .padding(.top, 16)
                 // The server's folders, when it lets this phone in (ServerPhotos.swift: library mode).
                 if server.hasLibrary {
-                    openButton("Your server", systemImage: "externaldrive") { browsingServer = true }
+                    WideButton("Your server", systemImage: "externaldrive") { browsingServer = true }
                         .identified("open.server")
                         .padding(.top, 8)
                 }
                 // Photos taken before, merged into one (MergePhotos.swift): the phone's own, as its camera is.
-                Button { merging = true } label: {
-                    Label("Merge photos into a panorama", systemImage: "rectangle.split.3x1")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .foregroundStyle(Color.fg)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.fg2, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
+                WideButton("Merge photos", systemImage: "rectangle.split.3x1", quiet: true) { merging = true }
                 .identified("open.merge")
                 .padding(.top, 8)
                 HStack {
@@ -211,17 +205,6 @@ struct PhotosPage: View {
         .fileImporter(isPresented: $browsing, allowedContentTypes: [.rawImage, .image]) { result in
             if case .success(let url) = result { openFile(url) }
         }
-    }
-
-    private func openButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.medium))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(Color.ground)
-                .background(Color.fg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 
     private func tile(_ entry: RecentStore.Entry, note: String) -> some View {

@@ -38,7 +38,7 @@ final class ServerVideosCrawl: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 60), "no clip listed")
         keep(app, "Your server's videos, with their tags")
 
-        // A tag: the list is the clips with it; chosen again, off.
+        // A tag: the list is the clips with it; Any, off.
         let resolution = app.buttons["server.videos.tag.resolution"].firstMatch
         XCTAssertTrue(resolution.waitForExistence(timeout: 10), "no Resolution tag")
         resolution.tap()
@@ -51,10 +51,10 @@ final class ServerVideosCrawl: XCTestCase {
         XCTAssertEqual(resolution.label, "Resolution: \(picked)", "the tag's chip doesn't show the value chosen")
         keep(app, "A tag chosen")
         resolution.tap()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", picked + " · ")).firstMatch.tap()
+        app.buttons["Any"].firstMatch.tap()
         XCTAssertTrue(app.buttons["server.videos.tag.resolution"].firstMatch.waitForExistence(timeout: 10))
         RunLoop.current.run(until: Date().addingTimeInterval(2))
-        XCTAssertEqual(app.buttons["server.videos.tag.resolution"].firstMatch.label, "Resolution", "the tag chosen again stayed on")
+        XCTAssertEqual(app.buttons["server.videos.tag.resolution"].firstMatch.label, "Resolution", "Any left the tag on")
 
         // Typed, a tag's value is offered.
         let field = app.searchFields.firstMatch

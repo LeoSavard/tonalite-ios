@@ -19,7 +19,8 @@ struct DepthPanel: View {
                 Caption(text: "Reading how far everything in this photo is…")
                     .padding(.vertical, 6)
             case .none:
-                Caption(text: "Lens blur and haze by distance need to know how far everything is, and this photo has no depth map: a Portrait has one, and so does a photo from Tonalité's camera with Depth on."
+                Hint("Lens blur and haze need a depth map, and this photo has none.",
+                     more: "A Portrait has one, and so does a photo from Tonalité's camera with Depth on."
                         + (model.offersServerMasks ? " Your server can make one, with its other masks." : ""))
                     .padding(.vertical, 6)
                     .identified("depth.none")
@@ -65,7 +66,7 @@ struct DepthPanel: View {
                 label: "Depth of field", accessibilityName: "Depth of field",
                 value: Binding(get: { blur.range }, set: { v in setBlur { $0.range = v } }),
                 range: 0...100, defaultValue: 10, format: { "\(Int($0.rounded()))" }, onCommit: model.commit)
-            Caption(text: "Focus distance runs from the nearest part of the photo (0) to the farthest (100). Depth of field is how much around it stays sharp.")
+            Caption(text: "Focus: 0 nearest, 100 farthest. Depth of field: how much around it stays sharp.")
                 .padding(.top, 4)
         }
         SectionLabel(text: "Atmosphere")
@@ -73,7 +74,7 @@ struct DepthPanel: View {
             label: "Haze", accessibilityName: "Haze",
             value: Binding(get: { model.recipe.haze }, set: { model.recipe.haze = $0 }),
             range: -100...100, bipolar: true, format: { signed($0, decimals: 0) }, onCommit: model.commit)
-        Caption(text: "More haze the farther things are, toward the colour of the distance; below 0 it is taken away.")
+        Caption(text: "Haze grows with distance; below 0 removes it.")
             .padding(.top, 4)
     }
 

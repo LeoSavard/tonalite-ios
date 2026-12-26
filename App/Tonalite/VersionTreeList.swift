@@ -124,7 +124,7 @@ struct VersionTreeList<Document: HistoryDocument, Actions: View>: View {
             .identified("version.menu")
         }
         .frame(height: Self.row)
-        .background(current ? Color.raised.opacity(0.6) : Color.clear, in: .rect(cornerRadius: 6))
+        .background(current ? Color.raised.opacity(0.6) : Color.clear, in: .rect(cornerRadius: Metrics.photoRadius))
         // Press and hold: the same menu as ⋯ (the owner's note, 2026-12-16).
         .contextMenu { actions(node) }
     }
@@ -132,9 +132,12 @@ struct VersionTreeList<Document: HistoryDocument, Actions: View>: View {
     private func tag(_ text: String, filled: Bool) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(filled ? Color.ground : Color.fg)
+            .foregroundStyle(Color.fg)
             .padding(.horizontal, 4)
-            .background(filled ? Color.fg : Color.raised, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous)
+                    .fill(filled ? Color.pickGround : Color.raised).strokeBorder(filled ? Color.pick : Color.clear, lineWidth: 1)
+            }
             .fixedSize()
     }
 }

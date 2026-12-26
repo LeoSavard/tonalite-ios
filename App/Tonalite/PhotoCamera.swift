@@ -877,6 +877,7 @@ struct PhotoModeView: View {
                 .aspectRatio(wide ? 4224 / 3024 : 3024 / 4224, contentMode: .fit)
                 .overlay(alignment: .top) { overTop }
                 .overlay(alignment: .bottom) { overFoot }
+                .settingNotes(open: exposureMenu != nil, now: { menuNotes }, inset: sideways ? 12 : 56)
                 .clipped()
                 .accessibilityElement(children: .contain)
                 .identified("photo.picture")
@@ -1037,6 +1038,21 @@ struct PhotoModeView: View {
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
         if model.handLens != nil { all.append(("Focus", "Held where the slider is. Tap the picture, or Auto, to let the camera focus.")) }
         if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }
+        return all
+    }
+
+    /// What the row's menus set, as it is set, with what it does: said over the picture once chosen (Capture's SettingNotes).
+    private var menuNotes: [SettingNote] {
+        var all: [SettingNote] = []
+        if let seconds, long {
+            all.append(.init("photo.long.\(seconds)", topic: "photo.long", "Long exposure",
+                             "frames of \(HandExposure.label(seconds: model.longestFrame)) added up to \(HandExposure.label(seconds: seconds)); hold the phone still."))
+        }
+        switch threeCameras ? nil : series {
+        case .bracket: all.append(.init("photo.hdr", "HDR", "a few photos, some brighter and some darker, merged into one."))
+        case .burst: all.append(.init("photo.burst", "Burst", "\(Bracketing.burstFrames) photos merged into one, for less grain."))
+        case nil: break
+        }
         return all
     }
 
@@ -1336,8 +1352,7 @@ struct PhotoModeView: View {
 
     /// The panorama's lens, in the top row: each by its factor as Apple's camera writes it (0.5×, 1×, 4×), the lit one
     /// with its whole name under its factor (the owner, 2026-12-23: "if icons or short labels are confusing, focus on
-    /// the selected mode and show its whole name"), at every text size. One is always lit: the main lens unless another
-    /// is (a tap again on another goes back to it). VoiceOver reads the whole name always.
+    /// the selected mode and show its whole name"), at every text size. One is always lit. VoiceOver reads the whole name always.
     private var lenses: some View {
         lensRow(panoramaLens, tone: tone, id: "panorama.lens") { panoramaLens = $0.rawValue }
             .disabled(!model.panorama.isEmpty || model.state == .starting)
@@ -1359,7 +1374,7 @@ struct PhotoModeView: View {
             ForEach([CaptureCamera.ultraWide, .main, .telephoto]) { lens in
                 let on = chosen == lens.rawValue
                 Button {
-                    pick(on ? .main : lens)
+                    pick(lens)
                 } label: {
                     VStack(spacing: 1) {
                         Text(Self.lensFactors[lens] ?? "").font(.system(size: 15, weight: .semibold))
@@ -1558,7 +1573,7 @@ struct PhotoModeView: View {
                 Text(waiting.words)
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Color.ground.opacity(0.7), in: Capsule())
+                    .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                     .offset(y: 52)
                     .allowsHitTesting(false)
                     .identified("panorama.waiting")
@@ -1607,7 +1622,7 @@ struct PhotoModeView: View {
                         Text("\(model.seriesTaken) of \(model.seriesOf) frames"
                              + (model.seriesTaken >= model.seriesOf ? ", \(model.seriesWritten) saved" : ""))
                             .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(Color.ground.opacity(0.7), in: Capsule())
+                            .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                             .identified("photo.frames")
                     }
                     .padding(10)
@@ -1623,7 +1638,7 @@ struct PhotoModeView: View {
                     Text(String(format: "%.1f s of %@ · %d frames", model.exposingShare * model.exposingSeconds,
                                 HandExposure.label(seconds: model.exposingSeconds), model.exposingFrames))
                         .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Color.ground.opacity(0.7), in: Capsule())
+                        .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                         .identified("photo.exposing")
                 }
                 .padding(10)
@@ -1665,7 +1680,7 @@ struct PhotoModeView: View {
                 ZStack {
                     Circle().trim(from: 0, to: model.exposingShare).stroke(Color.fg, lineWidth: 3).rotationEffect(.degrees(-90))
                         .frame(width: 76, height: 76)
-                    RoundedRectangle(cornerRadius: 6).fill(Color.danger).frame(width: 28, height: 28)
+                    RoundedRectangle(cornerRadius: Metrics.photoRadius).fill(Color.danger).frame(width: 28, height: 28)
                 }
             }
             .accessibilityLabel("Stop the long exposure")
@@ -1738,7 +1753,7 @@ private struct FocusMark: View {
     @State private var settled = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
+        RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
             .stroke(Color.pick, lineWidth: 2)
             .frame(width: 76, height: 76)
             .shadow(color: .black.opacity(0.5), radius: 2)

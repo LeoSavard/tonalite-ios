@@ -15,7 +15,6 @@ import AVFoundation
 import AVKit
 import Cut
 import Export
-import PhotosUI
 import Server
 import History
 import SwiftUI
@@ -1098,49 +1097,6 @@ final class VideoModel {
     }
 }
 
-/// Where videos come from, for a timeline or for the clips: the phone's clips, Photos or Files.
-struct AddVideoMenu: View {
-    /// Shows the phone's own clips to choose from; nil where they are already in view.
-    var fromClips: (() -> Void)?
-    /// A + alone, as the timeline's tools show it.
-    var compact = false
-    let added: ([String]) -> Void
-    @State private var choosing = false
-    @State private var picked: [PhotosPickerItem] = []
-    @State private var browsing = false
-
-    var body: some View {
-        Menu {
-            if let fromClips {
-                Button("From your clips", systemImage: "film.stack", action: fromClips)
-                    .identified("video.add.clips")
-            }
-            Button("From Photos", systemImage: "photo.on.rectangle") { choosing = true }
-                .identified("video.add.photos")
-            Button("From Files", systemImage: "folder") { browsing = true }
-                .identified("video.add.files")
-        } label: {
-            if compact {
-                Image(systemName: "plus").frame(width: Metrics.control, height: Metrics.control)
-            } else {
-                Label("Add video", systemImage: "plus").fixedSize().padding(.horizontal, 8)
-            }
-        }
-        .buttonStyle(ControlButtonStyle(tone: .primary))
-        .accessibilityLabel("Add video")
-        .identified("video.addVideo")
-        .photosPicker(isPresented: $choosing, selection: $picked, matching: .videos, photoLibrary: .shared())
-        .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
-            picked = []
-            Task { added(await VideoLibrary.shared.bringIn(items)) }
-        }
-        .fileImporter(isPresented: $browsing, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { Task { added(await VideoLibrary.shared.bringIn(urls)) } }
-        }
-    }
-}
-
 struct VideoEditorView: View {
     /// Opens a still in the photo editor (Home's `openFile`).
     let edit: (URL) -> Void
@@ -1253,6 +1209,7 @@ struct VideoEditorView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { settings = true } label: { Label("Timeline settings", systemImage: "gearshape") }
                     .identified("video.settings")
+                    .tint(Color.fg)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -1266,6 +1223,7 @@ struct VideoEditorView: View {
                     Label("Timeline", systemImage: "ellipsis.circle")
                 }
                 .identified("video.project")
+                    .tint(Color.fg)
             }
         }
         .alert("Name of the timeline", isPresented: $naming) {
@@ -1304,7 +1262,7 @@ struct VideoEditorView: View {
                 .background(Color.ground)
                 .navigationTitle("Not on your server yet")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMissing = false } } }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMissing = false }.tint(Color.fg) } }
             }
             .presentationDetents([.medium, .large])
         }
@@ -1532,7 +1490,7 @@ struct ExportsSheet: View {
             .background(Color.ground)
             .navigationTitle("Exports")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(Color.fg) } }
             .sheet(item: Binding(get: { sharing.map(SharedFile.init) }, set: { sharing = $0?.url })) { file in
                 ShareSheet(url: file.url).presentationDetents([.medium, .large])
             }
@@ -1630,14 +1588,14 @@ struct ClipPicker: View {
         NavigationStack {
             List {
                 if library.footage.isEmpty {
-                    Text(library.scanning ? "Looking for clips…" : "No clips yet: record a take with the camera and develop it in Takes, or bring a video in from Photos or Files.")
+                    Text(library.scanning ? "Looking for clips…" : "No clips yet: develop a take, or bring in a video from Photos or Files.")
                         .font(.footnote).foregroundStyle(Color.fg2)
                 }
                 ForEach(library.footage) { clip in
                     let n = times(clip.key)
                     HStack(spacing: 12) {
                         ClipThumbnail(clip: clip).frame(width: 96)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(clip.name).font(.subheadline).foregroundStyle(Color.fg).lineLimit(1)
                             Text(VideoModel.time(clip.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.fg2)
@@ -1670,7 +1628,7 @@ struct ClipPicker: View {
             .navigationTitle(keys.isEmpty ? "Your clips" : "Your clips · \(keys.count) in the storyline")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(Color.fg) }
             }
             .task { await library.rescan() }
         }

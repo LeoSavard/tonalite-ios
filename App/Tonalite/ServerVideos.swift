@@ -311,7 +311,7 @@ final class ServerClipOpener {
 
 /// Your server's videos: its clips, the latest first, searched by name, folder or camera and filtered by their tags, and
 /// its folders of footage. A tap opens a clip on its preview. The tags are the web's (ClipBrowser.svelte): each value
-/// with its count, the chosen one chosen again to turn it off; typed, a tag's value is offered
+/// with its count, Any first; typed, a tag's value is offered
 /// as a suggestion (the owner's note, 2026-12-16: typing "4K" or "portrait" found nothing, the text search reading
 /// only paths and cameras).
 struct ServerVideoBrowser: View {
@@ -389,14 +389,15 @@ struct ServerVideoBrowser: View {
                             + (scanning ? " so far" : "")
                     } ?? "Clips")
                 } footer: {
-                    Text("A clip opens on a preview your server makes of it, kept on this iPhone while there is room. Its edit is kept on your server.")
+                    Hint("Clips open on a preview; their edits are kept on your server.",
+                         more: "Your server makes the preview, and it is kept on this iPhone while there is room.")
                 }
             }
             .searchable(text: $search, prompt: "Name, folder or camera")
             .searchSuggestions {
                 ForEach(suggestions, id: \.id) { s in
                     Button {
-                        choose(s.tag, s.value)
+                        asked[s.tag] = s.value
                         search = ""
                     } label: {
                         Label("\(s.label): \(s.value)", systemImage: "tag")
@@ -409,7 +410,7 @@ struct ServerVideoBrowser: View {
             .navigationDestination(for: ServerBrowser.Place.self) { place in
                 ServerVideoFolderView(place: place, client: client, opener: opener) { open($0) }
             }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { opener.cancel(); dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { opener.cancel(); dismiss() }.tint(Color.fg) } }
             .alert("Can’t open the clip", isPresented: Binding(get: { opener.failure != nil }, set: { if !$0 { opener.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(opener.failure ?? "") }
@@ -426,7 +427,7 @@ struct ServerVideoBrowser: View {
     /// A row of chips a tag with more than one value (or one chosen), as the web's: the twelve commonest, and the one
     /// chosen wherever it ranks.
     /// The tags in one row of menus, so the clips stay in view: each tag's values with their counts, the chosen one
-    /// ticked and chosen again to turn it off; a chosen tag shows its value on its chip. (The web lays a row of chips
+    /// ticked, Any first; a chosen tag shows its value on its chip. (The web lays a row of chips
     /// out a tag; on a phone the eight rows took the screen.)
     private var tagRows: some View {
         ScrollView(.horizontal) {
@@ -449,8 +450,10 @@ struct ServerVideoBrowser: View {
         let chosen = asked[id]
         if values.count > 1 || chosen != nil {
             Menu {
+                // Any first: the tag off.
+                Button { asked[id] = nil } label: { if chosen == nil { Label("Any", systemImage: "checkmark") } else { Text("Any") } }
                 ForEach(values.prefix(30), id: \.value) { v in
-                    Button { choose(id, v.value) } label: {
+                    Button { asked[id] = v.value } label: {
                         if chosen == v.value {
                             Label("\(v.value) · \(v.count.formatted())", systemImage: "checkmark")
                         } else {
@@ -470,11 +473,6 @@ struct ServerVideoBrowser: View {
             .accessibilityAddTraits(chosen != nil ? .isSelected : [])
             .identified("server.videos.tag.\(id)")
         }
-    }
-
-    /// A tag's value chosen, or, tapped again, turned off (the web's `choose`).
-    private func choose(_ tag: String, _ value: String) {
-        if asked[tag] == value { asked[tag] = nil } else { asked[tag] = value }
     }
 
     /// The tags' values that hold the text typed, as suggestions.

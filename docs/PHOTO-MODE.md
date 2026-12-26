@@ -265,6 +265,10 @@ shown, and a press is the shutter, as the volume buttons are (in video not while
 they are). In photo mode a compensation shows on the picture while there is one, and a tap there takes it back. Settings, Camera
 has it off. The simulator has no such button: **not tried on the phone yet**.
 
+**What a setting does** (`Capture/SettingNotes.swift`; the owner, 2026-12-26) is no longer a paragraph at a menu's foot, in photo or
+in video: chosen, it is said over the picture once the menu is closed, once since the app opened, and goes by itself (4 to 12 s, by
+its length). A menu keeps only what the camera reads now (180° at 30 fps is 1/60 s). The info glyph still says all that is on.
+
 The exposure row has a third chip, at its far end, which says what the shutter takes: **Single**, unlit, until one of
 its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and **Burst**, with a line saying what
 each is. The lit one tapped again is a single photo as before. Lit, the chip reads HDR or Burst.

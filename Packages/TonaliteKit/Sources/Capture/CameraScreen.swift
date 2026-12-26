@@ -363,10 +363,10 @@ public final class CameraModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.routeChanged() }
     }
 
-    /// Records this microphone; the chosen one again, iOS's choice. Between takes.
-    public func chooseMicrophone(_ m: Microphone) {
+    /// Records this microphone; nil, the one iOS chooses. Between takes.
+    public func chooseMicrophone(_ m: Microphone?) {
         guard state == .standby, let sound else { return }
-        let id = chosenMicrophone == m.id ? nil : m.id
+        let id = m?.id
         guard sound.choose(id) else { return }
         chosenMicrophone = id
         UserDefaults.standard.set(id, forKey: SoundMonitor.microphoneKey)
@@ -858,7 +858,7 @@ public struct CameraView: View {
             }
             .overlay(alignment: .topLeading) {
                 if let m = model.mark {
-                    RoundedRectangle(cornerRadius: 4).stroke(Color.pick, lineWidth: m.held ? 3 : 1.5)
+                    RoundedRectangle(cornerRadius: Metrics.badgeRadius).stroke(Color.pick, lineWidth: m.held ? 3 : 1.5)
                         .frame(width: 72, height: 72)
                         .position(m.point)
                         .allowsHitTesting(false)
@@ -888,6 +888,8 @@ public struct CameraView: View {
                 }
                 .padding(8)
             }
+            // What the settings just chosen do, once their menu is closed: over the chip at the foot, and gone by itself.
+            .settingNotes(open: open != nil, now: { CameraNotes.now(model) }, inset: monitorView ? 8 : 44)
             .overlay {
                 switch model.state {
                 case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
@@ -1060,7 +1062,7 @@ public struct CameraView: View {
         .controlButton(pressed: monitorView)
         .accessibilityLabel("Monitor")
         .accessibilityAddTraits(monitorView ? .isSelected : [])
-        .accessibilityHint("The picture in the middle, with the shutter, what clips and a short waveform beside it")
+        .accessibilityHint("The picture in the middle; the shutter, what clips and a short waveform beside it")
         .identified("camera.monitor")
     }
 
@@ -1183,7 +1185,7 @@ public struct CameraView: View {
     /// The waveform, short, for the monitoring view: its lines alone, no labels.
     private var shortWaveform: some View {
         WaveView(model: model)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.badgeRadius))
             .accessibilityLabel(model.monitoring ? "Waveform, in stops under the sensor's clip" : "Waveform")
     }
 
@@ -1310,9 +1312,12 @@ public struct CameraView: View {
                     Text(model.headphones ?? "none connected").font(.caption).foregroundStyle(Color.muted)
                 }
                 toolRow("Sound") {
+                    // Automatic says which it is: the one plugged in, else the phone's.
+                    let automatic = model.chosenMicrophone == nil
+                    choice("Automatic" + (automatic ? model.microphone.map { ": " + $0.name } ?? "" : ""), automatic) { model.chooseMicrophone(nil) }
+                        .identified("camera.microphone.automatic")
                     ForEach(model.microphones) { m in
-                        // Lit: the one recorded now.
-                        choice(m.name, model.microphone?.id == m.id) { model.chooseMicrophone(m) }
+                        choice(m.name, model.chosenMicrophone == m.id) { model.chooseMicrophone(m) }
                             .identified("camera.microphone.\(m.builtIn ? "phone" : "external")")
                     }
                 }
@@ -1328,11 +1333,6 @@ public struct CameraView: View {
             toolRow("Details") {
                 choice("The recorder's", details) { details.toggle() }
             }
-            Text(model.monitoring
-                 ? "Zebras: stripes where the sensor clips, thin ones within half a stop of it. False colour: red clipped, yellow within half a stop, pink a stop over grey, green middle grey, blue 3 to 5 stops under it, purple the noise. The waveform: stops under the clip, middle grey in green. Final: the screen's approximation of a finished picture; the recording keeps the sensor's."
-                 : model.previewMode == .developed ? "Recording developed: the waveform of what is recorded."
-                 : "The camera's own picture: our picture has the waveform, zebras and false colour, judged by the sensor.")
-                .font(.caption).foregroundStyle(Color.muted)
         }
         .padding(12)
         .background(Color.panel.opacity(0.94), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
@@ -1434,7 +1434,7 @@ public struct CameraView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.photoRadius))
             .opacity(0.9)
             .allowsHitTesting(false)
             .accessibilityLabel(model.monitoring ? "Waveform, in stops under the sensor's clip" : "Waveform")
