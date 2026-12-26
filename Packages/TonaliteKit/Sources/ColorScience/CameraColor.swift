@@ -134,3 +134,27 @@ public struct CameraColor: Codable, Sendable, Equatable {
         return Matrix3(diagonal: SIMD3(repeating: gain)) * r.camToRec2020 * Matrix3(diagonal: r.mul)
     }
 }
+
+extension CameraColor {
+    /// The global white balance as the server renders it, for a working image this camera made (`proxyMatrix`: the
+    /// as-shot white's multipliers and matrix): the 3×3 that takes that image, developed at `asShot`, to the one the
+    /// server develops at `target`. The server resolves everything at the target white (`pack_with`: `wb_mul` and
+    /// `cam_to_work` both from `camera::resolve` at the edit's white) and the shader multiplies camera RGB by `mul`
+    /// (`wb.wgsl`), then by the matrix (`develop.wgsl`), in single precision; the phone has the working image, not the
+    /// camera RGB, so it composes `resolved(target).camToRec2020 · diag(mul(target))` with the inverse of the same at
+    /// `asShot`, in double precision, and the kernel applies the one matrix in single precision. The difference is
+    /// rounding, below half precision; the develop vectors' `balance` group measures it (docs/TESTING.md, "The whole
+    /// develop"). The baseline exposure cancels: it scales the working image and the server's exposure alike. The
+    /// identity when `target` is `asShot`.
+    ///
+    /// For a file whose camera the phone doesn't have (a Core Image decode, a developed file), the working image is
+    /// re-adapted instead (`ChromaticAdaptation.rebalance`): the same matrix for a camera whose RGB is the working
+    /// space's, a model of its own otherwise.
+    public func rebalance(from asShot: Chromaticity, to target: Chromaticity) -> Matrix3 {
+        let shot = resolved(white: asShot)
+        let chosen = resolved(white: target)
+        let fromCamera = shot.camToRec2020 * Matrix3(diagonal: shot.mul)
+        let toWork = chosen.camToRec2020 * Matrix3(diagonal: chosen.mul)
+        return toWork * fromCamera.inverse
+    }
+}

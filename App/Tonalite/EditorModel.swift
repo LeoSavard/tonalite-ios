@@ -1658,6 +1658,7 @@ final class EditorModel {
         loupeRenderer?.isRAW = isRAW
         loupeRenderer?.asShot = asShot
         loupeRenderer?.sensor = renderer?.sensor
+        loupeRenderer?.balance = renderer?.balance
         loupeRenderer?.recipe = recipe
         loupeSource = source
         refreshLoupe()
@@ -2527,6 +2528,7 @@ final class EditorModel {
     ) {
         renderer?.asShot = decoded.asShot
         renderer?.sensor = decoded.camera
+        renderer?.balance = decoded.balance
         knowsPhotosites = decoded.isRAW && decoded.camera != nil
         renderer?.isRAW = decoded.isRAW
         viewport = .fit
