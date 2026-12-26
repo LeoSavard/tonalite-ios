@@ -346,6 +346,10 @@ is picked by the same model (`DevelopParameters.white(neutralising:asShot:camera
 reference vectors hold `Develop.apply` to the server's pass over 528 colours and 62 edits, each read through the
 phone's translation (docs/TESTING.md, "The whole develop"); their first run found a developed file's negative and a
 layer's mixer rendered apart, fixed there.
+The eyedropper (`Develop/WhitePick.swift`; the owner, 2026-12-26) is the web's: a tap on something grey, about nine points
+of the screen of the photo as decoded averaged there, what the sensor clipped left out (`DecodedImage.clipped`), and the
+temperature and tint that make it grey by the model that renders them; on a film negative, once inverted. Its button is on
+the sheet's title line, and what to tap, or why a spot gave nothing, is said over the photo.
 
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.

@@ -305,6 +305,45 @@ final class OwnerNotes: XCTestCase {
         XCTAssertTrue(grain.exists, "grain stays, in colour too")
     }
 
+    /// "Can you implement the white balance eyedropper in the app?" (2026-12-26): Pick a grey, a tap on the photo, and the
+    /// temperature and tint are that spot's; one undo step, and the eyedropper is put away. Its chip again puts it away unused.
+    @MainActor
+    func testWhiteBalanceEyedropper() throws {
+        for raw in [true, false] {
+            let app = try open(raw: raw)
+            show("colour", in: app)
+            let tab = app.buttons["tab.whiteBalance"]
+            if tab.waitForExistence(timeout: 3), !tab.isSelected { tab.tap() }
+            let pick = app.buttons["whiteBalance.pick"], undo = app.buttons["Undo"]
+            let temperature = app.descendants(matching: .any)["slider.Temperature"], tint = app.descendants(matching: .any)["slider.Tint"]
+            XCTAssertTrue(pick.waitForExistence(timeout: 5), "no eyedropper under White balance")
+            XCTAssertTrue(temperature.waitForExistence(timeout: 5) && tint.exists, "no Temperature or Tint")
+            func white() -> String { "\(temperature.value ?? ""), \(tint.value ?? "")" }
+            let before = white()
+            // Armed and put away: nothing changes, and a tap on the photo is a tap on the photo.
+            pick.tap()
+            XCTAssertTrue(pick.isSelected, "a tap on it does not take the eyedropper up")
+            shot("the eyedropper waiting\(raw ? ", a RAW" : "")")
+            pick.tap()
+            XCTAssertFalse(pick.isSelected, "a second tap does not put it away")
+            app.otherElements["photo"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.6)).tap()
+            XCTAssertEqual(white(), before, "put away, it picked")
+            // Taken up again, and a spot tapped: another one while a spot is clipped or black.
+            pick.tap()
+            for (x, y) in [(0.4, 0.6), (0.6, 0.45), (0.5, 0.7), (0.3, 0.4)] where pick.isSelected {
+                app.otherElements["photo"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+            }
+            XCTAssertFalse(pick.isSelected, "no spot of four gave a white: \(app.staticTexts["whiteBalance.trouble"].label)")
+            XCTAssertNotEqual(white(), before, "a pick changed nothing")
+            shot("a grey picked\(raw ? ", a RAW" : "")")
+            undo.tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertEqual(white(), before, "one Undo does not take the pick back")
+            app.terminate()
+        }
+    }
+
     /// "History still stacked bottom to top rather than branching like a tree": a version edited again branches.
     @MainActor
     func testHistoryBranches() throws {

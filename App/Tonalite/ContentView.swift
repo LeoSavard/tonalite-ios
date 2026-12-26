@@ -359,6 +359,7 @@ struct ContentView: View {
             if editing && !clean && model.split { SplitLine(model: model) }
             if editing && !clean && model.holding { holdingLabel }
             if editing && !clean { zoomReadout }
+            if editing && !clean && model.pickingWhite { WhitePickHint(model: model) }
             // An edit needing what the phone lacks isn't shown: what is missing, and how to go on.
             if editing && !model.incomplete.isEmpty { IncompleteEdit(model: model) }
         }
@@ -631,7 +632,14 @@ struct ToolSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             if !side { handle }
             VStack(alignment: .leading, spacing: 4) {
-                Text(tool.group.label).font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+                HStack(spacing: 12) {
+                    Text(tool.group.label).font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+                    if AppSettings.shared.hand == .right { Spacer(minLength: 0) }
+                    if tool == .whiteBalance {
+                        // Taller than the line it is on, and taking no more of it: the tabs stay where they are.
+                        WhitePickButton(model: model).padding(.vertical, -8)
+                    }
+                }
                 if tool.group.tools.count > 1 { tabs }
             }
             .padding(.horizontal, 16)

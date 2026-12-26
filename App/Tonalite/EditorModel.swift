@@ -1206,6 +1206,37 @@ final class EditorModel {
         commit()
     }
 
+    // MARK: The white balance eyedropper (the web's `pickWhite`; Develop's WhitePick)
+
+    /// The eyedropper is waiting for a tap on something grey in the photo.
+    var pickingWhite = false { didSet { whiteTrouble = nil } }
+    /// Why the last tap set nothing: said where the hint is, the eyedropper still waiting for a better spot.
+    private(set) var whiteTrouble: String?
+    /// Where the photo's sensor clipped, at the decoded picture's size (`DecodedImage.clipped`).
+    @ObservationIgnored private var clippedPixels: ClipMask?
+
+    /// The photo's colour around `point` (0…1 of the picture as decoded) made grey by the temperature and the tint: one
+    /// change, one undo step, and the eyedropper is put away. `pixelsPerPoint`: the photo's pixels under a point of the screen.
+    func pickWhite(at point: CGPoint, pixelsPerPoint: Double) {
+        guard (0...1).contains(point.x), (0...1).contains(point.y), let renderer, let image = renderer.image else { return }
+        let (w, h) = (image.width, image.height)
+        let (x, y) = WhitePick.patch(at: SIMD2(point.x, point.y), width: w, height: h, pixelsPerPoint: pixelsPerPoint)
+        guard let patch = renderer.sourcePatch(x: x, y: y) else { return }
+        let mask = clippedPixels.flatMap { $0.width == w && $0.height == h ? $0 : nil }
+        let seen = patch.enumerated().filter { i, c in
+            if let mask, mask.contains(x: x.lowerBound + i % x.count, y: y.lowerBound + i / x.count) { return false }
+            return !isDeveloped || !WhitePick.isAtWhite(c)
+        }.map(\.element)
+        switch WhitePick.outcome(seen, negative: recipe.negative, asShot: renderer.asShot, camera: renderer.balance) {
+        case .white(let white):
+            pickingWhite = false
+            recipe.whiteBalance = white
+            commit()
+        case .clipped: whiteTrouble = "That spot is clipped. Tap a grey that isn’t."
+        case .dark: whiteTrouble = "Too dark there. Tap a grey with some light in it."
+        }
+    }
+
     // MARK: A film negative (the web's film module: `setNegative`, `pickBase`)
 
     /// The film-base eyedropper is waiting for a tap on the photo.
@@ -1795,6 +1826,7 @@ final class EditorModel {
                 try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
             }).value, !Task.isCancelled, url == sourceURL else { return }
             renderer?.image = decoded.texture
+            clippedPixels = decoded.clipped
             refreshLoupe()
         }
     }
@@ -2530,6 +2562,8 @@ final class EditorModel {
         renderer?.asShot = decoded.asShot
         renderer?.sensor = decoded.camera
         renderer?.balance = decoded.balance
+        clippedPixels = decoded.clipped
+        pickingWhite = false
         knowsPhotosites = decoded.isRAW && decoded.camera != nil
         renderer?.isRAW = decoded.isRAW
         viewport = .fit

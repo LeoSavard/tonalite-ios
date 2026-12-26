@@ -60,7 +60,10 @@ struct PhotoGestures: View {
                     guard Date().timeIntervalSince(heldUntil) > 0.3, let image = model.shownSize,
                           let at = model.viewport.imagePoint(v.location, image: image, in: g.size) else { return }
                     // With a retouch tool armed, a tap adds a spot there (the web's `addSpot`); else it moves the loupe.
-                    if model.pickingBase {
+                    if model.pickingWhite {
+                        let shown = model.viewport.placement(of: image, in: g.size).rect.width
+                        model.pickWhite(at: model.picturePoint(at, clamped: false), pixelsPerPoint: shown > 0 ? image.width / shown : 1)
+                    } else if model.pickingBase {
                         model.pickBase(at: model.picturePoint(at))
                     } else if model.pickingFocus {
                         model.pickFocus(at: model.picturePoint(at))
