@@ -297,25 +297,37 @@ final class Crawler {
         step("Merge photos") {
             defer { goBack() }
             guard tap("open.merge", at: "Merge photos") else { return }
-            guard app.buttons["merge.go"].waitForExistence(timeout: 5) else {
+            guard app.buttons["merge.photos"].waitForExistence(timeout: 5) else {
                 return problem("Merge photos", "content", "the sheet did not open")
             }
             look("Merge photos")
-            if app.buttons["merge.go"].isEnabled { problem("Merge photos", "state", "Merge is on with no photos chosen") }
+            let kinds = app.segmentedControls["merge.kind"]
+            // Merge may be under what the screen shows (a panorama has more options than fit, since 2026-12-24), and a list's
+            // rows are not there until scrolled to: looked for, then back up to the choice of kind.
+            @MainActor func mergeIsOff(_ kind: String) {
+                let go = app.buttons["merge.go"]
+                for _ in 0..<4 where !go.exists { app.swipeUp(velocity: .slow) }
+                if !go.exists { problem("Merge photos", "content", "no Merge button (\(kind))") } else if go.isEnabled {
+                    problem("Merge photos", "state", "Merge is on with no photos chosen (\(kind))")
+                }
+                // Under the title's bar it counts as hittable, and the bar takes the tap.
+                let bar = app.buttons["Close"].frame.maxY
+                for _ in 0..<4 where !(kinds.exists && kinds.frame.minY > bar) { app.swipeDown(velocity: .slow) }
+            }
             for id in ["merge.photos", "merge.files"] where !app.buttons[id].exists {
                 problem("Merge photos", "content", "\(id) is missing")
             }
             if !app.switches["merge.ignoreRotation"].exists || !app.switches["merge.smoothTones"].exists {
                 problem("Merge photos", "content", "the options are missing")
             }
+            mergeIsOff("Panorama")
             // The kinds: a panorama's options for a panorama alone.
-            let kinds = app.segmentedControls["merge.kind"]
             if !kinds.exists { problem("Merge photos", "content", "the choice of kind is missing") }
             for kind in ["HDR", "Focus stack"] where kinds.buttons[kind].exists {
                 kinds.buttons[kind].tap()
                 look("Merge photos, \(kind)")
                 if app.switches["merge.ignoreRotation"].exists { problem("Merge photos", "state", "\(kind) shows the panorama's options") }
-                if app.buttons["merge.go"].isEnabled { problem("Merge photos", "state", "Merge is on with no photos chosen (\(kind))") }
+                mergeIsOff(kind)
             }
             if kinds.buttons["Panorama"].exists { kinds.buttons["Panorama"].tap() }
             if !app.switches["merge.ignoreRotation"].waitForExistence(timeout: 2) {
