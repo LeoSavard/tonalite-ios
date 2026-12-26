@@ -269,8 +269,8 @@ public final class ImageDecoder: @unchecked Sendable {
     /// Tonalité's baseline exposure for a RAW that states none it reads (tonality-editor, crates/color/src/params.rs,
     /// `BASELINE_EV`): where a correctly exposed capture puts middle grey, measured against 196 cameras' own JPEGs.
     /// One number for every camera, as the server applies it; Core Image's own table differs by camera (Canon EOS
-    /// 5D Mark IV 0.6, Sony α7 III 0.35, Fujifilm X-T3 0.12).
-    public static let standInBaselineEV = 1.15
+    /// 5D Mark IV 0.6, Sony α7 III 0.35, Fujifilm X-T3 0.12). `CameraColor`'s number, which the contract holds.
+    public static let standInBaselineEV = CameraColor.standInBaselineEV
 
     /// The stops the decode brightens a RAW's values by: the BaselineExposure it states when it is a linear DNG the
     /// server decodes itself (ProRAW, a merge) or a photo of Tonalité's own camera, which opens as its preview showed it;

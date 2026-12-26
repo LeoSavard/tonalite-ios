@@ -114,7 +114,8 @@ let package = Package(
         .testTarget(name: "MasksTests", dependencies: ["Masks", "Develop", "ColorScience"]),
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
-        .testTarget(name: "ServerTests", dependencies: ["Server", "RawDecode"]),
+        // ColorScience and Develop: the pipeline's contract reads the constants of every stage (PipelineContractTests).
+        .testTarget(name: "ServerTests", dependencies: ["Server", "RawDecode", "ColorScience", "Develop"]),
         .testTarget(name: "StillTests", dependencies: ["Still", "RawDecode"]),
         .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still", "RawIngest", "MetalKernels"], resources: [.copy("Fixtures")],
                     swiftSettings: optimised),

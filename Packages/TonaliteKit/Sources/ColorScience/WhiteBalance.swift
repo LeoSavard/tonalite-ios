@@ -50,6 +50,18 @@ public struct WhiteBalance: Sendable, Hashable, Codable {
     public static let tintRange = -150.0...150.0
     public static let tintScale = 3000.0
 
+    // The locus and its inverse, named as the server's `cct.rs` names them and held to it by PipelineContractTests
+    // (`whiteBalance`).
+    /// Krystek's coefficients: u = (a₀ + a₁T + a₂T²) / (1 + a₃T + a₄T²), written [a₀, a₁, a₂, 1, a₃, a₄]; the same for v.
+    public static let planckianU = [0.860117757, 1.54118254e-4, 1.28641212e-7, 1.0, 8.42420235e-4, 7.08145163e-7]
+    public static let planckianV = [0.317398726, 4.22806245e-5, 4.20481691e-8, 1.0, -2.89741816e-5, 1.61456053e-7]
+    /// The locus's normal is taken between these factors of the temperature.
+    public static let normalFactors = (0.999, 1.001)
+    /// The inverse's coarse scan in mired: from, to, step.
+    public static let inverseScan = (from: 20.0, to: 1000.0, step: 5.0)
+    /// The golden-section refinement's iterations.
+    public static let goldenIterations = 60
+
     public init(temperature: Double, tint: Double) {
         self.temperature = temperature
         self.tint = tint
@@ -72,16 +84,17 @@ public struct WhiteBalance: Sendable, Hashable, Codable {
             let p = Self.locus(1e6 / mired)
             return hypot(target.u - p.u, target.v - p.v)
         }
-        var best = 20.0, bestDistance = Double.greatestFiniteMagnitude
-        var m = 20.0
-        while m <= 1000 {
+        let scan = Self.inverseScan
+        var best = scan.from, bestDistance = Double.greatestFiniteMagnitude
+        var m = scan.from
+        while m <= scan.to {
             let d = distance(m)
             if d < bestDistance { bestDistance = d; best = m }
-            m += 5
+            m += scan.step
         }
-        var lo = max(best - 5, 20), hi = min(best + 5, 1000)
+        var lo = max(best - scan.step, scan.from), hi = min(best + scan.step, scan.to)
         let g = (5.0.squareRoot() - 1) / 2
-        for _ in 0..<60 {
+        for _ in 0..<Self.goldenIterations {
             let a = hi - g * (hi - lo), b = lo + g * (hi - lo)
             if distance(a) < distance(b) { hi = b } else { lo = a }
         }
@@ -96,14 +109,15 @@ public struct WhiteBalance: Sendable, Hashable, Codable {
 
     static func locus(_ t: Double) -> UV {
         let t2 = t * t
-        let u = (0.860117757 + 1.54118254e-4 * t + 1.28641212e-7 * t2) / (1 + 8.42420235e-4 * t + 7.08145163e-7 * t2)
-        let v = (0.317398726 + 4.22806245e-5 * t + 4.20481691e-8 * t2) / (1 - 2.89741816e-5 * t + 1.61456053e-7 * t2)
+        let a = planckianU, b = planckianV
+        let u = (a[0] + a[1] * t + a[2] * t2) / (a[3] + a[4] * t + a[5] * t2)
+        let v = (b[0] + b[1] * t + b[2] * t2) / (b[3] + b[4] * t + b[5] * t2)
         return UV(u: u, v: v)
     }
 
     /// The unit normal of the locus at `t` in (u, v), toward green (increasing v).
     static func normal(_ t: Double) -> UV {
-        let a = locus(t * 0.999), b = locus(t * 1.001)
+        let a = locus(t * normalFactors.0), b = locus(t * normalFactors.1)
         let du = b.u - a.u, dv = b.v - a.v
         let length = hypot(du, dv)
         let n = UV(u: -dv / length, v: du / length)

@@ -83,7 +83,7 @@ public enum Ingest {
         /// The normalised level a sample counts as clipped from.
         public var clip: Float
         /// Highlight desaturation, as the server sets it.
-        public var desat: Float = 0.3
+        public var desat: Float = IngestConstants.desaturation
         public var sensor: Int
         /// 6 × 6 colour indices from the cropped mosaic's first sensel, row-major.
         public var pattern: [UInt8]
