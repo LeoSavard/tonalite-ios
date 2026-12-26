@@ -244,7 +244,11 @@ channel as `max(c.r, max(c.g, c.b))`, `all(rgb < white)` for the three compariso
 `hilite_fill`, `desat²` inside the reduce's loop — the same values on the kept vectors to the digit but one proxy's
 last bit (PEER.md P-81 has the before-and-after). `Levels.swift`, `Mosaic.swift`, `Ingest.swift` and `Picture.swift` were read
 against `levels.rs`, `raw/src/lib.rs` and `engine/src/ingest.rs` the same day and already matched, `reducedSize` in
-double precision as the server's `downsample` is. Three differences are kept, each on purpose:
+double precision as the server's `downsample` is. `Picture.resampled`, the proxy's last bilinear pass, is the server's
+`resample.wgsl` and `RgbaF32::resampled` since the server wrote that pass out in plain arithmetic (its S-71, PR #78,
+`INGEST_GENERATION` 9): the floor and fraction in integers, `a + (b − a)·t` per axis in that order, in place of an
+emulated sampler's 1/256 weights (P-84; the kept ingest vectors made again at d3afd67, the Bayer proxy the CPU's to
+the bit). Three differences are kept, each on purpose:
 
 - **Degenerate white points.** `CameraColor.neutral` and `asShot` return D65 where the server's `neutral_xy` and
   `as_shot_xy` have no guard and return NaN: a neutral with a zero, a NaN or an infinity, or a zero multiplier. Only a
