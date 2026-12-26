@@ -1,12 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Draws the developed texture, already in the screen's linear space (the develop ends there), onto the display
-// texture: fitted, with a gain.
+// Draws a texture onto the display texture: fitted, with a gain, through the matrix its colour asks for
+// (`PresentSource`): the identity for the develop's output, which is in the screen's linear space already (the develop
+// ends there), Rec. 2020 → the screen's for an undeveloped picture (the camera's rendering).
+
+import ColorScience
+import Develop
+
+/// What Present is given, and the matrix it draws it through. The develop ends in the display's space
+/// (`DevelopParameters.display`), so its output needs none; a picture that never went through the develop is linear
+/// Rec. 2020 (`ImageDecoder.cameraTexture`, shown beside the edit as the camera rendered it) and is taken to the
+/// screen's space with the server's constant for it (`DisplayMatrices`, PR numerics-canonical). Before
+/// output-display Present always converted from Rec. 2020; with the develop ending in display space the camera's
+/// rendering was, for a while, shown as if its Rec. 2020 were P3: skin and sky about ΔE 5 off, foliage 2, greys 0.
+public enum PresentSource: Sendable, Equatable {
+    /// The develop's output: in the display's linear space already.
+    case developed
+    /// An undeveloped linear Rec. 2020 texture, shown on a screen of `display`'s space (Display P3, the screen's, by
+    /// default: what the develop ends in on screen).
+    case rec2020(display: DevelopPack.Display = .displayP3)
+
+    /// The matrix Present multiplies the source by.
+    public var toDisplay: Matrix3 {
+        switch self {
+        case .developed: .identity
+        case .rec2020(let display): display.fromRec2020
+        }
+    }
+}
 
 #if canImport(Metal)
-import ColorScience
 import CoreGraphics
-import Develop
 import Metal
 
 public final class PresentKernel {
@@ -60,7 +84,8 @@ public final class PresentKernel {
             width: size.width, height: size.height)
     }
 
-    /// Encodes the draw. `placement` is where the output goes, in destination pixels; `geometry` takes the output
+    /// Encodes the draw. `space` says what `source` holds (the develop's output, or an undeveloped Rec. 2020 picture)
+    /// and so what it is drawn through; `placement` is where the output goes, in destination pixels; `geometry` takes the output
     /// (0…1) to the source's uv (the crop's map, `Geometry.Frame.toPicture`; the identity shows the whole source), or,
     /// with a `pane`, to the pane's, which goes on from there (`Pane.Map`);
     /// `stops` is an exposure gain; `columns`, the destination's columns written (all by default); `focus`, the focus
@@ -68,16 +93,16 @@ public final class PresentKernel {
     /// peaking colour is drawn, unless a clipping mark is; `transparent`, the source's alpha is its opacity (the channels'
     /// tool with no fill) and a board shows through it: any other source's alpha says nothing, and is not read.
     public func encode(
-        into commands: MTLCommandBuffer, source: MTLTexture, destination: MTLTexture, placement: CGRect,
-        geometry: Matrix3 = .identity, pane: Pane.Map? = nil, stops: Float = 0,
+        into commands: MTLCommandBuffer, source: MTLTexture, space: PresentSource, destination: MTLTexture,
+        placement: CGRect, geometry: Matrix3 = .identity, pane: Pane.Map? = nil, stops: Float = 0,
         background: SIMD3<Float> = SIMD3(0.02, 0.02, 0.02), clip: Clipping = Clipping(), nearest: Bool = false,
         columns: Range<Float>? = nil, mask: ShownMask? = nil, focus: MTLTexture? = nil,
         transparent: Bool = false
     ) {
         guard let encoder = commands.makeComputeCommandEncoder() else { return }
-        // The develop ends in the screen's space (Display P3; `DevelopParameters.display`), so nothing is converted
-        // here: the kernel's matrix is the identity.
-        var matrix = Matrix3.identity.metalFloat3x3
+        // The identity for the develop's output (it ends in the screen's space, `DevelopParameters.display`); Rec. 2020
+        // to the screen's for a picture that never went through it.
+        var matrix = space.toDisplay.metalFloat3x3
         var map = geometry.metalFloat3x3
         var through = Pane.Map.metal(pane)
         var params = PresentParams(

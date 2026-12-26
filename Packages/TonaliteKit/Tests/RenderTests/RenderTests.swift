@@ -49,7 +49,21 @@ struct RenderTests {
         try run(EvidenceCatalog.present) { rgb in
             try Self.throughTextures(gpu, rgb) { commands, source, destination in
                 kernel.encode(
-                    into: commands, source: source, destination: destination,
+                    into: commands, source: source, space: .developed, destination: destination,
+                    placement: CGRect(x: 0, y: 0, width: source.width, height: 1),
+                    stops: Float(EvidenceCatalog.presentStops))
+            }
+        }
+    }
+
+    @Test("The display kernel takes an undeveloped Rec. 2020 picture (the camera's rendering) to the screen's space")
+    func presentUndeveloped() throws {
+        let gpu = try GPU()
+        let kernel = try PresentKernel(gpu: gpu)
+        try run(EvidenceCatalog.presentRec2020) { rgb in
+            try Self.throughTextures(gpu, rgb) { commands, source, destination in
+                kernel.encode(
+                    into: commands, source: source, space: .rec2020(display: .displayP3), destination: destination,
                     placement: CGRect(x: 0, y: 0, width: source.width, height: 1),
                     stops: Float(EvidenceCatalog.presentStops))
             }

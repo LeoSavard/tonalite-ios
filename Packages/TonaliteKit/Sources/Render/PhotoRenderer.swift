@@ -473,13 +473,16 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 develop(split.recipe, from: otherSource, into: other, headroom: headroom, lensed: true, commands: commands)
                 let line = Float((Double(target.width) * min(max(split.at, 0), 1)).rounded())
                 present.encode(
-                    into: commands, source: other, destination: target, placement: placement, geometry: map, pane: pane,
+                    into: commands, source: other, space: .developed, destination: target, placement: placement, geometry: map, pane: pane,
                     background: background, clip: clip, nearest: pixelated, columns: 0..<line, focus: peaking,
                     transparent: split.recipe.channels?.isTransparent == true)
                 columns = line..<Float(target.width)
             }
+            // The camera's rendering (`develops` off: `image` itself, `ImageDecoder.cameraTexture`, linear Rec. 2020) is
+            // taken to the screen's space here; the develop's output is there already.
             present.encode(
-                into: commands, source: developed, destination: target, placement: placement, geometry: map, pane: pane,
+                into: commands, source: developed, space: develops ? .developed : .rec2020(), destination: target,
+                placement: placement, geometry: map, pane: pane,
                 background: background, clip: clip, nearest: pixelated, columns: columns,
                 mask: develops ? maskShown(headroom: headroom, size: SIMD2(developed.width, developed.height), commands: commands) : nil,
                 focus: peaking.map { focusThroughLens($0, for: recipe, commands: commands) },
@@ -491,7 +494,7 @@ public final class PhotoRenderer: NSObject, MTKViewDelegate {
                 }
             }
         } else {
-            present.encode(into: commands, source: blank, destination: target, placement: .zero, background: background)
+            present.encode(into: commands, source: blank, space: .developed, destination: target, placement: .zero, background: background)
         }
         commands.present(drawable)
         commands.commit()

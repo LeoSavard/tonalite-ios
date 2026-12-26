@@ -95,6 +95,16 @@ public enum EvidenceCatalog {
         outputSpace: .displayP3,
         maxMeanDeltaE: 0.001, maxP99DeltaE: 0.005)
 
+    /// The same kernel told its source never went through the develop (the camera's rendering, linear Rec. 2020,
+    /// `PresentSource.rec2020`): each output pixel is the input taken to Display P3 by the server's constant
+    /// (`DisplayMatrices.rec2020ToP3`) and multiplied by 2^0.5.
+    public static let presentRec2020 = EvidenceCase(
+        name: "present.rec2020-to-p3-half-stop",
+        count: 4096, seed: 0x9E5E_17ED, inputScale: 1.5,
+        reference: { DisplayMatrices.rec2020ToP3 * $0 * Foundation.pow(2, presentStops) },
+        outputSpace: .displayP3,
+        maxMeanDeltaE: 0.001, maxP99DeltaE: 0.005)
+
     /// The decoder (Decode.ImageDecoder) reading an 8-bit sRGB PNG of the inputs: linear Rec. 2020 out. The PNG holds
     /// each input rounded to 8 bits; the reference rounds the same way, then applies the sRGB curve and primaries.
     public static let decodeSRGB = EvidenceCase(
@@ -1579,7 +1589,7 @@ public enum EvidenceCatalog {
 
     public static let all: [EvidenceCase] = [
         ingestBayer, ingestShifted,
-        rec2020ToDisplayP3, present, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
+        rec2020ToDisplayP3, present, presentRec2020, decodeSRGB, develop, developHDR, developFile, developMixerAfter, developRegion, developRegionWide,
         skyEdge, skyEdgeWide, developFilm, developMono, developMonoDeveloped, developStock, developStockMask, developAdjacency,
         developAdjacencyWide, developHalation, developHalationWide, developFilmGrain,
         developProfile, developProfileValues, developProfileNegative, developProfilePresence,
