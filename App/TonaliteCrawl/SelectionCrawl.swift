@@ -30,6 +30,11 @@ final class SelectionCrawl: XCTestCase {
         tile.tap()
         let paste = app.buttons["selection.paste"]
         XCTAssertTrue(paste.waitForExistence(timeout: 5), "the selection bar has no Paste look")
+        XCTAssertTrue(tile.isSelected, "the photo tapped isn't chosen")
+        let chosen = XCTAttachment(screenshot: app.screenshot())
+        chosen.name = "A photo chosen in Recent"
+        chosen.lifetime = .keepAlways
+        add(chosen)
         guard paste.isEnabled else { throw XCTSkip("no look copied: LookToolsCrawl copies one") }
         paste.tap()
         let result = app.staticTexts["selection.result"]
