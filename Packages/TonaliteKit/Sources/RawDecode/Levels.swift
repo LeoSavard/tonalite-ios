@@ -15,6 +15,8 @@ public struct TopOfRange: Sendable {
     public static let floor: Float = 0.5
     static let share: Float = 0.0005
     static let relief: Float = 8.0
+    /// Where a channel is taken to saturate when its histogram shows no spike: a fraction of the declared maximum.
+    static let declared: Float = 0.995
 
     var counts = [UInt32](repeating: 0, count: TopOfRange.bins)
     var counted: UInt64 = 0
@@ -42,7 +44,7 @@ public struct TopOfRange: Sendable {
 
     /// Where this channel saturates, as a fraction of the declared maximum above black.
     public var threshold: Float {
-        let declaredLevel: Float = 0.995
+        let declaredLevel = Self.declared
         if counted == 0 { return declaredLevel }
         let floorCount = max(Float(counted) * Self.share, 2.0)
         guard let top = (0..<Self.bins).reversed().first(where: { Float(counts[$0]) >= floorCount }) else { return declaredLevel }
@@ -60,12 +62,16 @@ public struct TopOfRange: Sendable {
 public enum Levels {
     /// A spike below this is a channel saturating short of the declared maximum.
     static let shortOfDeclared: Float = 0.99
+    /// The clip level is this share of the brightest sample seen (or of a channel's own ceiling when it saturates
+    /// short of declared), never above `clipCap`.
+    static let clipOfObserved: Float = 0.98
+    static let clipCap: Float = 0.985
 
     /// The clip level from the brightest sample anywhere (a fraction of declared above black) and each colour's
     /// threshold: 98 % of where the frame saturates, lowered to a channel that saturates short of the others.
     public static func ingestClip(whiteObserved: Float, thresholds: [Float]) -> Float {
-        var clip: Float = whiteObserved > 0.5 ? min(whiteObserved * 0.98, 0.985) : 0.985
-        for t in thresholds where t < shortOfDeclared { clip = min(clip, 0.98 * t) }
+        var clip: Float = whiteObserved > 0.5 ? min(whiteObserved * clipOfObserved, clipCap) : clipCap
+        for t in thresholds where t < shortOfDeclared { clip = min(clip, clipOfObserved * t) }
         return clip
     }
 
