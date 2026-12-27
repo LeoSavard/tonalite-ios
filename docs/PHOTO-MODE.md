@@ -281,6 +281,15 @@ settings' grid keeps its place in the layout, unseen, and a waveform and what th
 white) are drawn in its very frame: the picture, the level, the record button and the rest cannot move. It has a waveform whatever
 Tools says, and a tap on it opens Tools. Until then it was a layout of its own, the picture smaller and the buttons across from it.
 
+**Control Centre over the camera** (`Capture/Settling.swift`; the owner, 2026-12-27: "there's a flash of exposure being read by the
+waveform and an increase in sound displayed by the meter, but it seems to be an internal reading"). iOS takes the camera and the
+microphone as Control Centre comes down, and gives them back 0.2 to 0.4 s later, as it goes: the camera at its own exposure (ISO
+2414 to 5180 at 1/60 s on the owner's phone, where 640 at 1/120 s was held), the microphone from nothing. In video, what was held is
+set again on the first frame back, and the frames until the camera says they have it (0.6 s at most) are neither shown nor
+recorded; the level shows nothing for a second, nor the peak its start left. In photo mode a shutter, an ISO, a focus or a
+compensation set by hand is set again too: they were lost, and the next photo was the camera's own exposure under the hand's
+numbers. The session's diary says when each was `restored`, and from which frame it was `settledFrom`.
+
 **The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
 top, near at the foot with the nearest the lens goes. It leaves after 4 s; moved, the focus is by hand until Auto or another tap.
 In video another tap only moves where the camera exposes, as before, while the focus is by hand.
