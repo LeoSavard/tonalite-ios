@@ -135,8 +135,6 @@ extension ServerTimeline {
         return .object(top)
     }
 
-    /// The fields of an item and a sound the phone writes, or leaves out to say "none": never taken from the server's
-    /// last copy.
     /// A piece's grade as it goes back to the server that holds it as `tree`: as it was, to the letter, where it draws the same
     /// (the server counts one written at another process version as changed: its S-73); else the phone's written over it, so
     /// that what the phone doesn't know of it stays.
@@ -148,6 +146,8 @@ extension ServerTimeline {
         return ServerEdit(grade, over: was).tree
     }
 
+    /// The fields of an item, a sound and an overlay the phone writes, or leaves out to say "none": never taken from the
+    /// server's last copy.
     static let itemFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform",
                                           "speed", "fade_in", "fade_out", "gain_db", "muted"]
     static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from", "speed", "fade_in", "fade_out", "owner", "gain_db", "muted"]

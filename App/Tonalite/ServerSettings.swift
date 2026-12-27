@@ -58,6 +58,10 @@ struct YourServerSection: View {
                     .font(.caption).foregroundStyle(Color.fg2)
                     .identified("server.library")
             }
+            if server.whereFilesGo() != nil {
+                WhereFilesGoView().padding(.top, 8)
+                Text("Set on the server, in Settings → Storage.").font(.caption).foregroundStyle(Color.fg2)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)

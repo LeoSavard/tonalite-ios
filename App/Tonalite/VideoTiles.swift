@@ -492,10 +492,18 @@ private struct FilmTile: View {
                     Task { await imported.freeUpSpace(clip.key) }
                 }
             } else if !imported.onServer(clip.key) {
-                Button(imported.standing(clip.key) == .phone ? "Send it to your server" : imported.line(for: clip.key),
-                       systemImage: "arrow.up.circle") {
+                let title = imported.standing(clip.key) == .phone ? "Send it to your server" : imported.line(for: clip.key)
+                // The folder alone (a menu's second line): the server's example names a file that isn't this one.
+                let goes = imported.standing(clip.key) == .phone
+                    ? server.whereFilesGo()?.kind(WhereFilesGo.imports).map { "Where it goes: \($0.folder)" } : nil
+                Button {
                     Task { await imported.send([clip.key], asked: true) }
+                } label: {
+                    Label(title, systemImage: "arrow.up.circle")
+                    if let goes { Text(goes) }
                 }
+                // VoiceOver reads a menu's first line alone.
+                .accessibilityLabel(goes.map { "\(title). \($0)" } ?? title)
                 .disabled(imported.standing(clip.key) != .phone || imported.sending)
             }
         }

@@ -137,7 +137,8 @@ the masks' and the overlays' on the photo), touch targets (44 points around a 36
 **What to press is white, what is chosen is blue** (the owner, 2026-12-25). The guide drew a screen's one strong action in the same blue
 as what is chosen, and the app drew half of them white (From Photos, New timeline, Export) and half blue (the timeline's +, Grade, Pair).
 All are white now, from one style (`ControlButtonStyle`'s primary, `WideButton`), and so are the words and signs in the bars. In Merge
-photos the white moves with the next step: From Photos and From Files until two photos are chosen, then Merge.
+photos the white moves with the next step: From Photos and From Files until two photos are chosen, then Merge. The tick on a
+photo chosen in Recent had stayed white; it is blue since 2026-12-27, dark on the blue (white on it is 1.9 to 1), as on the web.
 
 ## For the next study
 

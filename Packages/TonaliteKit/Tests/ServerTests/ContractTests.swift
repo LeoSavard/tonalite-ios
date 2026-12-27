@@ -147,6 +147,22 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     #expect(sound["gain_db"] == .number(-6) && sound["muted"] == .bool(true))
 }
 
+/// A lane's own grade in the server's examples (its S-73): read, and sent back as it wrote it.
+@Test(arguments: ["timeline-everything.json", "timeline-save.json"])
+func theServersLaneGradesAreRead(_ name: String) throws {
+    guard let value = try servers(name) else { return }
+    var timeline = value
+    if case .object(let top) = value, let inner = top["timeline"] { timeline = inner }
+    guard case .array(let sent)? = timeline["overlays"], let theirs = sent.first(where: { $0["grade"] != nil })?["grade"] else {
+        Issue.record("no lane is graded in \(name)"); return
+    }
+    let p = try ServerTimeline.local(timeline, id: "from-the-server") { key, _ in key }
+    #expect(p.overlays.contains { $0.grade.map { !Grade.isNone($0) } == true }, "the lane's grade wasn't read")
+    let keys = Dictionary((p.items.map(\.key) + p.sounds.map(\.key) + p.overlays.map(\.key)).map { ($0, $0) }, uniquingKeysWith: { a, _ in a })
+    guard case .array(let back)? = try ServerTimeline.shared(p, id: "s", keys: keys, over: timeline)["overlays"] else { Issue.record("no lanes sent back"); return }
+    #expect(back.contains { $0["grade"] == theirs }, "the grade came back otherwise: \(back.compactMap { $0["grade"] })")
+}
+
 @Test func theServersMasksAnswerIsRead() throws {
     guard let value = try servers("device-masks.json") else { return }
     let set = try read(ServerMaskSet.self, value)
@@ -157,6 +173,17 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     #expect(set.names.filter(MaskLayer.isModelMask) == MaskLayer.ordered(set.names))
 }
 
+/// Where files go (its S-72): a label and an example for each kind the phone sends.
+@Test func theServersStorageIsRead() throws {
+    guard let value = try servers("device-storage.json") else { return }
+    let answer = try read(WhereFilesGo.self, value)
+    #expect(FootagePath.isDay(answer.day))
+    for name in [WhereFilesGo.photos, WhereFilesGo.takes, WhereFilesGo.imports] {
+        let kind = try #require(answer.kind(name), "the server's example has no \(name)")
+        #expect(!kind.label.isEmpty && kind.example.hasPrefix(kind.folder), "\(name): \(kind.example)")
+    }
+}
+
 @Test func theServersCapabilitiesAreRead() throws {
     guard let value = try servers("capabilities.json") else { return }
     let capabilities = try read(Capabilities.self, value)
@@ -164,6 +191,8 @@ func theServersPieceLevelsAreRead(_ name: String) throws {
     #expect(capabilities.masksForOwnPhotos)
     // Which build runs (the server's S-17).
     #expect(capabilities.build != nil)
+    // It says where files go (its S-72).
+    #expect(capabilities.storage != nil)
     // The process version it writes (the server's S-30): the phone's own, and the one the server's pipeline names
     // (its S-42; PipelineContractTests.swift holds the rest), so the lockstep is the constants against the server's
     // file, not two literals; absent from an older server, 12.

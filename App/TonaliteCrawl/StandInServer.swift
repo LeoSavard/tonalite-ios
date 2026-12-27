@@ -36,6 +36,10 @@ final class StandInServer: @unchecked Sendable {
     private var heads: [String: String] = [:]
     /// The next save answers a conflict on the exposure, as the server does when the same setting was set two ways.
     var conflictNext = false
+    /// It takes the phone's takes, and says where files go (the server's S-72): the folder its videos are filed in, by
+    /// name. Nil, a server older than that, without a videos folder. `footageAsked`: the days it was asked about.
+    var footageFolder: String?
+    private(set) var footageAsked: [String] = []
     /// The phone's photos the server holds, by SHA-1; which device has proved or sent each; open challenges.
     private var held: [String: Data] = [:]
     private var proved: Set<String> = []
@@ -467,11 +471,11 @@ final class StandInServer: @unchecked Sendable {
         guard let device = devices.first(where: { $0.value.token == bearer }) else { return text(401, "Unauthorized") }
         switch (r.method, r.path) {
         case ("GET", "/api/device/capabilities"):
-            return json(200, [
+            var offers: [String: Any] = [
                 "server": "stand-in", "version": "0", "modules": ["devices", "video"],
                 "device": ["id": device.key, "name": device.value.name, "grants": ["helper", "library"]],
                 "limits": ["upload": 2_000_000_000, "device": 20_000_000_000, "keepDays": 7],
-                "footage": ["videos": false],
+                "footage": ["videos": footageFolder != nil],
                 "masks": ["assets": true],
                 "build": ["version": "0.0.0", "revision": "standin"],
                 "library": mosaic == nil && plain == nil ? NSNull() : ["originals": true, "mosaic": true] as Any,
@@ -479,7 +483,31 @@ final class StandInServer: @unchecked Sendable {
                 "panoramas": panoramaOffer,
                 // The event stream, with photo edits on it (the server's S-43; contract/server/capabilities.json).
                 "events": ["path": "/api/device/library/events", "kinds": ["timeline", "edit"], "resume": true],
-            ])
+            ]
+            if let folder = footageFolder {
+                offers["storage"] = ["path": "/api/device/storage", "revision": folder.count]
+                // It exports timelines: one with a video it hasn't got offers to send it.
+                offers["video"] = ["render": false, "develop": false, "steady": false, "timelines": true, "formats": false]
+            }
+            return json(200, offers)
+        case ("GET", "/api/device/storage"):
+            guard let folder = footageFolder else { return text(404, "Not here.") }
+            let day = r.query["day"] ?? "2026-12-27"
+            footageAsked.append(r.query["day"] ?? "today")
+            let etag = "\"\(folder)-\(day)\""
+            if r.headers["if-none-match"] == etag { return response(304, Data(), extra: ["ETag": etag]) }
+            // contract/server/device-storage.json, this server's folder and day in it; its imports go to Immich.
+            func kind(_ kind: String, _ label: String, _ folder: String, _ path: String?) -> [String: Any] {
+                ["kind": kind, "label": label, "folder": folder, "path": path as Any? ?? NSNull(), "immich": path == nil,
+                 "example": path.map { "\(folder) › \($0)" } ?? "\(folder), filed by Immich's storage template"]
+            }
+            let body = try? JSONSerialization.data(withJSONObject: ["revision": folder.count, "day": day, "kinds": [
+                kind("photos", "Photos", "Editing", "2026/\(day)/IMG_0001.DNG"),
+                kind("clips", "A camera's clips", folder, "2026/\(day)/C0001.MP4"),
+                kind("takes", "The phone's takes", folder, "2026/\(day)/run-20261226-101500-camera/take-01/mosaic.mov"),
+                kind("imports", "The phone's films and pictures", "Your Immich library", nil),
+            ]] as [String: Any])
+            return response(200, body ?? Data(), extra: ["ETag": etag])
         case ("DELETE", "/api/device/self"):
             devices[device.key] = nil
             return response(204, Data())

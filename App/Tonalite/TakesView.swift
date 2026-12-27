@@ -164,6 +164,9 @@ final class TakesModel {
 
     func files(_ take: Take) -> [String: FootageWhere] { marks[take.id] ?? [:] }
 
+    /// Your server has all of it: nothing of it is left to send.
+    func isOnServer(_ take: Take) -> Bool { ["Phone and server", "Server"].contains(standing(take)) }
+
     /// Where the take is, as one line.
     func standing(_ take: Take) -> String {
         let files = files(take)
@@ -545,6 +548,9 @@ private struct ServerSection: View {
     @State private var model = TakesModel.shared
     @Bindable private var server = YourServer.shared
 
+    /// The day of the newest take still to send: the server files a take by its day. Nil, today, where none is.
+    private var day: String? { model.takes.first { !model.isOnServer($0) }?.footage.day }
+
     var body: some View {
         Section {
             switch server.state {
@@ -569,6 +575,8 @@ private struct ServerSection: View {
                         .disabled(model.takes.isEmpty)
                         .buttonStyle(ControlButtonStyle(tone: .primary, chip: true, row: true))
                         .identified("takes.send")
+                        .readsWhereFilesGo(day)
+                    WhereFilesGoView(kinds: [WhereFilesGo.takes], day: day)
                 }
                 if let left = c.footageLeft {
                     LabeledContent("Room for footage there", value: ByteCountFormatter.string(fromByteCount: left, countStyle: .file))
@@ -715,7 +723,7 @@ struct TakeView: View {
                     Text("Your server gets the mosaic and what was recorded with it, not the developed movie.")
                 }
                 Section {
-                    if case .ready(let c) = server.state, c.takesFootage, !model.sending, model.standing(take) != "Phone and server", model.standing(take) != "Server" {
+                    if case .ready(let c) = server.state, c.takesFootage, !model.sending, !model.isOnServer(take) {
                         let noRoom = model.noRoom(for: [take])
                         Button("Send to your server") {
                             if Conditions.shared.onWiFi { Task { await model.send([take]) } } else { mobileData = model.toSend([take]) }
@@ -723,10 +731,12 @@ struct TakeView: View {
                         .disabled(noRoom != nil)
                         .buttonStyle(ControlButtonStyle(chip: true, row: true))
                         .identified("take.send")
+                        .readsWhereFilesGo(take.footage.day)
                         if let noRoom {
                             Text(noRoom).font(.footnote).foregroundStyle(Color.warning)
                                 .identified("take.noRoom")
                         }
+                        WhereFilesGoView(kinds: [WhereFilesGo.takes], day: take.footage.day)
                     }
                     if model.canFree(take) {
                         Button("Free up space") { freeing = true }

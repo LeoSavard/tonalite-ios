@@ -43,6 +43,8 @@ struct ServerPanoramas: View {
         /// than they allow.
         let larger: (frames: Files, times: Double)?
         var id: String { folder.lastPathComponent }
+        /// The day in its name (`pano-yyyyMMdd-…`), which the server files it by.
+        var day: String? { FootagePath.day(stamp: id.dropFirst("pano-".count)) }
     }
 
     /// How many of the server's are shown: each is asked for singly, for the ways on offer.
@@ -69,6 +71,9 @@ struct ServerPanoramas: View {
     /// Those listed under On this phone: not on the server, or not merged here.
     private var here: [Local] { held.filter { !whole.contains($0.id) || !$0.merged } }
 
+    /// The newest not whole on the server.
+    private var toSend: Local? { here.first { !whole.contains($0.id) } }
+
     var body: some View {
         List {
             if let failure {
@@ -77,6 +82,7 @@ struct ServerPanoramas: View {
             if !here.isEmpty {
                 Section {
                     ForEach(here) { localRow($0) }
+                    if let toSend { WhereFilesGoView(kinds: [WhereFilesGo.photos], day: toSend.day) }
                 } header: {
                     Text("On this phone")
                 } footer: {
@@ -117,6 +123,7 @@ struct ServerPanoramas: View {
         .navigationTitle("Panoramas")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: changes) { await follow() }
+        .readsWhereFilesGo(toSend?.day)
         .onChange(of: sender.ended) {
             changes += 1
             if let (id, why) = sender.failures.first { failure = "\(id): \(why)" }
