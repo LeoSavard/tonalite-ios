@@ -91,6 +91,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// The camera's own exposure when a hand first took it: what a shutter or an ISO alone keeps the brightness of.
     /// Its light is what the camera aimed at: in the dark it runs short of it (`exposureTargetOffset`, in stops).
     private var ownExposure: (seconds: Double, iso: Float, offset: Float)?
+    /// The shutter and the ISO held by hand (`expose`), to be held again after an interruption; under `lock`.
+    private var handExposed: (seconds: Double?, iso: Float?)?
     /// The longest frame time before a hand's exposure lengthened it.
     private var ownLongestFrame: CMTime?
     /// The newest frame a camera handed over: when its exposure began (the host clock) and how long it lasted.
@@ -634,6 +636,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         dev.unlockForConfiguration()
     }
 
+    /// Given back by iOS after an interruption (Control Centre, a call), the camera is at its own exposure and focus: what the
+    /// hand holds is set again, or the next photo is not what the screen says (Settling.swift).
+    private func holdAgain() {
+        refocus()
+        if let hand = lock.withLock({ handExposed }) { expose(seconds: hand.seconds, iso: hand.iso) }
+    }
+
     /// Where the lens is now, and the nearest it focuses in centimetres, where iOS says it.
     public var lensNow: (position: Float, nearest: Int?)? {
         devices[.main].map { ($0.lensPosition, $0.minimumFocusDistance > 0 ? Int((Double($0.minimumFocusDistance) / 10).rounded()) : nil) }
@@ -707,6 +716,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Holds the main camera's exposure as `handExposure` says, so the picture shows it (a long exposure's frames are
     /// shown one at a time); nil for both gives the camera its own exposure again.
     public func expose(seconds: Double?, iso: Float?) {
+        lock.withLock { handExposed = seconds == nil && iso == nil ? nil : (seconds, iso) }
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         defer { dev.unlockForConfiguration() }
         if seconds == nil, iso == nil {
@@ -2182,6 +2192,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                     guard let self, self.lock.withLock({ self.running && !self.reviving }) else { return }
                     let out = self.bringBack(why: note.name == AVCaptureSession.runtimeErrorNotification ? "after an error" : "after an interruption")
                     self.lock.withLock { self.events.append("brought back: " + out.note) }
+                    self.holdAgain()
                 }
             })
         }
