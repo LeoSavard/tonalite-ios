@@ -17,6 +17,10 @@ final class VideoLibraryCrawl: XCTestCase {
             throw XCTSkip("no stand-in take (dev/crawl makes one: TONALITE_STAND_IN_TAKE)")
         }
         let s = try StandIn(self, name, takes: Self.runs.map { (URL(fileURLWithPath: take), $0) }, longer: longer)
+        // The step that is left, on Home.
+        XCTAssertTrue(s.element("home.videos").waitForExistence(timeout: 40))
+        s.pause(2)
+        XCTAssertTrue(s.element("home.videos").label.contains("2 takes to develop"), "Home doesn't say two takes are to develop: \(s.element("home.videos").label)")
         XCTAssertTrue(s.openVideos(), "Videos didn't open")
         return s
     }
@@ -67,8 +71,21 @@ final class VideoLibraryCrawl: XCTestCase {
         let develop = tiles(s, "videos.develop")
         XCTAssertEqual(develop.count, 2, "Develop isn't on each take's tile")
         develop.element(boundBy: 0).tap()
+        // What the film is made as, where it is asked (the owner, 2026-12-26: "It should be easier to change the settings for
+        // developing a take"): the two steps, the size changed, and it is so the next time.
+        XCTAssertTrue(s.element("develop.start").waitForExistence(timeout: 10), "Develop asks nothing")
+        s.pause(1)
+        s.keep(self, "Develop")
+        let half = app.buttons["develop.size.half"].firstMatch
+        XCTAssertTrue(half.exists && app.buttons["develop.format"].firstMatch.exists, "no size or no format to choose")
+        half.tap()
+        XCTAssertTrue(half.isSelected, "the size chosen isn't lit")
+        s.element("develop.start").tap()
         XCTAssertTrue(s.element("videos.develop.pause").waitForExistence(timeout: 10), "the take isn't being developed on its tile")
         develop.matching(identifier: "videos.develop").firstMatch.tap()
+        XCTAssertTrue(half.waitForExistence(timeout: 10) && half.isSelected, "the size chosen isn't kept")
+        app.buttons["develop.size.full"].firstMatch.tap()
+        s.element("develop.start").tap()
         XCTAssertTrue(app.staticTexts["Waiting"].firstMatch.waitForExistence(timeout: 5), "the second take doesn't wait its turn")
         s.keep(self, "One developed, one waiting")
         // Paused, neither goes on, and each can be developed again: the first from where it was.
@@ -78,8 +95,10 @@ final class VideoLibraryCrawl: XCTestCase {
         XCTAssertEqual(develop.matching(identifier: "videos.develop").count, 2, "Develop isn't back on both tiles after a pause")
         s.keep(self, "Paused")
         develop.matching(identifier: "videos.develop").element(boundBy: 0).tap()
+        XCTAssertTrue(s.tap("develop.start"))
         XCTAssertTrue(s.element("videos.develop.pause").waitForExistence(timeout: 10), "the take doesn't go on after a pause")
         develop.matching(identifier: "videos.develop").firstMatch.tap()
+        XCTAssertTrue(s.tap("develop.start"))
         let end = Date().addingTimeInterval(300)
         while tiles(s, "videos.take.").count > 0, Date() < end { s.pause(2) }
         XCTAssertEqual(tiles(s, "videos.take.").count, 0, "the takes weren't both developed in five minutes")
@@ -140,7 +159,7 @@ final class VideoLibraryCrawl: XCTestCase {
         XCTAssertEqual(tiles(s, "videos.take.").count, 0, "the take is still there")
         // The other videos are.
         XCTAssertTrue(s.element("videos.clip.0").exists, "the videos went with it")
-        // Every take at once is still a page of its own.
+        // Every take at once is a page of its own.
         XCTAssertTrue(s.tap("home.takes") && app.navigationBars["Takes"].waitForExistence(timeout: 10), "Develop or send all didn't open Takes")
     }
 }

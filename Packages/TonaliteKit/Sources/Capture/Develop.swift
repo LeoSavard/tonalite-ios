@@ -39,8 +39,8 @@ public final class DevelopQueue: ObservableObject {
     /// The take being developed, and how much of it is done (`fraction` is over every take asked for).
     @Published public private(set) var current: URL?
     @Published public private(set) var currentFraction = 0.0
-    /// The last develop was stopped by the person (`cancel`), rather than done or failed.
-    @Published public private(set) var stopped = false
+    /// The takes asked for and not done yet, the one being developed first.
+    @Published public private(set) var asked: [URL] = []
     /// Takes the GPU refused while the app was in the background, developed again when it comes back.
     @Published public private(set) var paused: [URL] = []
 
@@ -55,10 +55,23 @@ public final class DevelopQueue: ObservableObject {
     private var background = false
     /// Where the takes are, as last searched or developed.
     private var folder: URL?
-    private var format = MovieFormat()
-    private var choice = DevelopChoice()
-    private var deleteMosaic = false
     private var done: (() -> Void)?
+
+    /// A take to develop, and into what.
+    struct Ask {
+        let take: URL
+        let how: How
+    }
+    /// What a take is developed into: the movie's format, the size, and whether its mosaic goes after.
+    struct How: Codable {
+        var format: MovieFormat
+        var choice: DevelopChoice
+        var deleteMosaic: Bool
+    }
+    /// The develop under way: every take asked for, those added meanwhile (`add`) at the end. Under `lock`.
+    private var asks: [Ask] = []
+    /// The takes the GPU refused, with what each was to be developed into.
+    private var refusedAsks: [Ask] = []
     /// The system stopped the background task (rather than the user).
     private var expired = false
 
@@ -73,6 +86,8 @@ public final class DevelopQueue: ObservableObject {
         var deleteMosaic: Bool
         /// How many times each take was started: one started too often (a develop that ends the app) is given up.
         var starts: [String: Int] = [:]
+        /// What each take is developed into, where it is not the job's own (one added while another was developed).
+        var each: [String: How]?
         static let mostStarts = 20
 
         static func read(_ folder: URL) -> Job? {
@@ -122,11 +137,11 @@ public final class DevelopQueue: ObservableObject {
         guard active, !running else { return }
         if let folder, Job.read(folder) != nil {
             resume(in: folder)
-        } else if !paused.isEmpty {
-            let again = paused
-            paused = []
+        } else if !refusedAsks.isEmpty {
+            let again = refusedAsks
+            (paused, refusedAsks) = ([], [])
             say("the app is back: developing again \(again.count) take(s) the GPU refused")
-            start(again, format: format, develop: choice, deleteMosaic: deleteMosaic, done: done)
+            start(again, in: nil, done: done)
         }
     }
 
@@ -153,15 +168,15 @@ public final class DevelopQueue: ObservableObject {
         guard !takes.isEmpty else { Job.remove(folder); return }
         let kept = takes.reduce(0) { $0 + (MosaicDevelop.checkpoint($1)?.frames ?? 0) }
         say("going on with \(takes.count) take(s) from where they stopped (\(kept) frame(s) already developed)")
-        paused = []
-        start(takes, in: folder, format: job.format, develop: job.choice, deleteMosaic: job.deleteMosaic, done: done)
+        (paused, refusedAsks) = ([], [])
+        let own = How(format: job.format, choice: job.choice, deleteMosaic: job.deleteMosaic)
+        start(takes.map { Ask(take: $0, how: job.each?[Self.relative($0, to: folder)] ?? own) }, in: folder, done: done)
     }
 
     /// Stops the develop; the segments finished stay, and the takes go on from them when developed again.
     public func cancel() {
         lock.withLock { cancelled = true }
-        stopped = true
-        paused = []
+        (paused, refusedAsks) = ([], [])
         if let folder { Job.remove(folder) }
     }
 
@@ -170,23 +185,59 @@ public final class DevelopQueue: ObservableObject {
     /// `develop`: the size the takes are developed at (the settings' choice).
     public func start(_ takes: [URL], in folder: URL? = nil, format: MovieFormat, develop: DevelopChoice = DevelopChoice(),
                       deleteMosaic: Bool = false, done: (() -> Void)? = nil) {
+        let how = How(format: format, choice: develop, deleteMosaic: deleteMosaic)
+        start(takes.map { Ask(take: $0, how: how) }, in: folder, done: done)
+    }
+
+    /// Develops `takes` too, into `format`: after those under way, in the same background task, so that they are developed
+    /// with the phone locked as the first is; at once where none is. On the main thread.
+    public func add(_ takes: [URL], in folder: URL? = nil, format: MovieFormat, develop: DevelopChoice = DevelopChoice(),
+                    deleteMosaic: Bool = false, done: (() -> Void)? = nil) {
+        let how = How(format: format, choice: develop, deleteMosaic: deleteMosaic)
+        let new = takes.filter { t in !asked.contains { $0.standardizedFileURL == t.standardizedFileURL } }.map { Ask(take: $0, how: how) }
+        // The develop may be ending as this is asked: then it is `run`'s last look at the list that says (`next`).
+        guard running, lock.withLock({ () -> Bool in
+            guard !ended, !cancelled else { return false }
+            asks += new
+            return true
+        }) else { return running ? again(new, in: folder, done: done) : start(new, in: folder, done: done) }
+        asked += new.map(\.take)
+        keep(new, first: false)
+        say("\(new.count) more take(s) to develop after")
+    }
+
+    /// The develop under way has taken its last take, and ends: what is asked for now starts once it has.
+    private var ended = false
+    private func again(_ asks: [Ask], in folder: URL?, done: (() -> Void)?) {
+        let before = self.done
+        self.done = { [weak self] in before?(); self?.start(asks, in: folder, done: done) }
+    }
+
+    /// The job's file told of `asks`: first in it, or after what it has.
+    private func keep(_ asks: [Ask], first: Bool) {
+        guard let folder, let one = asks.first else { return }
+        var job = Job.read(folder) ?? Job(takes: [], format: one.how.format, choice: one.how.choice, deleteMosaic: one.how.deleteMosaic)
+        let paths = asks.map { Self.relative($0.take, to: folder) }
+        let others = job.takes.filter { !paths.contains($0) }
+        job.takes = first ? paths + others : others + paths
+        var each = job.each ?? [:]
+        for (path, ask) in zip(paths, asks) { each[path] = ask.how }
+        job.each = each
+        job.write(folder)
+    }
+
+    private func start(_ takes: [Ask], in folder: URL?, done: (() -> Void)?) {
         guard !running, !takes.isEmpty else { done?(); return }
-        (self.format, self.choice, self.deleteMosaic, self.done) = (format, develop, deleteMosaic, done)
+        self.done = done
         if let folder { self.folder = folder }
         let searched = self.folder
-        if let searched {
-            var job = Job.read(searched) ?? Job(takes: [], format: format, choice: develop, deleteMosaic: deleteMosaic)
-            let paths = takes.map { Self.relative($0, to: searched) }
-            (job.format, job.choice, job.deleteMosaic) = (format, develop, deleteMosaic)
-            job.takes = paths + job.takes.filter { !paths.contains($0) }
-            job.write(searched)
-        }
+        keep(takes, first: true)
         running = true
         onRunning(true)
         line = "starting"
         fraction = 0
-        (current, currentFraction, stopped) = (takes.first, 0, false)
-        lock.withLock { (cancelled, expired) = (false, false) }
+        (asked, current, currentFraction) = (takes.map(\.take), takes.first?.take, 0)
+        lock.withLock { (asks, ended, cancelled, expired) = (takes, false, false, false) }
         // A continued processing task: a fresh identifier each time, under the wildcard the Info.plist permits (its
         // handler may be registered after launch).
         let supported = BGTaskScheduler.supportedResources
@@ -197,7 +248,7 @@ public final class DevelopQueue: ObservableObject {
                     task.setTaskCompleted(success: false)
                     return
                 }
-                self.run(takes, in: searched, task: task, gpu: gpu)
+                self.run(in: searched, task: task, gpu: gpu)
             }
             guard registered else {
                 say("the Info.plist does not permit \(id): developing in front only")
@@ -215,32 +266,45 @@ public final class DevelopQueue: ObservableObject {
                 say("no continued processing task \(gpu ? "with the GPU" : "") (\(error))")
             }
         }
-        work.async { self.run(takes, in: searched, task: nil, gpu: false) }
+        work.async { self.run(in: searched, task: nil, gpu: false) }
+    }
+
+    /// The next take to develop, the `i`th asked for; nil where there is none, and none is taken after.
+    private func next(_ i: Int) -> (ask: Ask, of: Int)? {
+        lock.withLock {
+            guard !cancelled, asks.indices.contains(i) else { ended = true; return nil }
+            return (asks[i], asks.count)
+        }
     }
 
     /// The develop itself, on `work`; then the takes still to develop under `folder`.
-    private func run(_ takes: [URL], in folder: URL?, task: BGContinuedProcessingTask?, gpu: Bool) {
+    private func run(in folder: URL?, task: BGContinuedProcessingTask?, gpu: Bool) {
         task?.expirationHandler = { [weak self] in
             guard let self else { return }
             lock.withLock { (self.cancelled, self.expired) = (true, true) }
             say("the system stopped the background task: the develop goes on from its checkpoint when the app is back")
         }
-        let total = takes.reduce(0) { $0 + ((try? MosaicFrameLog.read($1).count) ?? 0) }
-        task?.progress.totalUnitCount = Int64(max(total, 1))
+        // Each take's frames, counted as it is asked for.
+        var frames: [Int] = []
         var before = 0
         var ok = true
-        var refused: [URL] = []
+        var refused: [Ask] = []
         var kernels: Kernels?
-        for (i, take) in takes.enumerated() {
-            if lock.withLock({ cancelled }) { ok = false; break }
+        var i = -1
+        while let (ask, count) = next(i + 1) {
+            i += 1
+            let take = ask.take
+            for more in lock.withLock({ asks.dropFirst(frames.count).map(\.take) }) { frames.append((try? MosaicFrameLog.read(more).count) ?? 0) }
+            let total = frames.reduce(0, +)
+            task?.progress.totalUnitCount = Int64(max(total, 1))
             let name = take.deletingLastPathComponent().lastPathComponent + "/" + take.lastPathComponent
             let path = folder.map { Self.relative(take, to: $0) }
             DispatchQueue.main.async { (self.current, self.currentFraction) = (take, 0) }
             if let path { editJob { $0.starts[path, default: 0] += 1 } }
             if let c = MosaicDevelop.checkpoint(take) {
-                say("\(i + 1)/\(takes.count): \(name), going on from frame \(c.frames)")
+                say("\(i + 1)/\(count): \(name), going on from frame \(c.frames)")
             } else {
-                say("\(i + 1)/\(takes.count): \(name)")
+                say("\(i + 1)/\(count): \(name)")
             }
             var timeline: [[String: Any]] = []
             var thermal: [String: Int] = [:]
@@ -256,10 +320,10 @@ public final class DevelopQueue: ObservableObject {
                 }
                 let k = kernels!
                 let develop = try MosaicDevelop(kernels: k, take: take)
-                develop.framesInFlight = self.choice.framesInFlight
                 // At full precision, as Tonalité develops: the time it takes no longer counts against the frame rate.
-                let choice = self.choice
-                var stats = try develop.run(format: format, makeDeveloper: { try choice.developer(kernels: k, frame: $0) }) { p in
+                let choice = ask.how.choice
+                develop.framesInFlight = choice.framesInFlight
+                var stats = try develop.run(format: ask.how.format, makeDeveloper: { try choice.developer(kernels: k, frame: $0) }) { p in
                     let state = Phone.thermal
                     thermal[state, default: 0] += 5
                     let inBackground = lock.withLock { background }
@@ -279,7 +343,7 @@ public final class DevelopQueue: ObservableObject {
                         lastTitle = now
                         let text = String(format: "%@: frame %d of %d, %.1f fps, GPU %.0f ms, %d at once, %@", name, p.frame, p.frames, p.fps, p.gpuMs, p.depth, state)
                         task?.progress.completedUnitCount = Int64(before + p.frame)
-                        task?.updateTitle("Developing \(i + 1) of \(takes.count)", subtitle: String(format: "%d of %d frames, %.1f fps", p.frame, p.frames, p.fps))
+                        task?.updateTitle("Developing \(i + 1) of \(self.lock.withLock { self.asks.count })", subtitle: String(format: "%d of %d frames, %.1f fps", p.frame, p.frames, p.fps))
                         let f = Double(before + p.frame) / Double(max(total, 1))
                         let own = Double(p.frame) / Double(max(p.frames, 1))
                         DispatchQueue.main.async { (self.line, self.fraction, self.currentFraction) = (text, f, own) }
@@ -293,12 +357,13 @@ public final class DevelopQueue: ObservableObject {
                 stats["phone"] = ["before": phoneBefore, "after": Phone.state()]
                 stats["timeline"] = timeline
                 stats["memory"] = ["peakFootprintMB": peakFootprint, "leastLeftMB": leastLeft, "afterMB": Phone.footprintMB]
-                if deleteMosaic {
+                if ask.how.deleteMosaic {
                     try? FileManager.default.removeItem(at: MosaicLayout.movieURL(take))
                     stats["mosaicDeleted"] = true
                 }
                 try? Json.write(stats, to: take.appendingPathComponent(MosaicDevelop.statsName))
-                if let path { editJob { $0.takes.removeAll { $0 == path }; $0.starts[path] = nil } }
+                if let path { editJob { $0.takes.removeAll { $0 == path }; $0.starts[path] = nil; $0.each?[path] = nil } }
+                DispatchQueue.main.async { self.asked.removeAll { $0 == take } }
                 say(String(format: "%@ developed: %d frames in %.0f s (%.1f fps), %d in the background; memory at most %d MB, %d MB left at least, %d MB after",
                            name, stats["frames"] as? Int ?? 0, Date().timeIntervalSince(t0), stats["framesPerSecond"] as? Double ?? 0, framesInBackground,
                            peakFootprint, leastLeft, Phone.footprintMB))
@@ -309,7 +374,7 @@ public final class DevelopQueue: ObservableObject {
             } catch MosaicDevelop.Stop.cancelled where lock.withLock({ expired }) {
                 // The system ended the background task: this take and the rest go on when the app is back.
                 say("\(name): stopped by the system; going on from its checkpoint when the app is back")
-                refused = Array(takes[i...])
+                refused = lock.withLock { Array(asks[i...]) }
                 ok = false
                 break
             } catch MosaicDevelop.Stop.cancelled {
@@ -319,13 +384,13 @@ public final class DevelopQueue: ObservableObject {
             } catch MosaicDevelop.Stop.gpuRefused(let why) {
                 // In the background without the GPU: this take and the rest wait for the app to come back.
                 say("\(name): \(why); waiting for the app to come back")
-                refused = Array(takes[i...])
+                refused = lock.withLock { Array(asks[i...]) }
                 ok = false
                 break
             } catch where lock.withLock({ background }) {
                 // Anything else refused in the background (the decoder, the encoder) waits for the app likewise.
                 say("\(name): \(error), in the background; waiting for the app to come back")
-                refused = Array(takes[i...])
+                refused = lock.withLock { Array(asks[i...]) }
                 ok = false
                 break
             } catch {
@@ -333,18 +398,21 @@ public final class DevelopQueue: ObservableObject {
                 try? Json.write(["error": "\(error)", "seconds": Date().timeIntervalSince(t0), "phone": Phone.state()],
                                 to: take.appendingPathComponent("develop-failed.json"))
                 if let path { editJob { $0.takes.removeAll { $0 == path } } }
+                DispatchQueue.main.async { self.asked.removeAll { $0 == take } }
                 ok = false
             }
         }
+        // Stopped before its end, or done: nothing more is taken into it.
+        lock.withLock { if cancelled { ok = false }; ended = true }
         task?.setTaskCompleted(success: ok)
         let searched = (folder.map { [$0] } ?? []) + also
         let found = searched.flatMap { MosaicDevelop.undeveloped(in: $0) }
         let films = searched.flatMap { MosaicDevelop.films(in: $0) }
         DispatchQueue.main.async { [self] in
             running = false
-            current = nil
+            (current, asked) = (nil, [])
             self.films = films
-            paused = refused
+            (paused, refusedAsks) = (refused.map(\.take), refused)
             line = refused.isEmpty ? (ok ? "done" : "stopped") : "\(refused.count) take(s) wait for the app to come back"
             fraction = refused.isEmpty && ok ? 1 : fraction
             self.takes = found

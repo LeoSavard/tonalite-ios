@@ -50,13 +50,7 @@ struct TonaliteApp: App {
         // What the develop after a take says goes with what the camera says (Camera.swift).
         DevelopQueue.shared.log = { Takes.shared.say($0) }
         // A develop under way keeps the screen on while the app is in front (the owner, 2026-12-19).
-        // The takes asked for meanwhile, one by one, come after it (TakesView.swift).
-        DevelopQueue.shared.onRunning = { running in
-            Task { @MainActor in
-                ScreenAwake.set("develop", running)
-                if !running { TakesModel.shared.developNext() }
-            }
-        }
+        DevelopQueue.shared.onRunning = { running in Task { @MainActor in ScreenAwake.set("develop", running) } }
         // The cameras' entries learned from the Adobe DNGs opened on this device (docs/DESIGN.md, "A file that is
         // not a DNG"): a camera's own RAW files are then read by the phone's decode, as the server reads them.
         if let support = try? FileManager.default

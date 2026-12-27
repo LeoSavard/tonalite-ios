@@ -511,10 +511,10 @@ private struct TakeTile: View {
     @ObservedObject private var develop = DevelopQueue.shared
     @State private var length: Double?
     @State private var deleting = false
-    @State private var askingWhere = false
+    @State private var asked: ToDevelop?
 
     var body: some View {
-        let developing = model.isDeveloping(take), waits = model.waiting.contains(take.folder)
+        let developing = model.isDeveloping(take), waits = model.waits(take)
         let details = [VideoItem.take(take).name.rest, length.map(VideoModel.time),
                        take.toDevelop ? nil : model.standing(take) == "Server" ? "on your server" : nil].compactMap { $0 }.joined(separator: " · ")
         VideoTile(item: .take(take), details: details, id: id, delete: developing || waits ? nil : { deleting = true }) {
@@ -529,12 +529,7 @@ private struct TakeTile: View {
         } message: {
             Text("It was not developed: its recording leaves this iPhone for good. A copy already on your server stays there.")
         }
-        .confirmationDialog("Develop this take where?", isPresented: $askingWhere, titleVisibility: .visible) {
-            Button("On this iPhone") { model.develop(take) }
-            Button("On your server") { Task { await model.developOnServer(take) } }
-        } message: {
-            Text("Settings → Camera remembers a choice.")
-        }
+        .developSheet($asked)
     }
 
     @ViewBuilder private func under(developing: Bool, waits: Bool) -> some View {
@@ -557,7 +552,7 @@ private struct TakeTile: View {
                 Text(take.developFailed == nil ? "To develop" : "The last develop failed").font(.caption).foregroundStyle(Color.warning)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Button("Develop") { askingWhere = model.developWhereChosen(take) }
+                Button("Develop") { asked = ToDevelop(takes: [take]) }
                     .buttonStyle(ControlButtonStyle(tone: .quiet))
                     .accessibilityLabel("Develop this take")
                     .identified("videos.develop")

@@ -8,6 +8,7 @@
 // Home has got to is kept while a photo is open in the editor (`HomeNavigation`), so that coming back returns there.
 
 import Capture
+import Combine
 import Cut
 import SwiftUI
 
@@ -147,6 +148,7 @@ struct HomeView: View {
                     Text(text).font(.subheadline).foregroundStyle(Color.fg2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                    if page == .videos { TakesToDevelop() }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").foregroundStyle(Color.fg2)
@@ -158,6 +160,24 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .identified("home.\(title.lowercased())")
+    }
+}
+
+/// How many takes are recorded and not developed yet, under Videos: the step that is left (the owner, 2026-12-26: "it's not
+/// obvious that the process takes two steps"). Nothing where there are none.
+private struct TakesToDevelop: View {
+    @State private var count = 0
+
+    var body: some View {
+        Group {
+            if count > 0 {
+                Text(count == 1 ? "1 take to develop" : "\(count) takes to develop").font(.footnote).foregroundStyle(Color.warning)
+                    .identified("home.toDevelop")
+            }
+        }
+        // The count alone: a develop says how far it is each second.
+        .onReceive(DevelopQueue.shared.$takes.map(\.count).removeDuplicates()) { count = $0 }
+        .task { DevelopQueue.shared.refresh(in: Takes.shared.root, also: Takes.shared.others) }
     }
 }
 

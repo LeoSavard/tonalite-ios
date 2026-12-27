@@ -749,6 +749,10 @@ public struct CameraView: View {
     @State private var settingsBefore: RecordSettings?
     /// The control whose choices are open over the picture, if one is.
     @State private var open: ControlPanel?
+    /// The take just recorded, said for a few seconds in Standby's place, with the step that is left (the owner, 2026-12-26:
+    /// "it's not obvious that the process takes two steps").
+    @State private var recorded: Int?
+    @State private var recording = false
     /// The recorder's own figures (the GPU, frames, the meter) under the controls, for tests; off for shooting.
     @AppStorage("camera.details") private var details = false
     /// Held sideways, the controls against the left edge rather than the right (Settings → Hand, left-handed), as the
@@ -815,6 +819,15 @@ public struct CameraView: View {
             model.start(lab: lab, settings: script?.settings ?? settings.record)
         }
         .onChange(of: model.state) {
+            if model.state == .recording { (recording, recorded) = (true, nil) }
+            if script == nil, model.state == .standby, recording, recordSettings.capture == .mosaic {
+                let take = max(model.status.take, 1)
+                (recording, recorded) = (false, take)
+                Task {
+                    try? await Task.sleep(for: .seconds(7))
+                    if recorded == take { recorded = nil }
+                }
+            }
             if let script, scripted != script.id, model.state == .standby {
                 scripted = script.id
                 model.run(script) { dismiss() }
@@ -1172,7 +1185,7 @@ public struct CameraView: View {
         switch model.state {
         case .recording: return "\(takeTime) · take \(s.take)"
         case .busy: return "…"
-        default: return "Standby"
+        default: return recorded.map { "Take \($0) recorded · develop it in Videos" } ?? "Standby"
         }
     }
 
