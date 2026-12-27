@@ -106,6 +106,7 @@ struct VideosPage: View {
             await takes.refresh()
             await library.load()
             await TimelineSync.shared.syncAll()
+            await ClipGrades.shared.meetAll()
         }
         // Recorded with the camera over the page.
         .onChange(of: navigation.camera) { _, open in if !open { Task { await takes.refresh() } } }

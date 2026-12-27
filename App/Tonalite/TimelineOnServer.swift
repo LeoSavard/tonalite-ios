@@ -230,6 +230,10 @@ final class TimelineOnServer {
         if project.overlays.contains(where: { $0.speed != 1 || $0.soundApart }) && !YourServer.shared.laneSpeeds {
             return "Your server can’t play a lane’s clip at another speed, or apart from its sound, yet: export this timeline on this iPhone."
         }
+        // It draws a lane's clip with its clip's grade until it knows a lane's own (`laneGrades`).
+        if project.overlays.contains(where: { $0.grade != nil && !Grade.same($0.grade, library.edit($0.key).grade) }) && !YourServer.shared.laneGrades {
+            return "Your server can’t grade a lane’s clip apart from the library’s yet: export this timeline on this iPhone."
+        }
         if project.overlays.contains(where: { $0.lane < 0 }) && !YourServer.shared.lanesBelow {
             return "Your server can’t lay clips under the storyline yet: export this timeline on this iPhone."
         }

@@ -248,8 +248,8 @@ public struct ServerClipState: Decodable, Equatable, Sendable {
 /// | `volumeDb`, `muted` | `volumeDB`, `muted` | The same |
 /// | `steady` | `steady` | The same shifts; turned where the proxy is upright and the stored picture isn't. One by the phone's motion is kept and not shown on such a proxy; `budget` and `moved` are kept while the steadying is the server's |
 /// | `grade` | `grade` | `ServerEdit` ↔ `EditRecipe`, written over the server's so its other fields are kept |
-/// | `still` | `gradeFrom` = `server:<key>` | The server's still, a photo there: its edit is the grade, made in the photo editor in library mode. Never written |
-/// | `grade` without a still | `gradeFrom` = `server-grade:` | The server's own grade, shown, untouched until the phone makes a still of its own |
+/// | `still` | `gradeFrom` = `server:<key>` | The server's still, a photo there, whose edit is the grade: shown, and left alone until the clip is graded here, when its settings are written as `grade` and the still let go (the owner, 2026-12-26: the settings, not the frame) |
+/// | `grade` without a still | `gradeFrom` = `server-grade:` | The server's own grade, shown, untouched until the clip is graded here |
 /// | `gradeFrom` (seconds) | — | Kept |
 /// | `inS`, `outS` | — (a storyline item's) | Kept, named |
 /// | `turns` | — | Kept, named; shown (`shownTurns`) |
@@ -258,7 +258,7 @@ public struct ServerClipDocument: Codable, Equatable, Sendable {
 
     /// `ClipEdit.gradeFrom` for a grade made on the server's still: this, then the still's asset key.
     public static let stillPrefix = "server:"
-    /// `ClipEdit.gradeFrom` for a grade the server holds without a still the phone can open.
+    /// `ClipEdit.gradeFrom` for a grade the server holds as settings, not made here.
     public static let ownGrade = "server-grade:"
 
     public init(tree: [String: JSONValue] = [:]) { self.tree = tree }
@@ -299,8 +299,8 @@ public struct ServerClipDocument: Codable, Equatable, Sendable {
     public static func proxyTurns(clip: ServerClip, proxyUpright: Bool) -> Int { proxyUpright ? clip.upright % 4 : 0 }
 
     /// The phone's edit of the clip. `resolved` is the grade as `GET …/clips/{key}` gives it beside the edit;
-    /// `localStill` the phone's own still of the clip (a photo's key on the phone), when the grade is still the one
-    /// the phone last saw; `proxyTurns` as `proxyTurns(clip:proxyUpright:)`.
+    /// `localStill` the phone's own `gradeFrom` (the history of a grade made here), when the grade is still the one the
+    /// phone last saw; `proxyTurns` as `proxyTurns(clip:proxyUpright:)`.
     public func clipEdit(resolved: ServerEdit?, localStill: String? = nil, proxyTurns: Int = 0) -> ClipEdit {
         var e = ClipEdit()
         e.volumeDB = present("volumeDb")?.number ?? 0
@@ -308,23 +308,20 @@ public struct ServerClipDocument: Codable, Equatable, Sendable {
         e.steady = steady.flatMap { $0.turned(clockwise: proxyTurns) }
         if let still {
             e.gradeFrom = Self.stillPrefix + still
-            e.grade = (resolved ?? grade).map(\.recipe)
-        } else if let grade {
+        } else if grade != nil {
             e.gradeFrom = localStill ?? Self.ownGrade
-            e.grade = grade.recipe
         } else {
             e.gradeFrom = localStill
         }
-        // A film's frame has no ProRAW tone map: the server's edit at 12 reads it off, which grades nothing.
-        e.grade?.cameraToneMap = EditRecipe().cameraToneMap
-        if e.grade == EditRecipe() { e.grade = nil }
+        e.grade = shownGrade(resolved: resolved)
         return e
     }
 
     /// This edit with the phone's written over it: the level and mute; the steadying where the phone changed it;
-    /// the grade where it is the phone's to write (made on a still of the phone's, or cleared). Everything else as
-    /// the server sent it.
-    public func applying(_ edit: ClipEdit, proxyTurns: Int = 0) -> ServerClipDocument {
+    /// the grade where it is the phone's to write (made here, or cleared). Everything else as the server sent it.
+    /// `resolved` as `clipEdit`'s: what a grade made here is written over where the server's is a still's edit, so the
+    /// fields the phone doesn't know stay.
+    public func applying(_ edit: ClipEdit, resolved: ServerEdit? = nil, proxyTurns: Int = 0) -> ServerClipDocument {
         var t = tree
         t["volumeDb"] = .number(edit.volumeDB)
         t["muted"] = .bool(edit.muted)
@@ -338,20 +335,35 @@ public struct ServerClipDocument: Codable, Equatable, Sendable {
                 t["steady"] = nil
             }
         }
+        return ServerClipDocument(tree: t).applyingGrade(edit, resolved: resolved)
+    }
+
+    /// This edit with the phone's grade alone written over it: all that follows a clip of the phone's own to the server's
+    /// copy of it (the owner, 2026-12-26: "These settings should follow the clip between the phone and the server").
+    public func applyingGrade(_ edit: ClipEdit, resolved: ServerEdit? = nil) -> ServerClipDocument {
+        var t = tree
         switch edit.gradeFrom {
         case nil:
             (t["grade"], t["gradeFrom"], t["still"]) = (nil, nil, nil)
         case let from? where from.hasPrefix(Self.stillPrefix) || from == Self.ownGrade:
             break
         default:
+            let base = still == nil ? grade : resolved ?? grade
             t["still"] = nil
             if let recipe = edit.grade {
-                t["grade"] = .object(ServerEdit(recipe, over: grade).tree)
+                t["grade"] = .object(ServerEdit(recipe, over: base).tree)
             } else {
                 (t["grade"], t["gradeFrom"]) = (nil, nil)
             }
         }
         return ServerClipDocument(tree: t)
+    }
+
+    /// The grade as the clip shows it: the still's edit where it is made on one (`resolved`), else the edit's own; nil
+    /// where that changes nothing.
+    public func shownGrade(resolved: ServerEdit?) -> EditRecipe? {
+        let g = (still == nil ? grade : resolved ?? grade).map { Grade.of($0.recipe) }
+        return Grade.isNone(g) ? nil : g
     }
 
     /// What the server's edit holds that the phone's clip editor has no control for, each as a sentence: kept as it

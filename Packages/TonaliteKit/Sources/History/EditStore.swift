@@ -4,6 +4,7 @@
 // the web editor keeps one per device. One small JSON file per photo, written whole and atomically, so a crash or the
 // system stopping the app loses at most the last half-second.
 
+import Cut
 import Develop
 import Foundation
 
@@ -70,6 +71,22 @@ public struct PhotoEdit: Codable, Sendable, Equatable {
         let start = current.starting(cropped: crop)
         guard start != current else { return }
         _ = history.commit(start, base: History.original, checkpoint: false, session: session, now: now)
+    }
+
+    /// For a film's grade, opened on any of its frames: `settings` is the grade as the clip or the timeline's piece has it,
+    /// which is what counts (Cut's Grade.swift). Where this history doesn't stand there (it was changed on your server,
+    /// taken back by the timeline's Undo, or made elsewhere), the settings become its next version, and what it held
+    /// stays before them.
+    public mutating func goOn(from settings: EditRecipe, now: Date = Date()) {
+        guard !Grade.same(current, settings) else { return }
+        if let draft, draft.base == history.head { _ = history.commit(draft.recipe, base: history.head, checkpoint: false, session: nil, now: now) }
+        draft = nil
+        // One it had before is made current again, rather than written twice.
+        if let known = history.nodes.last(where: { Grade.same($0.recipe, settings) }) {
+            _ = history.checkout(known.id)
+        } else {
+            _ = history.commit(settings, base: history.head, checkpoint: false, session: nil, now: now)
+        }
     }
 
     /// For a photo on a server, as its history arrives: the recipe to show. The server's own rule (its

@@ -120,7 +120,7 @@ struct ContentView: View {
                         choose: { choosing = true },
                         open: { navigation.backToCamera = false; model.openRecent($0, longEdge: longEdge, list: RecentStore.shared.entries.map(\.key)) },
                         openFile: { navigation.backToCamera = false; model.forgetList(); model.receive($0, longEdge: longEdge) },
-                        grade: { navigation.backToCamera = false; model.forgetList(); model.receive($0, longEdge: longEdge, recent: false) },
+                        grade: { navigation.backToCamera = false; model.forgetList(); model.grade($0, longEdge: longEdge) },
                         openServer: { navigation.backToCamera = false; model.forgetList(); model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
                 } else {
                     editor(geometry)

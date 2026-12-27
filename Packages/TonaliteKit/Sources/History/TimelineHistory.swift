@@ -56,6 +56,7 @@ extension Project: HistoryDocument {
                 if x.fadeIn != y.fadeIn || x.fadeOut != y.fadeOut { out.insert("overlayFade.\(k)") }
                 if x.speed != y.speed { out.insert("overlaySpeed.\(k)") }
                 if x.level != y.level { out.insert("overlayLevel.\(k)") }
+                if x.grade != y.grade { out.insert("overlayGrade.\(k)") }
             }
         }
         return out
@@ -146,6 +147,7 @@ public enum TimelineStep {
             if pairs.contains(where: { $0.transform != $1.transform }) { parts.append("Overlay placed") }
             if pairs.contains(where: { $0.opacity != $1.opacity }) { parts.append("Overlay’s opacity") }
             if pairs.contains(where: { $0.title != $1.title }) { parts.append("Title changed") }
+            if pairs.contains(where: { $0.grade != $1.grade }) { parts.append("Overlay graded") }
             if let y = pairs.first(where: { $0.speed != $1.speed })?.1 {
                 parts.append("Overlay at " + Project.speedLabel(y.speed))
             }

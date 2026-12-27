@@ -40,8 +40,8 @@ struct HomeView: View {
     let open: (String) -> Void
     /// A file chosen in Files: kept as a shared photo is (`EditorModel.receive`).
     let openFile: (URL) -> Void
-    /// Opens a clip's frame for its grade: as `openFile`, but never listed in Recent.
-    let grade: (URL) -> Void
+    /// Opens a film's frame for its grade (GradeDesk.swift).
+    let grade: (GradeFrame) -> Void
     /// A photo on the server: its key and file name.
     let openServer: (String, String) -> Void
     @State private var navigation = HomeNavigation.shared
@@ -111,7 +111,7 @@ struct HomeView: View {
                 gone("This timeline isn’t here: it may have been deleted.", page: page)
             }
         case .clip(let key):
-            ClipEditorView(key: key, edit: grade, openServer: openServer)
+            ClipEditorView(key: key, edit: grade)
                 .onAppear { VideoRecents.shared.opened(VideoRecents.clip(key)) }
         case .take(let id):
             TakePage(id: id)
