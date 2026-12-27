@@ -453,15 +453,25 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Whether the photo about to be taken is with the flash: asked for, or on Auto in a room where the camera wants
     /// more light than 1/15 s at ISO 1000 (or one lit by the preview light, which is on because it is dark). (iOS's
-    /// own judgement is its photo output's, which is not there to ask.)
+    /// own judgement is its photo output's, which is not there to ask.) "Wants": the exposure it has, and the stops
+    /// by which that falls short of what it aims at (`exposureTargetOffset`), for an exposure may be held, by a hand
+    /// or otherwise, where the room asks for far more (the owner's phone, 2026-12-26: 1/120 s at ISO 640 in pitch
+    /// black, and no flash on Auto).
     private var lit: Bool {
         guard cameras == [.main], depthWay == .none, triple == nil, lensesAfter.isEmpty else { return false }
         switch lock.withLock({ (flash, light) }) {
         case (.off, _): return false
         case (.on, _): return true
-        case (.auto, let light): return light || (newestExposure?.light ?? 0) > 1000.0 / 15
+        case (.auto, let light):
+            let short = Double(devices[.main]?.exposureTargetOffset ?? 0)
+            let wanted = (newestExposure?.light ?? 0) * pow(2, -(short.isFinite ? short : 0))
+            lock.withLock { autoNote = String(format: "Auto: the room asks for %.0f (ISO × seconds; the flash from 67), the exposure %.1f stops from its aim", wanted, short) }
+            return light || wanted > 1000.0 / 15
         }
     }
+
+    /// What Auto last judged by, for the shot's notes. Under `lock`.
+    private var autoNote: String?
 
     /// The preview light: the phone's light held on, low, to see before the photo where the flash will fall and to
     /// tap what it should focus on (docs/PHOTO-MODE.md, "The flash"). It is not the flash: one colour, and far weaker.
@@ -1407,7 +1417,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let live = try ensureLive()
         if triple != nil { return try takeSequence(into: folder, date: date, live: live) }
         if !lensesAfter.isEmpty { return try takeSwapping(into: folder, date: date, live: live) }
-        if lit { return try takeLit(into: folder, date: date, live: live) }
+        let withFlash = lit
+        let judged = lock.withLock { () -> [String] in
+            defer { autoNote = nil }
+            return autoNote.map { [$0] } ?? []
+        }
+        if withFlash { return try takeLit(into: folder, date: date, live: live + judged) }
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
@@ -1423,7 +1438,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             if got != nil { break }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        var shotNotes = notes + setup + live
+        var shotNotes = notes + setup + live + judged
         if got == nil {
             // Two seconds: what came, and a note of what did not.
             got = lock.withLock { () -> Pending? in
@@ -1864,6 +1879,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             kept.restore()
             do { try rawFrames() } catch { said.append("after the flash: \((error as NSError).localizedDescription)") }
             said.append("after the flash: " + bringBack(why: "after the flash").note)
+        }
+        // The camera's own exposure running again, unless a hand holds it (the app sets that one again).
+        if ownExposure == nil, (try? camera.lockForConfiguration()) != nil {
+            if camera.isExposureModeSupported(.continuousAutoExposure) { camera.exposureMode = .continuousAutoExposure }
+            camera.unlockForConfiguration()
         }
         // The format given back took the focus and the preview light away: both as they were asked for.
         if lens == nil, let place { self.focus(at: place, exposing: ownExposure == nil) }
