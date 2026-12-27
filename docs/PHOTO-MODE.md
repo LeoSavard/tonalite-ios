@@ -226,8 +226,11 @@ after that. Before the exposure there were three steps: the session changed to i
 camera to meter and focus in it, until 1.2 s from the shutter; iOS's own sequence of lights before the exposure. The
 wait is now 0.3 s at most, and ends as soon as the camera says its exposure is steady (`-photo.flash.settle <seconds>`
 sets it, for a comparison): iOS meters and focuses again by its first lights whatever was waited before. Every lit
-shot's notes say how long each step took ("the flash's steps: …"). What is left to try, each on the phone, is in
-docs/FLASH-SPEED.md.
+shot's notes say how long each step took ("the flash's steps: …"), which is what says where to cut next. Not
+tried yet, each needing the phone: the camera kept in iOS's photo format while the flash is On, so that the shutter
+only asks for the photo (no change of format before it or after; the picture on the screen is then iOS's own, without
+our colours, scope or exposure by hand); the focus held before the shutter, which may shorten iOS's lights; and the
+phone's light at its most with a 'btp2' frame, no change at all, but one colour and far less light than the flash.
 
 The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
 phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.
