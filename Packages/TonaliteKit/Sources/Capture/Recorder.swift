@@ -247,6 +247,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         events.write("recorders", ["alive": Recorder.alive.withLock { Recorder.count }, "footprintMB": Telemetry.footprint() / 1_000_000])
         metal = MTLCreateSystemDefaultDevice()
         try Json.write(DeviceInfo.json(metal: metal), to: dir.appendingPathComponent("device.json"))
+        // The phone's cameras and their formats, beside it; off this thread, the camera not waiting for it.
+        let facts = dir.appendingPathComponent(CameraFacts.fileName)
+        DispatchQueue.global(qos: .utility).async { try? Json.write(CameraFacts.json(), to: facts) }
         try Json.write(Json.encodable(settings), to: dir.appendingPathComponent("settings.json"))
         say("settings: \(settings.summary)")
         guard let metal else { throw err("no Metal device") }
@@ -1153,6 +1156,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             }
         }
         if let info {
+            if latest == nil, info.sensorPattern != 3 {
+                events.write("sensor", ["pattern": info.sensorPattern, "readAs": "BGGR", "fromRow": info.firstRow,
+                                        "redAndBlueChangedOver": Btp2Frame.reading(pattern: info.sensorPattern)?.turned ?? false])
+            }
             latest = info
             if keepSample { sample = (info, pb) }
         }
@@ -1512,7 +1519,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: f.wordsPerRow, height: f.height, mipmapped: false)
         d.usage = [.shaderRead]
         d.storageMode = .shared
-        if let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue(),
+        // A frame read from its second row (`Btp2Frame.firstRow`) is copied: a surface is bound whole.
+        if f.firstRow == 0, let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue(),
            let t = metal.makeTexture(descriptor: d, iosurface: surface, plane: 0) {
             lock.withLock { surfaceBound += 1 }
             return t
@@ -1520,7 +1528,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(pb), let t = metal.makeTexture(descriptor: d) else { return nil }
-        t.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0, withBytes: base, bytesPerRow: CVPixelBufferGetBytesPerRow(pb))
+        let row = CVPixelBufferGetBytesPerRow(pb)
+        t.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0, withBytes: base + f.firstRow * row, bytesPerRow: row)
         lock.withLock { copied += 1 }
         return t
     }

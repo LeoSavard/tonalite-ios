@@ -295,13 +295,13 @@ public final class CameraControl {
             cam.setExposureModeCustom(duration: duration(CMTimeGetSeconds(cam.exposureDuration), capped: true), iso: i, completionHandler: nil)
             note["exposure"] = ["shutter": "from the meter", "iso": Double(i)]
         }
-        // Either held by hand: a step thirty times a second, which meters the other if it is the camera's, and holds
+        // Either held by hand: a step every frame, which meters the other if it is the camera's, and holds
         // what is held by hand there. On the phone (2026-12-12) a shutter and an ISO set as the session opened were
         // the camera's own a second later, the mode still custom: set once, they do not stay.
         let byHand = shutter != nil || fixedISO != nil
         if byHand, meter == nil {
             let t = DispatchSource.makeTimerSource(queue: queue)
-            t.schedule(deadline: .now() + 0.2, repeating: Self.stepEvery)
+            t.schedule(deadline: .now() + 0.2, repeating: stepEvery)
             t.setEventHandler { [weak self] in self?.step() }
             t.resume()
             meter = t
@@ -339,14 +339,18 @@ public final class CameraControl {
         log("controls", note)
     }
 
-    /// The time between steps: about a frame's. Five a second, each of up to a stop, were seen as steps in the picture
-    /// as the light changed (the owner, filming outdoors, 2026-12-27).
-    private static let stepEvery = 1.0 / 30
-    /// The part of what the meter asks for that a step gives, and the most a step moves, in stops: the exposure
-    /// follows the light within a third of a second or so, three stops a second at most, no step large enough to see.
-    private static let (stepGain, stepMost) = (0.12, 0.1)
+    /// The time between steps: a frame's (a sixtieth of a second at most often). Five a second, each of up to a stop,
+    /// were seen as steps in the picture as the light changed; thirty a second glided but still showed, and were slow
+    /// (the owner, filming, 2026-12-27): at sixty frames a second every other frame carried a whole step.
+    private var stepEvery: Double { 1 / Double(min(max(fps, 24), 60)) }
+    /// The part of what the meter asks for that a step gives, and the most a step moves, in stops: eight times the
+    /// offset a second (most of the way in a quarter of a second), five stops a second at most, each frame's share
+    /// too small to see. No more than a fifth of the offset a step: the meter answers a few frames late, and a larger
+    /// share would overshoot.
+    private var stepGain: Double { min(0.2, 8 * stepEvery) }
+    private var stepMost: Double { 5 * stepEvery }
 
-    /// One step thirty times a second, while the shutter or the ISO is held by hand: the one held by hand set again
+    /// One step a frame, while the shutter or the ISO is held by hand: the one held by hand set again
     /// if the camera has moved from it; the other, if it is the camera's, moved a small part of the way to the meter's
     /// target, so that it glides there rather than steps, and settles rather than hunts.
     private func step() {
@@ -359,8 +363,8 @@ public final class CameraControl {
         var wantDuration = shutter ?? nowDuration
         var wantISO = fixedISO ?? nowISO
         let offset = Double(cam.exposureTargetOffset)
-        if offset.isFinite, abs(offset) > 0.03 {
-            let factor = pow(2, max(-Self.stepMost, min(Self.stepMost, -offset * Self.stepGain)))
+        if offset.isFinite, abs(offset) > 0.02 {
+            let factor = pow(2, max(-stepMost, min(stepMost, -offset * stepGain)))
             if shutter != nil, fixedISO == nil { wantISO = iso(nowISO * Float(factor)) }
             if shutter == nil, fixedISO != nil { wantDuration = duration(CMTimeGetSeconds(nowDuration) * factor, capped: true) }
         }

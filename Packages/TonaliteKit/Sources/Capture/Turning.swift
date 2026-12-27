@@ -7,6 +7,7 @@
 //
 // To compare with the system's turn: launch with `-camera.turn.system YES`.
 
+#if canImport(UIKit) && !os(macOS)
 import SwiftUI
 import UIKit
 
@@ -33,3 +34,4 @@ struct TurnWatcher: UIViewControllerRepresentable {
         }
     }
 }
+#endif
