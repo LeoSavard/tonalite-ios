@@ -220,17 +220,28 @@ it before the shutter. It is not the flash: one colour, and far weaker, so the p
 nothing of the photo's. It goes out for the photo and comes back after. With it on, Auto fires (the room measures
 bright by it).
 
-**Its time** (the same day: "capturing a picture with the flash on is very slow"). Measured on the owner's phone on
-2026-12-25, two photos: the exposure began 2.1 and 2.8 s after the shutter, and the frames were back 0.5 and 0.7 s
-after that. Before the exposure there were three steps: the session changed to iOS's photo format; a wait for the
-camera to meter and focus in it, until 1.2 s from the shutter; iOS's own sequence of lights before the exposure. The
-wait is now 0.3 s at most, and ends as soon as the camera says its exposure is steady (`-photo.flash.settle <seconds>`
-sets it, for a comparison): iOS meters and focuses again by its first lights whatever was waited before. Every lit
-shot's notes say how long each step took ("the flash's steps: …"), which is what says where to cut next. Not
-tried yet, each needing the phone: the camera kept in iOS's photo format while the flash is On, so that the shutter
-only asks for the photo (no change of format before it or after; the picture on the screen is then iOS's own, without
-our colours, scope or exposure by hand); the focus held before the shutter, which may shorten iOS's lights; and the
-phone's light at its most with a 'btp2' frame, no change at all, but one colour and far less light than the flash.
+**Its time** (the same day: "capturing a picture with the flash on is very slow"). Every lit shot's notes time each
+step ("the flash's steps: …") and say the camera's exposure and white before, as the photo is asked for and after.
+Measured on the owner's phone, 2026-12-25 to 27, in the dark: the session's change to iOS's photo format 0.3 s; iOS's
+own lights before the exposure 2.0 to 2.7 s for a camera just arrived in the format; the frames back 0.4 to 0.6 s after
+the photo. From the shutter to the flash 2.5 to 2.8 s. Tried, and what came of it:
+
+- The wait for the camera to meter in the photo format, once until 1.2 s from the shutter, now 0.3 s at most
+  (`-photo.flash.settle <seconds>`): nothing gained in all, iOS's lights are as much longer.
+- The focus held before the shutter (a tap's, found by the preview light): nothing gained; kept, it is the tap's focus.
+- Frames held to 1/30 s in the photo format (`-photo.flash.cap YES`): the files' white wandered (AsShotNeutral is
+  0.544, 1, 0.427 in every photo without it), with or without a wait for the white, and the time was no shorter the
+  second day. Off.
+
+**Fast flash** (Settings, Camera, `photo.fastFlash`; the owner, 2026-12-27: "a separate option called fast flash,
+toggled in the settings and not set by default for new users, keep our stack whole for now"). With it, while the flash
+is On, the camera stays in iOS's photo format with the photo output in the frames' place (`StillCamera.settleArmed`),
+so the change of format and the camera's settling in it are done before the shutter, and the shutter only asks for
+the photo (`takeArmed`). Meanwhile no 'btp2' frame comes: the screen shows iOS's own preview (our colour layer is taken
+off, `PhotoModel.inPhotoFormat`), the scope stands still, and a shutter or ISO held by hand waits until the frames are
+back. A tap focuses and exposes as ever, the slider holds the lens, the preview light lights. Anything that needs the
+frames (the flash put on Auto or out, another mode, a series) has them back first (`ensureLive`, `disarm`). Auto is as
+without it. Off, nothing of this runs.
 
 The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
 phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.

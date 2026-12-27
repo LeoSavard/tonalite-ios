@@ -451,7 +451,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// The flash (FlashPhoto.swift), for `take` with one lens and no depth. Under `lock`.
     private var flash = FlashChoice.off
-    public func setFlash(_ choice: FlashChoice) { lock.withLock { flash = choice } }
+    public func setFlash(_ choice: FlashChoice) {
+        lock.withLock { flash = choice }
+        rearm()
+    }
 
     /// Whether the photo about to be taken is with the flash: asked for, or on Auto in a room where the camera wants
     /// more light than 1/15 s at ISO 1000 (or one lit by the preview light, which is on because it is dark). (iOS's
@@ -711,7 +714,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     public func close() {
         motion.watch(nil)
         motion.stop()
-        lock.withLock { running = false; pending = nil; newestFrame = nil }
+        lock.withLock { running = false; pending = nil; newestFrame = nil; photoFormatHeld = false }
+        flashGate.withLock { armed = nil }
         for o in lock.withLock({ observers }) { NotificationCenter.default.removeObserver(o) }
         lock.withLock { observers = [] }
         session.stopRunning()
@@ -766,6 +770,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// shown one at a time); nil for both gives the camera its own exposure again.
     public func expose(seconds: Double?, iso: Float?) {
         lock.withLock { handExposed = seconds == nil && iso == nil ? nil : (seconds, iso) }
+        // Fast flash: the photo format is iOS's to expose; the hand's is set when the frames are back (`disarm`).
+        if lock.withLock({ photoFormatHeld }) { return }
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         defer { dev.unlockForConfiguration() }
         if seconds == nil, iso == nil {
@@ -1425,10 +1431,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Takes a shot into `folder`: the first frame of each camera after now, the depth, and `shot.json`. Blocks for
     /// as long as it takes (a frame or two, the depth alone a second more, then the files): call it off the main thread.
     public func take(into folder: URL, date: Date = Date()) throws -> Shot {
-        let live = try ensureLive()
+        let withFlash = lit
+        let live = try ensureLive(lit: withFlash)
         if triple != nil { return try takeSequence(into: folder, date: date, live: live) }
         if !lensesAfter.isEmpty { return try takeSwapping(into: folder, date: date, live: live) }
-        let withFlash = lit
         let judged = lock.withLock { () -> [String] in
             defer { autoNote = nil }
             return autoNote.map { [$0] } ?? []
@@ -1783,27 +1789,54 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// TIFF's orientation for a picture the sensor reads that must turn `rotation` degrees clockwise to stand upright.
     /// One photo with the flash, and the camera back as it was: the photo output in the frames' place, in the running
     /// session, as the LiDAR camera takes the camera's for the depth (`depthSwappedIn`).
-    private func flashSwappedIn() -> (taken: Result<FlashPhoto.Taken, Error>, notes: [String]) {
+    /// What a photo with the flash needs kept from the moment the photo output took the frames' place.
+    private struct FlashIn {
+        let flash: FlashPhoto
+        let kept: CameraFormat
+        let video: AVCaptureVideoDataOutput
+        let camera: AVCaptureDevice
+        let fits: Bool
+        let began: Double
+        let swapped: Double
+        let focus: String
+        let capped: Bool
+        let exposedBefore: String
+        let lens: Float?
+        let place: CGPoint?
+        let lightOn: Bool
+    }
+
+    private static func hostClock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+
+    /// A camera's exposure and white, for the notes.
+    private static func exposure(_ camera: AVCaptureDevice) -> String {
+        let g = camera.deviceWhiteBalanceGains
+        return String(format: "1/%.0f s, ISO %.0f, white %.2f %.2f %.2f", 1 / max(camera.exposureDuration.seconds, 1e-6), camera.iso,
+                      g.redGain, g.greenGain, g.blueGain)
+    }
+
+    /// The preview light out: the flash's own lights meter and take the photo.
+    private func lightOut(_ camera: AVCaptureDevice) {
+        guard (try? camera.lockForConfiguration()) != nil else { return }
+        if camera.hasTorch, camera.torchMode != .off { camera.torchMode = .off }
+        camera.unlockForConfiguration()
+    }
+
+    /// The photo output in the frames' place, the camera in iOS's photo format: for one photo (`forTake`), or to stay
+    /// (fast flash). Nil: the camera is not running as that needs.
+    private func flashIn(forTake: Bool) -> FlashIn? {
+        func clock() -> Double { Self.hostClock() }
+        func exposure() -> String { devices[.main].map(Self.exposure) ?? "" }
         guard session.isRunning, videoOutputs.count == 1, let video = videoOutputs.first, let camera = devices[.main] else {
-            return (.failure(err("The flash needs the camera running")), [])
+            return nil
         }
-        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
         lock.withLock { reviving = true }
         let began = clock(), kept = CameraFormat(camera), flash = FlashPhoto()
         let (lens, place, lightOn) = lock.withLock { (handLens, tapped, light) }
         // Where the lens is, and whether it has stopped: a tap's focus found by the preview light is held as it is.
         let lensWas = camera.lensPosition, steady = !camera.isAdjustingFocus
-        func exposure() -> String {
-            let g = camera.deviceWhiteBalanceGains
-            return String(format: "1/%.0f s, ISO %.0f, white %.2f %.2f %.2f", 1 / max(camera.exposureDuration.seconds, 1e-6), camera.iso,
-                          g.redGain, g.greenGain, g.blueGain)
-        }
         let exposedBefore = exposure()
-        // The preview light out: the flash's own lights meter and take the photo.
-        if lightOn, (try? camera.lockForConfiguration()) != nil {
-            if camera.torchMode != .off { camera.torchMode = .off }
-            camera.unlockForConfiguration()
-        }
+        if forTake, lightOn { lightOut(camera) }
         session.beginConfiguration()
         session.removeOutput(video)
         let fits = session.canAddOutput(flash.output)
@@ -1853,51 +1886,22 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
         let stops = lock.withLock { bias }
         if stops != 0 { setBias(stops) }
-        let swapped = clock()
-        var metered = swapped, settled = true, exposedAsked = ""
-        let taken = Result { () throws -> FlashPhoto.Taken in
-            guard fits, ![.appleLog, .appleLog2].contains(camera.activeColorSpace) else { throw err("The camera refuses a photo with the flash") }
-            try flash.prepare()
-            // The camera meters again in its photo format, what the flash is weighed against: a moment for that, no
-            // more (it was 1.2 s from the shutter until 2026-12-26), for iOS meters and focuses again by the flash's
-            // first lights. `-photo.flash.settle <seconds>` sets the moment, for a comparison.
-            let most = (UserDefaults.standard.object(forKey: "photo.flash.settle") as? NSNumber)?.doubleValue ?? (capped ? 0.6 : 0.3)
-            while clock() - swapped < most {
-                settled = !camera.isAdjustingExposure && !(capped && camera.isAdjustingWhiteBalance)
-                if settled, clock() - swapped >= 0.05 { break }
-                Thread.sleep(forTimeInterval: 0.01)
-            }
-            metered = clock()
-            exposedAsked = exposure()
-            return try flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
-        }
-        let photographed = clock(), exposedAfter = exposure()
-        var said = flash.found.isEmpty ? [] : [flash.found]
-        said.append("the flash's focus: " + focus)
-        // Which exposure is whose: the camera's before the change of format, in the photo format as the photo was asked
-        // for, and as iOS left it once the photo was in hand (the file says its own).
-        said.append("the camera's exposure and white: \(exposedBefore) before, \(exposedAsked) as the photo was asked for, \(exposedAfter) after it"
-                    + (capped ? "; frames held to 1/30 s" : "; frames not held to 1/30 s"))
-        // Where the time went (the owner, 2026-12-26: "reduce the time taken for each step").
-        var steps = String(format: "the flash's steps: the camera in its photo format after %.0f ms, metering %.0f ms%@",
-                           (swapped - began) * 1000, (metered - swapped) * 1000, settled ? "" : " (still adjusting)")
-        if case .success(let t) = taken {
-            if let b = t.began, let e = t.exposed {
-                steps += String(format: ", iOS's lights before the exposure %.0f ms (begun %.0f ms after asked)", (e - b) * 1000, b * 1000)
-            }
-            if let e = t.exposed, let h = t.handed { steps += String(format: ", the file %.0f ms after the exposure began", (h - e) * 1000) }
-        }
-        steps += String(format: ", in all %.0f ms to the photo in hand", (photographed - began) * 1000)
-        said.append(steps)
+        return FlashIn(flash: flash, kept: kept, video: video, camera: camera, fits: fits, began: began, swapped: clock(), focus: focus,
+                       capped: capped, exposedBefore: exposedBefore, lens: lens, place: place, lightOn: lightOn)
+    }
 
+    /// The frames back in the photo output's place, the camera as it was: `flashIn` undone. Adds what happened to `said`.
+    private func flashOut(_ f: FlashIn, said: inout [String]) {
+        func clock() -> Double { Self.hostClock() }
+        let left = clock()
         session.beginConfiguration()
-        if session.outputs.contains(flash.output) { session.removeOutput(flash.output) }
+        if session.outputs.contains(f.flash.output) { session.removeOutput(f.flash.output) }
         session.sessionPreset = .inputPriority
-        let writes = session.canAddOutput(video)
-        if writes { session.addOutput(video) }
-        kept.restore()
+        let writes = session.canAddOutput(f.video)
+        if writes { session.addOutput(f.video) }
+        f.kept.restore()
         session.commitConfiguration()
-        if let conn = video.connection(with: .video) {
+        if let conn = f.video.connection(with: .video) {
             if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
             if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
         }
@@ -1910,8 +1914,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 back = lock.withLock { frameCount } > before
                 if !back { Thread.sleep(forTimeInterval: 0.01) }
             }
-            said.append(String(format: back ? "after the flash: frames again %.0f ms after they left, %.0f ms after the photo"
-                               : "after the flash: no frame in 1.5 s", (clock() - began) * 1000, (clock() - photographed) * 1000))
+            said.append(String(format: back ? "after the flash: frames again %.0f ms after the photo format was left" : "after the flash: no frame in 1.5 s",
+                               (clock() - left) * 1000))
         } catch {
             said.append("after the flash: \((error as NSError).localizedDescription)")
         }
@@ -1919,26 +1923,189 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             lock.withLock { reviving = false }
         } else {
             session.stopRunning()
-            kept.restore()
+            f.kept.restore()
             do { try rawFrames() } catch { said.append("after the flash: \((error as NSError).localizedDescription)") }
             said.append("after the flash: " + bringBack(why: "after the flash").note)
         }
         // The camera's own exposure running again, unless a hand holds it (the app sets that one again).
-        if ownExposure == nil, (try? camera.lockForConfiguration()) != nil {
-            if camera.isExposureModeSupported(.continuousAutoExposure) { camera.exposureMode = .continuousAutoExposure }
-            camera.unlockForConfiguration()
+        if ownExposure == nil, (try? f.camera.lockForConfiguration()) != nil {
+            if f.camera.isExposureModeSupported(.continuousAutoExposure) { f.camera.exposureMode = .continuousAutoExposure }
+            f.camera.unlockForConfiguration()
         }
         // The format given back took the focus and the preview light away: both as they were asked for.
-        if lens == nil, let place { self.focus(at: place, exposing: ownExposure == nil) }
+        if f.lens == nil, let place = f.place { self.focus(at: place, exposing: ownExposure == nil) }
+        if f.lightOn { applyLight() }
+    }
+
+    /// One photo with the flash, and the camera back as it was: the photo output in the frames' place, in the running
+    /// session, as the LiDAR camera takes the camera's for the depth (`depthSwappedIn`).
+    private func flashSwappedIn() -> (taken: Result<FlashPhoto.Taken, Error>, notes: [String]) {
+        guard let f = flashIn(forTake: true) else { return (.failure(err("The flash needs the camera running")), []) }
+        func clock() -> Double { Self.hostClock() }
+        func exposure() -> String { Self.exposure(f.camera) }
+                var metered = f.swapped, settled = true, exposedAsked = ""
+        let taken = Result { () throws -> FlashPhoto.Taken in
+            guard f.fits, ![.appleLog, .appleLog2].contains(f.camera.activeColorSpace) else { throw err("The camera refuses a photo with the flash") }
+            try f.flash.prepare()
+            // The camera meters again in its photo format, what the flash is weighed against: a moment for that, no
+            // more (it was 1.2 s from the shutter until 2026-12-26), for iOS meters and focuses again by the flash's
+            // first lights. `-photo.flash.settle <seconds>` sets the moment, for a comparison.
+            let most = (UserDefaults.standard.object(forKey: "photo.flash.settle") as? NSNumber)?.doubleValue ?? (f.capped ? 0.6 : 0.3)
+            while clock() - f.swapped < most {
+                settled = !f.camera.isAdjustingExposure && !(f.capped && f.camera.isAdjustingWhiteBalance)
+                if settled, clock() - f.swapped >= 0.05 { break }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            metered = clock()
+            exposedAsked = exposure()
+            return try f.flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
+        }
+        let photographed = clock(), exposedAfter = exposure()
+        var said = f.flash.found.isEmpty ? [] : [f.flash.found]
+        said.append("the flash's focus: " + f.focus)
+        // Which exposure is whose: the camera's before the change of format, in the photo format as the photo was asked
+        // for, and as iOS left it once the photo was in hand (the file says its own).
+        said.append("the camera's exposure and white: \(f.exposedBefore) before, \(exposedAsked) as the photo was asked for, \(exposedAfter) after it"
+                    + (f.capped ? "; frames held to 1/30 s" : "; frames not held to 1/30 s"))
+        // Where the time went (the owner, 2026-12-26: "reduce the time taken for each step").
+        var steps = String(format: "the flash's steps: the camera in its photo format after %.0f ms, metering %.0f ms%@",
+                           (f.swapped - f.began) * 1000, (metered - f.swapped) * 1000, settled ? "" : " (still adjusting)")
+        if case .success(let t) = taken {
+            if let b = t.began, let e = t.exposed {
+                steps += String(format: ", iOS's lights before the exposure %.0f ms (begun %.0f ms after asked)", (e - b) * 1000, b * 1000)
+            }
+            if let e = t.exposed, let h = t.handed { steps += String(format: ", the file %.0f ms after the exposure began", (h - e) * 1000) }
+        }
+        steps += String(format: ", in all %.0f ms to the photo in hand", (photographed - f.began) * 1000)
+        said.append(steps)
+
+        flashOut(f, said: &said)
+        said.append(String(format: "after the flash: the camera as it was %.0f ms after the photo", (clock() - photographed) * 1000))
+        for line in said { say("photo: " + line) }
+        return (taken, said)
+    }
+
+    // MARK: Fast flash
+
+    /// Fast flash (Settings, Camera; the owner, 2026-12-27: "a separate option called fast flash ... not set by default"):
+    /// while the flash is On the camera stays in iOS's photo format, the photo output in the frames' place, so that the
+    /// shutter only asks for the photo. The change of format, and the camera's metering in it, are done before the
+    /// shutter instead of after it (measured without it on the owner's phone: 2.5 to 2.8 s from the shutter to the flash,
+    /// of which 0.3 s the change and the rest iOS's lights, longer for a camera that has not yet settled in the format).
+    /// Meanwhile no 'btp2' frame comes: the picture on the screen is iOS's own preview, and the scope and the exposure by
+    /// hand wait. Auto, and every other kind of photo, are as without it. Under `lock`.
+    private var fastFlash = false
+    /// The camera held in iOS's photo format for it; nil, not held. Under `flashGate`, which every change of it and every
+    /// photo with the flash holds; `photoFormatHeld`, under `lock`, says the same to whoever must not wait for the gate.
+    private var armed: FlashIn?
+    private var photoFormatHeld = false
+    private let flashGate = NSLock()
+    private let arming = DispatchQueue(label: "still.arming", qos: .userInitiated)
+    /// Told, from any queue, when the camera goes into iOS's photo format to stay (true) and when it is back (false):
+    /// the screen shows iOS's own preview meanwhile.
+    public var onFastFlash: (@Sendable (Bool) -> Void)?
+
+    public func setFastFlash(_ on: Bool) {
+        lock.withLock { fastFlash = on }
+        rearm()
+    }
+
+    private var wantsArmed: Bool {
+        guard cameras == [.main], depthWay == .none, triple == nil, lensesAfter.isEmpty else { return false }
+        return lock.withLock { fastFlash && flash == .on && running && lostReason == nil }
+    }
+
+    /// The camera into the photo format or out of it, as the flash and the setting now ask, off the caller's thread.
+    private func rearm() {
+        arming.async { [weak self] in
+            guard let self else { return }
+            self.flashGate.withLock { self.settleArmed() }
+        }
+    }
+
+    /// Under `flashGate`.
+    private func settleArmed() {
+        let want = wantsArmed
+        if want, armed == nil {
+            guard let f = flashIn(forTake: false) else { return }
+            do {
+                guard f.fits, ![.appleLog, .appleLog2].contains(f.camera.activeColorSpace) else { throw err("The camera refuses a photo with the flash") }
+                try f.flash.prepare()
+                // The camera's own exposure, in this format: the flash is weighed against it.
+                if (try? f.camera.lockForConfiguration()) != nil {
+                    if f.camera.isExposureModeSupported(.continuousAutoExposure) { f.camera.exposureMode = .continuousAutoExposure }
+                    f.camera.unlockForConfiguration()
+                }
+                armed = f
+                lock.withLock { photoFormatHeld = true }
+                if f.lightOn { applyLight() }
+                say(String(format: "photo: fast flash: the camera in its photo format after %.0f ms, to stay", (f.swapped - f.began) * 1000))
+                onFastFlash?(true)
+            } catch {
+                var said = ["fast flash: " + (error as NSError).localizedDescription]
+                flashOut(f, said: &said)
+                for line in said { say("photo: " + line) }
+            }
+        } else if !want, let f = armed {
+            disarm(f)
+        }
+    }
+
+    /// Under `flashGate`.
+    private func disarm(_ f: FlashIn) {
+        armed = nil
+        lock.withLock { photoFormatHeld = false }
+        var said = ["fast flash: the camera back to its frames"]
+        flashOut(f, said: &said)
+        // What a hand holds, set again in the frames' format.
+        holdAgain()
+        for line in said { say("photo: " + line) }
+        onFastFlash?(false)
+    }
+
+    /// One photo with the flash from the camera held in its photo format. Under `flashGate`.
+    private func takeArmed(_ f: FlashIn) -> (taken: Result<FlashPhoto.Taken, Error>, notes: [String]) {
+        func clock() -> Double { Self.hostClock() }
+        var said = f.flash.found.isEmpty ? [] : [f.flash.found]
+        if !session.isRunning, lock.withLock({ running }) { session.startRunning() }
+        guard session.isRunning else {
+            disarm(f)
+            return (.failure(err("The camera had stopped. Take the photo again.")), said)
+        }
+        let (lens, place, lightOn) = lock.withLock { (handLens, tapped, light) }
+        if lightOn { lightOut(f.camera) }
+        said.append("the flash's focus: " + (lens != nil ? "held by hand" : place.map { String(format: "on the place tapped (%.2f, %.2f)", $0.x, $0.y) } ?? "the camera's own"))
+        let asked = clock(), exposedAsked = Self.exposure(f.camera)
+        let taken = Result { try f.flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90) }
+        let photographed = clock()
+        said.append("the camera's exposure and white: \(exposedAsked) as the photo was asked for, \(Self.exposure(f.camera)) after it")
+        var steps = String(format: "the flash's steps, fast flash: the camera in its photo format since %.1f s", asked - f.swapped)
+        if case .success(let t) = taken {
+            if let b = t.began, let e = t.exposed {
+                steps += String(format: ", iOS's lights before the exposure %.0f ms (begun %.0f ms after asked)", (e - b) * 1000, b * 1000)
+            }
+            if let e = t.exposed, let h = t.handed { steps += String(format: ", the file %.0f ms after the exposure began", (h - e) * 1000) }
+        }
+        steps += String(format: ", in all %.0f ms to the photo in hand", (photographed - asked) * 1000)
+        said.append(steps)
         if lightOn { applyLight() }
         for line in said { say("photo: " + line) }
         return (taken, said)
     }
 
+    /// One photo with the flash: from the camera held for it (fast flash), or with the photo output swapped in and out.
+    private func flashPhoto() -> (taken: Result<FlashPhoto.Taken, Error>, notes: [String]) {
+        flashGate.withLock {
+            settleArmed()
+            if let f = armed { return takeArmed(f) }
+            return flashSwappedIn()
+        }
+    }
+
     /// `take` with the flash: iOS's own RAW of the lens, and `shot.json`.
     private func takeLit(into folder: URL, date: Date, live: [String]) throws -> Shot {
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
-        let swapped = flashSwappedIn()
+        let swapped = flashPhoto()
         let lit = try swapped.taken.get()
         var camera = Shot.Camera(name: CaptureCamera.main.rawValue, file: "", width: lit.width, height: lit.height, time: lit.time)
         camera.exposureSeconds = (lit.exif[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue
@@ -2283,7 +2450,19 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Before a shot: a session that stopped giving frames (stopped, interrupted, an error) brought back first; if
     /// it cannot be, a plain error rather than a shutter that waits for nothing. Returns what to note in the shot.
-    private func ensureLive() throws -> [String] {
+    private func ensureLive(lit: Bool = false) throws -> [String] {
+        // Fast flash holds the camera where no frame comes: its own photo is taken from there; anything else has the
+        // frames back first.
+        let inPhotoFormat = flashGate.withLock { () -> Bool in
+            if lit { settleArmed() } else if let f = armed { disarm(f) }
+            return armed != nil
+        }
+        if inPhotoFormat {
+            return lock.withLock {
+                defer { events = [] }
+                return events
+            }
+        }
         let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         // A frame may be as long as the format allows (a hand's exposure): stalled only well past that.
         let stale = max(1.0, 3 * longestFrame)

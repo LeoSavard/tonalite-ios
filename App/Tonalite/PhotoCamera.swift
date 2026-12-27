@@ -30,6 +30,8 @@ enum PhotoOptions {
     static let seriesKey = "photo.series"
     /// The flash (`FlashChoice`).
     static let flashKey = "photo.flash"
+    /// Fast flash (Settings, Camera): the camera kept in iOS's photo format while the flash is On. Off unless set.
+    static let fastFlashKey = "photo.fastFlash"
 }
 
 /// What was set on photo mode's screen, and its last shot, while the app runs: the camera left (for the editor, for video,
@@ -208,10 +210,13 @@ final class PhotoModel {
         cam.onLost = Self.lostHandler(self, cam)
         cam.onBias = Self.biasHandler(self, cam)
         cam.onLens = Self.lensHandler(self, cam)
+        cam.onFastFlash = Self.fastFlashHandler(self, cam)
+        inPhotoFormat = false
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
                 camera = cam
+                cam.setFastFlash(UserDefaults.standard.bool(forKey: PhotoOptions.fastFlashKey))
                 cam.setFlash(flash)
                 previewLight = false
                 if PhotoSession.shared.bias != 0 { cam.setBias(PhotoSession.shared.bias) }
@@ -279,6 +284,15 @@ final class PhotoModel {
     }
 
     /// What Camera Control moved, from its queue, into the model (made here for the reason `say` is).
+    /// Fast flash has the camera in iOS's photo format: no frame of ours comes, and the picture is iOS's own preview.
+    private(set) var inPhotoFormat = false
+
+    func setFastFlash(_ on: Bool) { camera?.setFastFlash(on) }
+
+    nonisolated private static func fastFlashHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (Bool) -> Void {
+        { on in Task { @MainActor in if model.camera === cam { model.inPhotoFormat = on } } }
+    }
+
     nonisolated private static func biasHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (Float) -> Void {
         { [weak model, weak cam] v in Task { @MainActor in if let model, let cam, model.camera === cam { PhotoSession.shared.bias = v } } }
     }
@@ -720,6 +734,7 @@ struct PhotoModeView: View {
     @AppStorage(PhotoOptions.depthKey) private var depth = true
     @AppStorage(PhotoOptions.seriesKey) private var seriesChoice = ""
     @AppStorage(PhotoOptions.flashKey) private var flashChoice = FlashChoice.off.rawValue
+    @AppStorage(PhotoOptions.fastFlashKey) private var fastFlash = false
     @AppStorage(PanoramaOptions.onKey) private var panoramaOn = false
     @AppStorage(PanoramaOptions.lensKey) private var panoramaLens = CaptureCamera.main.rawValue
     @AppStorage(PanoramaOptions.holdKey) private var hold = true
@@ -848,6 +863,7 @@ struct PhotoModeView: View {
         .onChange(of: model.state == .taking || model.state == .exposing || model.panorama.taking) { _, on in MergeGate.shared.capturing(on) }
         .onChange(of: scope) { model.watch(scope != nil) }
         .onChange(of: flash) { model.setFlash(flash) }
+        .onChange(of: fastFlash) { model.setFastFlash(fastFlash) }
         .onChange(of: model.lensMoves) { (focusing, focusTaps) = (true, focusTaps + 1) }
         // Turned end for end the screen's size is the same, and only the island has changed sides.
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
@@ -1084,6 +1100,7 @@ struct PhotoModeView: View {
         if flash != .off {
             all.append(("Flash", (flash == .auto ? "Fires when it is dark." : "Fires with every photo.")
                         + (model.handLens == nil ? " It focuses where you tapped, or by itself." : "")))
+            if model.inPhotoFormat { all.append(("Fast flash", "The camera is kept ready for the flash. The picture here is the iPhone's own meanwhile; shutter and ISO are the camera's.")) }
         }
         if model.previewLight { all.append(("Preview light", "Shows where the flash will fall, and lets you tap what to focus on. The flash itself is brighter.")) }
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
@@ -1636,7 +1653,7 @@ struct PhotoModeView: View {
         ZStack {
             Color.black
             if let layer = model.layer {
-                PhotoPreview(layer: layer, colour: model.colour, turned: model.turned, press: press) { p in
+                PhotoPreview(layer: layer, colour: model.inPhotoFormat ? nil : model.colour, turned: model.turned, press: press) { p in
                     // With a menu open the tap closes it, and focuses nothing.
                     if closeMenus() { return }
                     if model.focus(atLayerPoint: p) {

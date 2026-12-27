@@ -15,6 +15,7 @@ struct CameraSettingsView: View {
     var inCamera = false
     @State private var rules = SendRules.saved
     @AppStorage(HardwareButton.key) private var hardwareButton = true
+    @AppStorage(PhotoOptions.fastFlashKey) private var fastFlash = false
 
     var body: some View {
         Form {
@@ -22,6 +23,7 @@ struct CameraSettingsView: View {
                 recording
                 developed
                 if !inCamera { sending }
+                flashSection
                 if HardwareButton.present { button }
                 Section {
                     Button("Reset to defaults", role: .destructive) { (store.record, hardwareButton) = (RecordSettings(), true) }
@@ -86,6 +88,16 @@ struct CameraSettingsView: View {
                 }
             }
             .font(.footnote).foregroundStyle(Color.fg2)
+        }
+    }
+
+    /// Fast flash (docs/PHOTO-MODE.md, "Fast flash"): off unless set (the owner, 2026-12-27).
+    private var flashSection: some View {
+        Section {
+            Toggle("Fast flash", isOn: $fastFlash)
+                .identified("camera.fastFlash")
+            Hint("With the flash on, the photo is taken sooner after the shutter.",
+                 more: "The camera is kept ready for the flash while it is on. The picture on the screen is then the iPhone’s own, without Tonalité’s colours or scope, and the shutter and ISO are the camera’s. With the flash on Auto or off, nothing changes.")
         }
     }
 
