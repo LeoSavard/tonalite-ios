@@ -463,8 +463,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         case (.off, _): return false
         case (.on, _): return true
         case (.auto, let light):
-            let short = Double(devices[.main]?.exposureTargetOffset ?? 0)
-            let wanted = (newestExposure?.light ?? 0) * pow(2, -(short.isFinite ? short : 0))
+            // In pitch black iOS says minus infinity: as short as it ever says otherwise.
+            let short = max(Double(devices[.main]?.exposureTargetOffset ?? 0), -8)
+            let wanted = (newestExposure?.light ?? 0) * pow(2, -(short.isNaN ? 0 : short))
             lock.withLock { autoNote = String(format: "Auto: the room asks for %.0f (ISO × seconds; the flash from 67), the exposure %.1f stops from its aim", wanted, short) }
             return light || wanted > 1000.0 / 15
         }
@@ -1782,7 +1783,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let (lens, place, lightOn) = lock.withLock { (handLens, tapped, light) }
         // Where the lens is, and whether it has stopped: a tap's focus found by the preview light is held as it is.
         let lensWas = camera.lensPosition, steady = !camera.isAdjustingFocus
-        func exposure() -> String { String(format: "1/%.0f s, ISO %.0f", 1 / max(camera.exposureDuration.seconds, 1e-6), camera.iso) }
+        func exposure() -> String {
+            let g = camera.deviceWhiteBalanceGains
+            return String(format: "1/%.0f s, ISO %.0f, white %.2f %.2f %.2f", 1 / max(camera.exposureDuration.seconds, 1e-6), camera.iso,
+                          g.redGain, g.greenGain, g.blueGain)
+        }
         let exposedBefore = exposure()
         // The preview light out: the flash's own lights meter and take the photo.
         if lightOn, (try? camera.lockForConfiguration()) != nil {
@@ -1803,10 +1808,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if (try? camera.lockForConfiguration()) != nil {
             if camera.videoZoomFactor != 1 { camera.videoZoomFactor = 1 }
             if [.appleLog, .appleLog2].contains(camera.activeColorSpace), camera.activeFormat.supportedColorSpaces.contains(.P3_D65) { camera.activeColorSpace = .P3_D65 }
-            // A frame no longer than 1/30 s: in the dark iOS let them run long, and took the photo at 1/4 s with its
-            // lights on for 2.4 to 2.7 s before it (the owner's phone, 2026-12-26). A trial: iOS may not heed it.
+            // A frame no longer than 1/30 s, only with `-photo.flash.cap YES`: tried on the owner's phone on 2026-12-27,
+            // iOS's lights were shorter with it (about 1.25 s, from 2.4 to 2.7 s), but the files' white was no longer the
+            // flash's (AsShotNeutral 0.544, 1, 0.427 in every photo without it; a different one in each with it).
             let cap = CMTime(value: 1, timescale: 30)
-            if camera.activeVideoMaxFrameDuration > cap,
+            if UserDefaults.standard.bool(forKey: "photo.flash.cap"), camera.activeVideoMaxFrameDuration > cap,
                camera.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameDuration <= cap && cap <= $0.maxFrameDuration }) {
                 if camera.activeVideoMinFrameDuration > cap { camera.activeVideoMinFrameDuration = cap }
                 camera.activeVideoMaxFrameDuration = cap
@@ -1855,7 +1861,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         said.append("the flash's focus: " + focus)
         // Which exposure is whose: the camera's before the change of format, in the photo format as the photo was asked
         // for, and as iOS left it once the photo was in hand (the file says its own).
-        said.append("the camera's exposure: \(exposedBefore) before, \(exposedAsked) as the photo was asked for, \(exposedAfter) after it"
+        said.append("the camera's exposure and white: \(exposedBefore) before, \(exposedAsked) as the photo was asked for, \(exposedAfter) after it"
                     + (capped ? "; frames held to 1/30 s" : "; frames not held to 1/30 s"))
         // Where the time went (the owner, 2026-12-26: "reduce the time taken for each step").
         var steps = String(format: "the flash's steps: the camera in its photo format after %.0f ms, metering %.0f ms%@",

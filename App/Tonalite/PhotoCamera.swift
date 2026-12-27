@@ -980,8 +980,9 @@ struct PhotoModeView: View {
                         .identified("photo.bias")
                         .padding(.top, 4)
                 }
-                if flashOffered { flashButton }
+                // The bulb comes on the flash's far side: the flash's glyph stays where it is (the owner, 2026-12-27).
                 if flashOffered, flash != .off { previewLightButton }
+                if flashOffered { flashButton }
                 Button { notesOpen.toggle() } label: {
                     Image(systemName: notesOpen ? "info.circle.fill" : "info.circle").font(.system(size: 18))
                         .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
