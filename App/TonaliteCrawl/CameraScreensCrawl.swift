@@ -176,6 +176,12 @@ final class CameraScreensCrawl: XCTestCase {
             return !note.exists
         }
         XCTAssertTrue(control("Shutter").waitForExistence(timeout: 15), "no Shutter in the video camera")
+        // From Auto, whatever was left lit: an angle chosen where one was already is no choice. What Auto says goes first.
+        control("Shutter").tap()
+        XCTAssertTrue(app.buttons["Auto"].firstMatch.waitForExistence(timeout: 3), "the shutter's menu did not open")
+        app.buttons["Auto"].firstMatch.tap()
+        control("Shutter").tap()
+        XCTAssertTrue(leaves(), "the explanation of Auto stays")
         // Looked at and closed: nothing said.
         control("Shutter").tap()
         XCTAssertTrue(app.buttons["Angle"].waitForExistence(timeout: 3), "the shutter's menu did not open")

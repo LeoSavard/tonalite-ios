@@ -270,7 +270,6 @@ public struct CameraControlPanel: View {
                     }
                     .disabled(!canChangeRate || model.state != .standby)
                     .opacity(canChangeRate && model.state == .standby ? 1 : 0.4)
-                    if canChangeRate { note("A new recording rate opens the camera again (between takes).") }
                 }
                 folded("plays", "Plays at", c.playbackFps == 0 ? "as recorded" : "\(c.playbackFps) fps") {
                     values([0] + CameraControls.playbackRates, chosen: c.playbackFps, label: { $0 == 0 ? "same" : "\($0)" }) { v in
