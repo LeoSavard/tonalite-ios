@@ -127,6 +127,7 @@ extension ServerTimeline {
                 top[list] = .array(now.map { v in
                     guard case .object(var o) = v, case .string(let i)? = o["id"], let was = old[i] else { return v }
                     for (k, w) in was where o[k] == nil && !known.contains(k) { o[k] = w }
+                    if let grade = p.grade(of: i), case .object(let tree)? = was["grade"] { o["grade"] = .object(Self.grade(grade, over: tree)) }
                     return .object(o)
                 })
             }
@@ -136,6 +137,17 @@ extension ServerTimeline {
 
     /// The fields of an item and a sound the phone writes, or leaves out to say "none": never taken from the server's
     /// last copy.
+    /// A piece's grade as it goes back to the server that holds it as `tree`: as it was, to the letter, where it draws the same
+    /// (the server counts one written at another process version as changed: its S-73); else the phone's written over it, so
+    /// that what the phone doesn't know of it stays.
+    static func grade(_ grade: EditRecipe, over tree: [String: JSONValue]) -> [String: JSONValue] {
+        let was = ServerEdit(tree: tree)
+        if Grade.same(grade, was.recipe) { return tree }
+        // Cleared here, all of it goes.
+        if Grade.isNone(grade) { return ServerEdit(grade).tree }
+        return ServerEdit(grade, over: was).tree
+    }
+
     static let itemFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "grade", "grade_from", "sound_apart", "from", "transform",
                                           "speed", "fade_in", "fade_out", "gain_db", "muted"]
     static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from", "speed", "fade_in", "fade_out", "owner", "gain_db", "muted"]
