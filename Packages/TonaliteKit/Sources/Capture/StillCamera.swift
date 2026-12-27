@@ -1780,6 +1780,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         lock.withLock { reviving = true }
         let began = clock(), kept = CameraFormat(camera), flash = FlashPhoto()
         let (lens, place, lightOn) = lock.withLock { (handLens, tapped, light) }
+        // Where the lens is, and whether it has stopped: a tap's focus found by the preview light is held as it is.
+        let lensWas = camera.lensPosition, steady = !camera.isAdjustingFocus
+        func exposure() -> String { String(format: "1/%.0f s, ISO %.0f", 1 / max(camera.exposureDuration.seconds, 1e-6), camera.iso) }
+        let exposedBefore = exposure()
         // The preview light out: the flash's own lights meter and take the photo.
         if lightOn, (try? camera.lockForConfiguration()) != nil {
             if camera.torchMode != .off { camera.torchMode = .off }
@@ -1795,13 +1799,26 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         // the lens where a hand holds it; else the place tapped, else the camera's own choice, either found by the
         // flash's first lights, which is when there is light to focus by (the owner, 2026-12-26: "prioritize a manual
         // tap on the screen and fall back to automatic").
-        var focus = "the camera's own"
+        var focus = "the camera's own", capped = false
         if (try? camera.lockForConfiguration()) != nil {
             if camera.videoZoomFactor != 1 { camera.videoZoomFactor = 1 }
             if [.appleLog, .appleLog2].contains(camera.activeColorSpace), camera.activeFormat.supportedColorSpaces.contains(.P3_D65) { camera.activeColorSpace = .P3_D65 }
+            // A frame no longer than 1/30 s: in the dark iOS let them run long, and took the photo at 1/4 s with its
+            // lights on for 2.4 to 2.7 s before it (the owner's phone, 2026-12-26). A trial: iOS may not heed it.
+            let cap = CMTime(value: 1, timescale: 30)
+            if camera.activeVideoMaxFrameDuration > cap,
+               camera.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameDuration <= cap && cap <= $0.maxFrameDuration }) {
+                if camera.activeVideoMinFrameDuration > cap { camera.activeVideoMinFrameDuration = cap }
+                camera.activeVideoMaxFrameDuration = cap
+                capped = true
+            }
             if let lens, camera.isLockingFocusWithCustomLensPositionSupported {
                 camera.setFocusModeLocked(lensPosition: min(max(lens, 0), 1))
                 focus = "held by hand"
+            } else if place != nil, lightOn, steady, camera.isLockingFocusWithCustomLensPositionSupported {
+                // Found before the shutter, with light to find it by: nothing left for the flash's first lights to look for.
+                camera.setFocusModeLocked(lensPosition: lensWas)
+                focus = String(format: "held where the tap had focused by the preview light (lens %.2f)", lensWas)
             } else if let place, camera.isFocusPointOfInterestSupported, camera.isFocusModeSupported(.continuousAutoFocus) {
                 camera.focusPointOfInterest = place
                 camera.focusMode = .continuousAutoFocus
@@ -1816,7 +1833,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let stops = lock.withLock { bias }
         if stops != 0 { setBias(stops) }
         let swapped = clock()
-        var metered = swapped, settled = true
+        var metered = swapped, settled = true, exposedAsked = ""
         let taken = Result { () throws -> FlashPhoto.Taken in
             guard fits, ![.appleLog, .appleLog2].contains(camera.activeColorSpace) else { throw err("The camera refuses a photo with the flash") }
             try flash.prepare()
@@ -1830,11 +1847,16 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 Thread.sleep(forTimeInterval: 0.01)
             }
             metered = clock()
+            exposedAsked = exposure()
             return try flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
         }
-        let photographed = clock()
+        let photographed = clock(), exposedAfter = exposure()
         var said = flash.found.isEmpty ? [] : [flash.found]
         said.append("the flash's focus: " + focus)
+        // Which exposure is whose: the camera's before the change of format, in the photo format as the photo was asked
+        // for, and as iOS left it once the photo was in hand (the file says its own).
+        said.append("the camera's exposure: \(exposedBefore) before, \(exposedAsked) as the photo was asked for, \(exposedAfter) after it"
+                    + (capped ? "; frames held to 1/30 s" : "; frames not held to 1/30 s"))
         // Where the time went (the owner, 2026-12-26: "reduce the time taken for each step").
         var steps = String(format: "the flash's steps: the camera in its photo format after %.0f ms, metering %.0f ms%@",
                            (swapped - began) * 1000, (metered - swapped) * 1000, settled ? "" : " (still adjusting)")
