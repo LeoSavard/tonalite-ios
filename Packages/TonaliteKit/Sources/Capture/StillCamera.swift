@@ -452,14 +452,49 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     public func setFlash(_ choice: FlashChoice) { lock.withLock { flash = choice } }
 
     /// Whether the photo about to be taken is with the flash: asked for, or on Auto in a room where the camera wants
-    /// more light than 1/15 s at ISO 1000. (iOS's own judgement is its photo output's, which is not there to ask.)
+    /// more light than 1/15 s at ISO 1000 (or one lit by the preview light, which is on because it is dark). (iOS's
+    /// own judgement is its photo output's, which is not there to ask.)
     private var lit: Bool {
         guard cameras == [.main], depthWay == .none, triple == nil, lensesAfter.isEmpty else { return false }
-        switch lock.withLock({ flash }) {
-        case .off: return false
-        case .on: return true
-        case .auto: return (newestExposure?.light ?? 0) > 1000.0 / 15
+        switch lock.withLock({ (flash, light) }) {
+        case (.off, _): return false
+        case (.on, _): return true
+        case (.auto, let light): return light || (newestExposure?.light ?? 0) > 1000.0 / 15
         }
+    }
+
+    /// The preview light: the phone's light held on, low, to see before the photo where the flash will fall and to
+    /// tap what it should focus on (docs/PHOTO-MODE.md, "The flash"). It is not the flash: one colour, and far weaker.
+    /// Under `lock`.
+    private var light = false
+    /// How bright, of the light's most: enough to see by across a room, little enough to hold on.
+    private static let previewLight: Float = 0.3
+
+    /// Lights it, or puts it out. False: the phone has none, or keeps it off for now (too warm).
+    @discardableResult
+    public func setLight(_ on: Bool) -> Bool {
+        lock.withLock { light = on }
+        return applyLight()
+    }
+
+    /// The light as it was asked for, set on the camera: again after a format given back to it, which puts it out.
+    @discardableResult
+    private func applyLight() -> Bool {
+        let on = lock.withLock { light }
+        guard let dev = devices[.main], dev.hasTorch, (try? dev.lockForConfiguration()) != nil else { return false }
+        defer { dev.unlockForConfiguration() }
+        guard on else {
+            if dev.torchMode != .off { dev.torchMode = .off }
+            return true
+        }
+        guard dev.isTorchAvailable, dev.isTorchModeSupported(.on) else { return false }
+        do {
+            try dev.setTorchModeOn(level: Self.previewLight)
+        } catch {
+            // Too warm for that much: as much as it gives.
+            guard (try? dev.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)) != nil else { return false }
+        }
+        return true
     }
 
     private func note(rate: Int) {
@@ -572,7 +607,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Focus and expose the main camera at `point` (0 to 1 across and down the frame as the sensor reads it).
     /// `exposing`: the exposure chosen there too; false leaves it as it is held.
     public func focus(at point: CGPoint, exposing: Bool = true) {
-        lock.withLock { handLens = nil }
+        lock.withLock { (handLens, tapped) = (nil, point) }
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
         if dev.isFocusPointOfInterestSupported, dev.isFocusModeSupported(.continuousAutoFocus) {
             dev.focusPointOfInterest = point
@@ -617,6 +652,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// The lens where a hand put it, until a tap focuses again. Under `lock`.
     private var handLens: Float?
+    /// Where a tap last asked for the focus (as `focus(at:)` takes it); nil, nowhere since the camera opened: the
+    /// camera's own choice. A photo with the flash focuses there, by the flash's own light (`flashSwappedIn`). Under `lock`.
+    private var tapped: CGPoint?
 
     /// The lens moved by hand, 0 the nearest it focuses, 1 the farthest, and held there.
     public func focus(lens: Float) {
@@ -1726,28 +1764,73 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
         lock.withLock { reviving = true }
         let began = clock(), kept = CameraFormat(camera), flash = FlashPhoto()
+        let (lens, place, lightOn) = lock.withLock { (handLens, tapped, light) }
+        // The preview light out: the flash's own lights meter and take the photo.
+        if lightOn, (try? camera.lockForConfiguration()) != nil {
+            if camera.torchMode != .off { camera.torchMode = .off }
+            camera.unlockForConfiguration()
+        }
         session.beginConfiguration()
         session.removeOutput(video)
         let fits = session.canAddOutput(flash.output)
         if fits { session.addOutput(flash.output) }
         if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
         session.commitConfiguration()
-        // No RAW photo of a zoomed picture, nor any photo in Apple Log.
+        // No RAW photo of a zoomed picture, nor any photo in Apple Log. And the focus, which the photo format took away:
+        // the lens where a hand holds it; else the place tapped, else the camera's own choice, either found by the
+        // flash's first lights, which is when there is light to focus by (the owner, 2026-12-26: "prioritize a manual
+        // tap on the screen and fall back to automatic").
+        var focus = "the camera's own"
         if (try? camera.lockForConfiguration()) != nil {
             if camera.videoZoomFactor != 1 { camera.videoZoomFactor = 1 }
             if [.appleLog, .appleLog2].contains(camera.activeColorSpace), camera.activeFormat.supportedColorSpaces.contains(.P3_D65) { camera.activeColorSpace = .P3_D65 }
+            if let lens, camera.isLockingFocusWithCustomLensPositionSupported {
+                camera.setFocusModeLocked(lensPosition: min(max(lens, 0), 1))
+                focus = "held by hand"
+            } else if let place, camera.isFocusPointOfInterestSupported, camera.isFocusModeSupported(.continuousAutoFocus) {
+                camera.focusPointOfInterest = place
+                camera.focusMode = .continuousAutoFocus
+                if camera.isExposurePointOfInterestSupported, camera.isExposureModeSupported(.continuousAutoExposure) {
+                    camera.exposurePointOfInterest = place
+                    camera.exposureMode = .continuousAutoExposure
+                }
+                focus = String(format: "on the place tapped (%.2f, %.2f)", place.x, place.y)
+            }
             camera.unlockForConfiguration()
         }
+        let stops = lock.withLock { bias }
+        if stops != 0 { setBias(stops) }
+        let swapped = clock()
+        var metered = swapped, settled = true
         let taken = Result { () throws -> FlashPhoto.Taken in
             guard fits, ![.appleLog, .appleLog2].contains(camera.activeColorSpace) else { throw err("The camera refuses a photo with the flash") }
             try flash.prepare()
-            refocus()
-            // The camera meters and focuses again in its photo format: what the flash is weighed against.
-            Thread.sleep(forTimeInterval: 0.2)
-            while clock() - began < 1.2, camera.isAdjustingExposure || camera.isAdjustingFocus { Thread.sleep(forTimeInterval: 0.02) }
+            // The camera meters again in its photo format, what the flash is weighed against: a moment for that, no
+            // more (it was 1.2 s from the shutter until 2026-12-26), for iOS meters and focuses again by the flash's
+            // first lights. `-photo.flash.settle <seconds>` sets the moment, for a comparison.
+            let most = (UserDefaults.standard.object(forKey: "photo.flash.settle") as? NSNumber)?.doubleValue ?? 0.3
+            while clock() - swapped < most {
+                settled = !camera.isAdjustingExposure
+                if settled, clock() - swapped >= 0.05 { break }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            metered = clock()
             return try flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
         }
+        let photographed = clock()
         var said = flash.found.isEmpty ? [] : [flash.found]
+        said.append("the flash's focus: " + focus)
+        // Where the time went (the owner, 2026-12-26: "reduce the time taken for each step").
+        var steps = String(format: "the flash's steps: the camera in its photo format after %.0f ms, metering %.0f ms%@",
+                           (swapped - began) * 1000, (metered - swapped) * 1000, settled ? "" : " (still adjusting)")
+        if case .success(let t) = taken {
+            if let b = t.began, let e = t.exposed {
+                steps += String(format: ", iOS's lights before the exposure %.0f ms (begun %.0f ms after asked)", (e - b) * 1000, b * 1000)
+            }
+            if let e = t.exposed, let h = t.handed { steps += String(format: ", the file %.0f ms after the exposure began", (h - e) * 1000) }
+        }
+        steps += String(format: ", in all %.0f ms to the photo in hand", (photographed - began) * 1000)
+        said.append(steps)
 
         session.beginConfiguration()
         if session.outputs.contains(flash.output) { session.removeOutput(flash.output) }
@@ -1769,7 +1852,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 back = lock.withLock { frameCount } > before
                 if !back { Thread.sleep(forTimeInterval: 0.01) }
             }
-            said.append(String(format: back ? "after the flash: frames again %.0f ms after they left" : "after the flash: no frame in 1.5 s", (clock() - began) * 1000))
+            said.append(String(format: back ? "after the flash: frames again %.0f ms after they left, %.0f ms after the photo"
+                               : "after the flash: no frame in 1.5 s", (clock() - began) * 1000, (clock() - photographed) * 1000))
         } catch {
             said.append("after the flash: \((error as NSError).localizedDescription)")
         }
@@ -1781,6 +1865,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             do { try rawFrames() } catch { said.append("after the flash: \((error as NSError).localizedDescription)") }
             said.append("after the flash: " + bringBack(why: "after the flash").note)
         }
+        // The format given back took the focus and the preview light away: both as they were asked for.
+        if lens == nil, let place { self.focus(at: place, exposing: ownExposure == nil) }
+        if lightOn { applyLight() }
         for line in said { say("photo: " + line) }
         return (taken, said)
     }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Usage recording (UsageLog.swift): off until turned on in Settings, then what is touched is written down, which Settings
-// offers to share and to delete; and the flash's glyph beside it, off, auto, on, with Depth out for it.
+// offers to share and to delete; and the flash's glyph beside it, off, auto, on, with Depth out for it, and its
+// preview light.
 //   TONALITE_CRAWL_ONLY=UsageCrawl dev/crawl
 
 import XCTest
@@ -43,7 +44,18 @@ final class UsageCrawl: XCTestCase {
         let on = Date().addingTimeInterval(5)
         while Date() < on, flash.value as? String != "On" { flash.tap() }
         XCTAssertEqual(flash.value as? String, "On")
+        // The preview light comes with the flash: a switch, out with it.
+        let light = app.buttons["photo.flash.light"]
+        XCTAssertTrue(light.waitForExistence(timeout: 5), "no preview light beside the flash")
+        XCTAssertEqual(light.value as? String, "Off")
+        light.tap()
+        XCTAssertEqual(light.value as? String, "On")
+        keep(app, "the flash with its preview light")
+        light.tap()
+        XCTAssertEqual(light.value as? String, "Off", "a second tap puts the preview light out")
+        light.tap()
         depth.tap()
+        XCTAssertFalse(light.exists, "the preview light stays without the flash")
         XCTAssertEqual(flash.value as? String, "Off", "the flash stays lit with Depth")
         app.buttons["camera.close"].tap()
 

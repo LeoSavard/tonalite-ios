@@ -213,6 +213,7 @@ final class PhotoModel {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
                 camera = cam
                 cam.setFlash(flash)
+                previewLight = false
                 if PhotoSession.shared.bias != 0 { cam.setBias(PhotoSession.shared.bias) }
                 let layer = cam.previewLayer()
                 // The whole frame, a panorama's too: as wide as the screen, nothing of it cut off.
@@ -348,6 +349,26 @@ final class PhotoModel {
     func setFlash(_ f: FlashChoice) {
         flash = f
         camera?.setFlash(f)
+        if f == .off { setPreviewLight(false) }
+    }
+
+    /// The preview light (StillCamera.setLight): the phone's light held on, low, to see where the flash will fall and
+    /// to tap what it should focus on. Out each time the camera opens, and with the flash.
+    private(set) var previewLight = false
+
+    func setPreviewLight(_ on: Bool) {
+        guard on != previewLight else { return }
+        previewLight = on
+        #if !targetEnvironment(simulator)
+        guard let cam = camera else { return }
+        Task {
+            let did = await Task.detached { cam.setLight(on) }.value
+            if on, !did, camera === cam {
+                previewLight = false
+                problem = "The phone keeps its light off for now: it may be too warm."
+            }
+        }
+        #endif
     }
 
     /// The flash as last chosen: it may change while the camera opens.
@@ -960,6 +981,7 @@ struct PhotoModeView: View {
                         .padding(.top, 4)
                 }
                 if flashOffered { flashButton }
+                if flashOffered, flash != .off { previewLightButton }
                 Button { notesOpen.toggle() } label: {
                     Image(systemName: notesOpen ? "info.circle.fill" : "info.circle").font(.system(size: 18))
                         .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
@@ -1011,6 +1033,24 @@ struct PhotoModeView: View {
         .identified("photo.flash")
     }
 
+    /// The preview light, with the flash: a switch, the second tap puts it out.
+    private var previewLightButton: some View {
+        Button {
+            model.problem = nil
+            model.setPreviewLight(!model.previewLight)
+        } label: {
+            Image(systemName: model.previewLight ? "lightbulb.fill" : "lightbulb").font(.system(size: 18))
+                .foregroundStyle(model.previewLight ? Color.pick : Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.state == .taking || model.state == .exposing)
+        .accessibilityLabel("Preview light")
+        .accessibilityValue(model.previewLight ? "On" : "Off")
+        .accessibilityHint("Shows where the flash will fall")
+        .identified("photo.flash.light")
+    }
+
     /// What is on, in a line each, its name and then what it does (the owner, 2026-12-25): the mode, then the options lit.
     /// What iOS said as the camera opened is in the app's log.
     private var explained: [(name: String, words: String)] {
@@ -1033,7 +1073,11 @@ struct PhotoModeView: View {
                         : "This iPhone can't measure depth now, so the photo has none."))
         }
         if session.bias != 0 { all.append(("Exposure", String(format: "%+.1f stops from what the camera would choose. Tap it on the picture to go back.", session.bias))) }
-        if flash != .off { all.append(("Flash", flash == .auto ? "Fires when it is dark." : "Fires with every photo.")) }
+        if flash != .off {
+            all.append(("Flash", (flash == .auto ? "Fires when it is dark." : "Fires with every photo.")
+                        + (model.handLens == nil ? " It focuses where you tapped, or by itself." : "")))
+        }
+        if model.previewLight { all.append(("Preview light", "Shows where the flash will fall, and lets you tap what to focus on. The flash itself is brighter.")) }
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
         if model.handLens != nil { all.append(("Focus", "Held where the slider is. Tap the picture, or Auto, to let the camera focus.")) }
         if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }

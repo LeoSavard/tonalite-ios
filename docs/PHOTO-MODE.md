@@ -206,6 +206,29 @@ light than 1/15 s at ISO 1000: iOS's own judgement (`isFlashScene`) is the photo
 shot's notes say what iOS offered, whether it fired, and how long the frames were away; a photo that could not be taken says why
 on the screen. It works on the owner's phone (2026-12-25).
 
+**Its focus** (the owner, 2026-12-26: "prioritize a manual tap on the screen and fall back to automatic"). The photo
+format takes the camera's focus away, so it is set again in it, in this order: the lens where the slider holds it; else
+the place last tapped (`StillCamera.tapped`), the exposure weighed there too; else the camera's own choice. The last two
+are found by iOS during the flash's first lights, which is when there is light to focus by. The shot's notes say which
+("the flash's focus: …"). After the photo the tapped place is the camera's focus again (it was lost before).
+
+**The preview light** (the same day: "it's difficult to have a preview of the shot with a flash"). A bulb under the
+flash's glyph while the flash is Auto or On (`photo.flash.light`, `StillCamera.setLight`): the phone's light held on at
+30 %, a switch, out each time the camera opens and with the flash. The picture then shows where the flash will fall,
+what will shine back and where its shadows go, and there is light to tap a subject by and for the camera to focus on
+it before the shutter. It is not the flash: one colour, and far weaker, so the picture's brightness with it says
+nothing of the photo's. It goes out for the photo and comes back after. With it on, Auto fires (the room measures
+bright by it).
+
+**Its time** (the same day: "capturing a picture with the flash on is very slow"). Measured on the owner's phone on
+2026-12-25, two photos: the exposure began 2.1 and 2.8 s after the shutter, and the frames were back 0.5 and 0.7 s
+after that. Before the exposure there were three steps: the session changed to iOS's photo format; a wait for the
+camera to meter and focus in it, until 1.2 s from the shutter; iOS's own sequence of lights before the exposure. The
+wait is now 0.3 s at most, and ends as soon as the camera says its exposure is steady (`-photo.flash.settle <seconds>`
+sets it, for a comparison): iOS meters and focuses again by its first lights whatever was waited before. Every lit
+shot's notes say how long each step took ("the flash's steps: …"). What is left to try, each on the phone, is in
+docs/FLASH-SPEED.md.
+
 The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
 phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.
 
