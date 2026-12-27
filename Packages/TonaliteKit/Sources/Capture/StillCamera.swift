@@ -468,12 +468,29 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         case (.off, _): return false
         case (.on, _): return true
         case (.auto, let light):
-            // In pitch black iOS says minus infinity: as short as it ever says otherwise.
-            let short = max(Double(devices[.main]?.exposureTargetOffset ?? 0), -8)
-            let wanted = (newestExposure?.light ?? 0) * pow(2, -(short.isNaN ? 0 : short))
+            // Fast flash already has the camera ready for it, the screen showing so: the room was judged dark.
+            if lock.withLock({ photoFormatHeld }) {
+                lock.withLock { autoNote = "Auto: fast flash had judged the room dark, and the camera was ready" }
+                return true
+            }
+            let (wanted, short) = roomWants()
             lock.withLock { autoNote = String(format: "Auto: the room asks for %.0f (ISO × seconds; the flash from 67), the exposure %.1f stops from its aim", wanted, short) }
-            return light || wanted > 1000.0 / 15
+            return light || wanted > Self.flashFrom
         }
+    }
+
+    /// The light the room asks of the camera (ISO × seconds) from which Auto fires: more than 1/15 s at ISO 1000.
+    private static let flashFrom = 1000.0 / 15
+
+    /// The light the room asks for: the exposure the camera has, and the stops it falls short of its aim. The camera's
+    /// own values, which it has in iOS's photo format as among the frames.
+    private func roomWants() -> (wanted: Double, short: Double) {
+        guard let dev = devices[.main] else { return (0, 0) }
+        // In pitch black iOS says minus infinity: as short as it ever says otherwise.
+        let offset = Double(dev.exposureTargetOffset)
+        let short = offset.isNaN ? 0 : max(offset, -8)
+        let seconds = dev.exposureDuration.seconds, light = (seconds.isFinite ? seconds : 0) * Double(dev.iso)
+        return (light * pow(2, -short), short)
     }
 
     /// What Auto last judged by, for the shot's notes. Under `lock`.
@@ -716,6 +733,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         motion.stop()
         lock.withLock { running = false; pending = nil; newestFrame = nil; photoFormatHeld = false }
         flashGate.withLock { armed = nil }
+        arming.async { [weak self] in self?.watchAuto() }
         for o in lock.withLock({ observers }) { NotificationCenter.default.removeObserver(o) }
         lock.withLock { observers = [] }
         session.stopRunning()
@@ -2012,13 +2030,63 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     private var wantsArmed: Bool {
         guard cameras == [.main], depthWay == .none, triple == nil, lensesAfter.isEmpty else { return false }
-        return lock.withLock { fastFlash && flash == .on && running && lostReason == nil }
+        return lock.withLock { fastFlash && running && lostReason == nil && (flash == .on || (flash == .auto && autoDark)) }
+    }
+
+    /// On Auto, fast flash readies the camera once the room is dark enough for the flash, and gives the frames back
+    /// once it is not (the owner, 2026-12-27: "have auto mode switch to the iOS preview if the auto mode detects a flash
+    /// is needed"). Looked at twice a second, on `arming`; dark after a second of it, bright again only after two, and
+    /// from well under the mark, so that the screen does not go back and forth. Under `lock`.
+    private var autoDark = false
+    private var autoCount = 0
+    private var autoWatch: DispatchSourceTimer?
+
+    /// The watch running while fast flash is on Auto, and not otherwise. On `arming`.
+    private func watchAuto() {
+        let wanted = lock.withLock { fastFlash && flash == .auto && running }
+        if !wanted {
+            autoWatch?.cancel()
+            autoWatch = nil
+            lock.withLock { (autoDark, autoCount) = (false, 0) }
+            return
+        }
+        guard autoWatch == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: arming)
+        t.schedule(deadline: .now() + 0.5, repeating: 0.5)
+        t.setEventHandler { [weak self] in self?.judgeAuto() }
+        autoWatch = t
+        t.resume()
+    }
+
+    /// On `arming`.
+    private func judgeAuto() {
+        // A photo being taken, or the camera changing format: not a moment to judge by.
+        guard flashGate.try() else { return }
+        defer { flashGate.unlock() }
+        let (wanted, _) = roomWants()
+        let changed = lock.withLock { () -> Bool in
+            guard fastFlash, flash == .auto, running else { return false }
+            if autoDark {
+                // The preview light is on because it is dark, whatever the room measures by it.
+                autoCount = !light && wanted < Self.flashFrom * 0.6 ? autoCount + 1 : 0
+                if autoCount >= 4 { (autoDark, autoCount) = (false, 0); return true }
+            } else {
+                autoCount = light || wanted > Self.flashFrom * 1.5 ? autoCount + 1 : 0
+                if autoCount >= 2 { (autoDark, autoCount) = (true, 0); return true }
+            }
+            return false
+        }
+        if changed {
+            say(String(format: "photo: fast flash on Auto: the room asks for %.0f, %@", wanted, lock.withLock { autoDark } ? "dark" : "bright again"))
+            settleArmed()
+        }
     }
 
     /// The camera into the photo format or out of it, as the flash and the setting now ask, off the caller's thread.
     private func rearm() {
         arming.async { [weak self] in
             guard let self else { return }
+            self.watchAuto()
             self.flashGate.withLock { self.settleArmed() }
         }
     }
@@ -2076,6 +2144,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if lightOn { lightOut(f.camera) }
         said.append("the flash's focus: " + (lens != nil ? "held by hand" : place.map { String(format: "on the place tapped (%.2f, %.2f)", $0.x, $0.y) } ?? "the camera's own"))
         let asked = clock(), exposedAsked = Self.exposure(f.camera)
+            + (f.camera.isAdjustingExposure ? " (still adjusting)" : " (steady)") + String(format: ", the format's ISO to %.0f", f.camera.activeFormat.maxISO)
         let taken = Result { try f.flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90) }
         let photographed = clock()
         said.append("the camera's exposure and white: \(exposedAsked) as the photo was asked for, \(Self.exposure(f.camera)) after it")

@@ -97,7 +97,7 @@ struct CameraSettingsView: View {
             Toggle("Fast flash", isOn: $fastFlash)
                 .identified("camera.fastFlash")
             Hint("With the flash on, the photo is taken sooner after the shutter.",
-                 more: "The camera is kept ready for the flash while it is on. The picture on the screen is then the iPhone’s own, without Tonalité’s colours or scope, and the shutter and ISO are the camera’s. With the flash on Auto or off, nothing changes.")
+                 more: "The camera is kept ready for the flash while it is on. The picture on the screen is then the iPhone’s own, without Tonalité’s colours or scope, and the shutter and ISO are the camera’s. On Auto, only once the room is dark enough for the flash.")
         }
     }
 

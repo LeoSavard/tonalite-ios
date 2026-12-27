@@ -240,8 +240,17 @@ so the change of format and the camera's settling in it are done before the shut
 the photo (`takeArmed`). Meanwhile no 'btp2' frame comes: the screen shows iOS's own preview (our colour layer is taken
 off, `PhotoModel.inPhotoFormat`), the scope stands still, and a shutter or ISO held by hand waits until the frames are
 back. A tap focuses and exposes as ever, the slider holds the lens, the preview light lights. Anything that needs the
-frames (the flash put on Auto or out, another mode, a series) has them back first (`ensureLive`, `disarm`). Auto is as
-without it. Off, nothing of this runs.
+frames (the flash put out, another mode, a series) has them back first (`ensureLive`, `disarm`). Off, nothing of this
+runs.
+
+On Auto it does the same once the room is dark enough for the flash (the owner, 2026-12-27: "have auto mode switch to
+the iOS preview if the auto mode detects a flash is needed"): the room is judged twice a second (`judgeAuto`,
+`roomWants`: the camera's exposure and the stops it falls short of its aim, which it has in either format), dark after
+a second above one and a half times the mark Auto fires from, bright again after two seconds under 0.6 of it; with the
+preview light on it stays dark. A photo taken while the camera is ready fires.
+
+First photos with it on the owner's phone (2026-12-27, four): the flash 0.95 and 1.2 s after the shutter for a camera
+6 s and 1.2 s in the format, 2.3 and 2.8 s for one 1.9 and 0.6 s in it. Not yet known: what makes iOS's lights short.
 
 The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
 phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.
