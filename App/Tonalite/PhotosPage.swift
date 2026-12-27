@@ -153,7 +153,9 @@ struct PhotosPage: View {
                                     .overlay(alignment: .topTrailing) {
                                         if selected != nil {
                                             Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-                                                .font(.title3).foregroundStyle(Color.fg)
+                                                // What is chosen is blue (docs/UX-REVIEW.md), its tick dark on it to read over any photo.
+                                                .symbolRenderingMode(.palette)
+                                                .font(.title3).foregroundStyle(chosen ? Color.ground : Color.fg, Color.pick)
                                                 .shadow(color: .black.opacity(0.5), radius: 2)
                                                 .padding(8)
                                         }
