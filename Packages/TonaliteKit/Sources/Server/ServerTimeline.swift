@@ -2,8 +2,8 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A phone timeline in the server's terms, for its export (docs/TIMELINES-ON-SERVER.md, "Export on your server";
 // tonality-editor `POST /api/device/video/timelines/export` and crates/video/src/timeline.rs): each clip named by the
-// server's key, each item's grade as the server's `EditParams` (`ServerEdit`, as a clip's render sends it), the phone's
-// own `grade_from` left out (a still only the phone has), every other field as the phone writes it (the sounds apart
+// server's key, each piece's own grade as the server's `EditParams` (`ServerEdit`, as a clip's render sends it), an old
+// `grade_from` left out (a still only the phone had), every other field as the phone writes it (the sounds apart
 // with their keys mapped too). Plain Foundation.
 
 import Cut
@@ -38,11 +38,7 @@ public enum ServerTimeline {
                 guard let server = keys[key] else { throw Problem.noKey(key) }
                 o["key"] = .string(server)
                 o["grade_from"] = nil
-                if let g = p.items[i].grade {
-                    o["grade"] = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(ServerEdit(g)))
-                } else {
-                    o["grade"] = nil
-                }
+                o["grade"] = p.items[i].grade.map { .object(ServerEdit($0).tree) }
                 return .object(o)
             })
         }
@@ -62,6 +58,7 @@ public enum ServerTimeline {
                 guard case .object(var o) = v, p.overlays.indices.contains(k) else { return v }
                 let key = p.overlays[k].key
                 o["key"] = .string(p.overlays[k].kind == .video ? keys[key] ?? key : key)
+                o["grade"] = p.overlays[k].grade.map { .object(ServerEdit($0).tree) }
                 return .object(o)
             })
         }
@@ -77,7 +74,7 @@ extension ServerTimeline {
     /// `Project` doesn't know are left to the server's copy.
     public static func local(_ timeline: JSONValue, id: String, local: (String, Project.Source?) -> String) throws -> Project {
         guard case .object(var top) = timeline else { throw ServerError.notTonalite }
-        var grades: [Int: EditRecipe] = [:]
+        var grades: [Int: EditRecipe] = [:], laneGrades: [Int: EditRecipe] = [:]
         func source(_ o: [String: JSONValue]) -> Project.Source? {
             guard let v = o["from"], let data = try? JSONEncoder().encode(v) else { return nil }
             return try? JSONDecoder().decode(Project.Source.self, from: data)
@@ -86,7 +83,7 @@ extension ServerTimeline {
             top["items"] = .array(items.enumerated().map { i, v in
                 guard case .object(var o) = v, case .string(let key)? = o["key"] else { return v }
                 if o["kind"] != .string("picture") { o["key"] = .string(local(key, source(o))) }
-                if case .object(let tree)? = o["grade"] { grades[i] = ServerEdit(tree: tree).recipe }
+                if case .object(let tree)? = o["grade"] { grades[i] = Grade.of(ServerEdit(tree: tree).recipe) }
                 o["grade"] = nil
                 return .object(o)
             })
@@ -99,16 +96,19 @@ extension ServerTimeline {
             })
         }
         if case .array(let overlays) = top["overlays"] {
-            top["overlays"] = .array(overlays.map { v in
+            top["overlays"] = .array(overlays.enumerated().map { k, v in
                 guard case .object(var o) = v, case .string(let key)? = o["key"],
                       o["kind"] != .string("picture"), o["kind"] != .string("title") else { return v }
                 o["key"] = .string(local(key, source(o)))
+                if case .object(let tree)? = o["grade"] { laneGrades[k] = Grade.of(ServerEdit(tree: tree).recipe) }
+                o["grade"] = nil
                 return .object(o)
             })
         }
         top["id"] = .string(id)
         var p = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(JSONValue.object(top)))
         for (i, g) in grades where p.items.indices.contains(i) { p.items[i].grade = g }
+        for (k, g) in laneGrades where p.overlays.indices.contains(k) { p.overlays[k].grade = g }
         return p
     }
 
@@ -140,7 +140,7 @@ extension ServerTimeline {
                                           "speed", "fade_in", "fade_out", "gain_db", "muted"]
     static let soundFields: Set<String> = ["id", "key", "in_s", "out_s", "at_s", "from", "speed", "fade_in", "fade_out", "owner", "gain_db", "muted"]
     static let overlayFields: Set<String> = ["id", "kind", "key", "in_s", "out_s", "at_s", "lane", "transform", "opacity", "from",
-                                             "title", "fade_in", "fade_out", "speed", "sound_apart", "gain_db", "muted"]
+                                             "title", "fade_in", "fade_out", "speed", "sound_apart", "gain_db", "muted", "grade"]
 }
 
 extension ServerClient {

@@ -14,6 +14,7 @@
 import AVFoundation
 import AVKit
 import Cut
+import Develop
 import Export
 import Server
 import History
@@ -88,7 +89,22 @@ final class VideoModel {
         guard !take else { return await show() }
         try? FileManager.default.createDirectory(at: exportsFolder, withIntermediateDirectories: true)
         await library.load()
+        // Back from the photo editor: what it left is the piece's grade. Going to it, the page is made once more as it leaves
+        // the screen, and stays as it was left.
+        GradeDesk.shared.close()
+        guard GradeDesk.shared.target == nil else { return }
+        GradeDesk.shared.timeline = nil
         if let p = library.project(project.id) { project = p }
+        // Graded while this page was away: one change, which Undo takes back.
+        if var before = kept {
+            before.updated = project.updated
+            if before != project {
+                undoStack.append(before)
+                redoStack.removeAll()
+            }
+        }
+        if let left { time = left }
+        left = nil
         kept = project
         seedUndo()
         loadExports()
@@ -108,6 +124,7 @@ final class VideoModel {
             if undoStack.count > 100 { undoStack.removeFirst() }
             redoStack.removeAll()
         }
+        if !take { GradeDesk.shared.inherit(from: kept, to: project) }
         keep()
     }
 
@@ -330,6 +347,7 @@ final class VideoModel {
             guard let d = library.durations[key] else { continue }
             project.add(key: key, duration: d)
             project.items[project.items.count - 1].from = Self.source(of: key)
+            project.items[project.items.count - 1].grade = library.startGrade(key)
         }
         if !keys.isEmpty {
             save()
@@ -441,6 +459,7 @@ final class VideoModel {
         let i = min(max(index, 0), project.items.count)
         project.add(key: w.key, duration: d, at: i)
         project.items[i].from = Self.source(of: w.key)
+        project.items[i].grade = library.startGrade(w.key)
         unwait(id)
         choosePlaced(.item(i))
         committed()
@@ -472,6 +491,7 @@ final class VideoModel {
         let k = project.addOverlay(w.kind, key: w.key, outS: length, at: time, lane: lane)
         let overlayID = project.overlays[k].id
         project.overlays[k].from = Self.source(of: w.key)
+        if w.kind == .video { project.overlays[k].grade = library.startGrade(w.key) }
         unwait(id)
         if let n = project.overlays.firstIndex(where: { $0.id == overlayID }) { choosePlaced(.overlay(n)) }
         committed()
@@ -1007,6 +1027,51 @@ final class VideoModel {
         return nil
     }
 
+    // MARK: The grade (the owner, 2026-12-26: a timeline's own, one a piece; Cut's Grade.swift, GradeDesk.swift)
+
+    /// Where the playhead was when a piece's frame went to the photo editor.
+    @ObservationIgnored private var left: Double?
+
+    /// The chosen clip, in the storyline or on a lane, by its id: what Grade grades.
+    var gradeable: String? {
+        switch selection {
+        case .item(let i): project.items[safe: i].flatMap { $0.kind == .video ? $0.id : nil }
+        case .overlay(let k): project.overlays[safe: k].flatMap { $0.kind == .video ? $0.id : nil }
+        case .sound, nil: nil
+        }
+    }
+
+    private func libraryGrade(of id: String) -> EditRecipe? { project.film(of: id).flatMap { library.edits[$0]?.grade } }
+
+    /// The chosen clip is drawn with a grade.
+    var graded: Bool { gradeable.map { Grade.drawn(piece: project.grade(of: $0), clip: libraryGrade(of: $0)) != nil } ?? false }
+    /// And with another than the library's.
+    var gradedApart: Bool { gradeable.map { id in project.grade(of: id).map { !Grade.same($0, libraryGrade(of: id)) } ?? false } ?? false }
+
+    /// The chosen clip's grade gone on with in the photo editor, on the frame under the playhead, or its nearest.
+    func grade(in editor: (GradeFrame) -> Void) async {
+        answerCut(.none)
+        player.pause()
+        guard let id = gradeable, let at = project.filmTime(of: id, at: time) else { return }
+        let playhead = time
+        problem = await GradeDesk.shared.open(.piece(timeline: project.id, id: id), at: at) { frame in
+            left = playhead
+            GradeDesk.shared.timeline = self
+            // The editor needs the memory the player's film and its graded frames hold.
+            player.replaceCurrentItem(with: nil)
+            shown = nil
+            editor(frame)
+        }
+    }
+
+    /// The chosen clip given the grade its clip has in the library, or left as it came.
+    func setGrade(library asLibrary: Bool) {
+        guard let id = gradeable else { return }
+        let theirs = libraryGrade(of: id)
+        project.setGrade(asLibrary ? theirs ?? EditRecipe() : EditRecipe(), of: id)
+        committed()
+    }
+
     var selectedKey: String? {
         switch selection {
         case .item(let i): project.items[safe: i].flatMap { $0.kind == .video ? $0.key : nil }
@@ -1098,8 +1163,8 @@ final class VideoModel {
 }
 
 struct VideoEditorView: View {
-    /// Opens a still in the photo editor (Home's `openFile`).
-    let edit: (URL) -> Void
+    /// Opens a frame in the photo editor for a piece's grade (Home's `grade`).
+    let edit: (GradeFrame) -> Void
     @State private var model: VideoModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var naming = false
@@ -1123,9 +1188,11 @@ struct VideoEditorView: View {
     /// The page's room inside its margins, for the picture's share sideways.
     @State private var room: CGSize = .zero
 
-    init(project: Project, edit: @escaping (URL) -> Void) {
+    init(project: Project, edit: @escaping (GradeFrame) -> Void) {
         self.edit = edit
-        _model = State(initialValue: VideoModel(project: project))
+        // Back from grading a piece: the timeline as it was left.
+        let left = GradeDesk.shared.timeline.flatMap { $0.project.id == project.id ? $0 : nil }
+        _model = State(initialValue: left ?? VideoModel(project: project))
     }
 
     var body: some View {
@@ -1394,6 +1461,19 @@ struct VideoEditorView: View {
     private var tools: some View {
         HStack(spacing: 8) {
             ImportMenu(model: model)
+            // This piece's own grade (the owner, 2026-12-26), lit where it has one; held, the library's or none.
+            Button { Task { await model.grade(in: edit) } } label: { Text("Grade").fixedSize().padding(.horizontal, 10) }
+                .buttonStyle(ControlButtonStyle(pressed: model.graded))
+                .disabled(model.gradeable == nil)
+                .contextMenu {
+                    if model.gradedApart { Button("Use the library’s grade", systemImage: "film.stack") { model.setGrade(library: true) } }
+                    if model.graded { Button("Clear the grade", systemImage: "circle.slash") { model.setGrade(library: false) } }
+                }
+                .accessibilityLabel("Grade the chosen clip")
+                .accessibilityValue(model.graded ? "Graded" : "Not graded")
+                .accessibilityHint("Opens this frame in the photo editor; its settings grade this clip here")
+                .accessibilityAddTraits(model.graded ? .isSelected : [])
+                .identified("video.grade")
             Button {
                 model.player.pause()
                 if let k = model.selectedTitle {
@@ -1403,22 +1483,17 @@ struct VideoEditorView: View {
                 guard let key = model.selectedKey else { return }
                 navigation.path.append(.clip(key))
             } label: {
-                Label {
-                    Text("Edit clip")
-                } icon: {
-                    Image(systemName: "film")
-                        .overlay(alignment: .bottomTrailing) {
-                            Image(systemName: "slider.horizontal.3").font(.system(size: 8, weight: .bold))
-                                .padding(1).background(Color.raised, in: Circle()).offset(x: 5, y: 4)
-                        }
-                }
-                .labelStyle(.titleAndIcon)
-                .fixedSize().padding(.horizontal, 10)
+                Image(systemName: model.selectedTitle != nil ? "textformat" : "film")
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "slider.horizontal.3").font(.system(size: 8, weight: .bold))
+                            .padding(1).background(Color.raised, in: Circle()).offset(x: 5, y: 4)
+                    }
+                    .frame(width: Metrics.control, height: Metrics.control)
             }
             .buttonStyle(ControlButtonStyle())
             .disabled(model.selectedKey == nil && model.selectedTitle == nil)
             .accessibilityLabel(model.selectedTitle != nil ? "Edit the title" : "Edit the chosen clip")
-            .accessibilityHint(model.selectedTitle != nil ? "Its words, style, size and colour" : "Its grade, sound and steadying, wherever it is used")
+            .accessibilityHint(model.selectedTitle != nil ? "Its words, style, size and colour" : "The clip in your library: its sound and steadying, wherever it is used, and its grade there")
             .identified("video.editClip")
             if library.importing > 0 {
                 ProgressView().accessibilityLabel("Bringing in \(library.importing) videos")

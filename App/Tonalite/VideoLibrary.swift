@@ -65,8 +65,8 @@ final class VideoLibrary {
         guard let grader = GradeCompositor.grader else { return }
         // The storyline's clips and the videos on lanes: each plays with its grade (the owner, 2026-12-21), a LUT's or
         // a stock's file given before (a lane clip's were not, so its look was left out).
-        let grades = project.items.compactMap { edits[$0.key]?.grade ?? $0.grade }
-            + project.overlays.filter { $0.kind == .video }.compactMap { edits[$0.key]?.grade }
+        let grades = project.items.compactMap { Grade.drawn(piece: $0.grade, clip: edits[$0.key]?.grade) }
+            + project.overlays.filter { $0.kind == .video }.compactMap { Grade.drawn(piece: $0.grade, clip: edits[$0.key]?.grade) }
         for recipe in grades where !grader.has(filesFor: recipe) {
             if let l = recipe.lut { grader.provide(lut: l.id, LutLibrary.shared.table(l.id)) }
             if let id = recipe.monochrome?.stock { grader.provide(stock: id, await StockShelf.shared.model(id)) }
@@ -81,7 +81,6 @@ final class VideoLibrary {
     private let documents: URL
     private let store: ProjectStore
     private let editStore: ClipEditStore
-    let stills: URL
     /// The clips' pictures last shown (`thumbnail`): the Library may hold hundreds, two across.
     private let thumbnails: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
@@ -93,8 +92,9 @@ final class VideoLibrary {
         documents = Storage.documents
         store = ProjectStore(folder: documents.appendingPathComponent("Projects", isDirectory: true))
         editStore = ClipEditStore(folder: documents.appendingPathComponent("Clips", isDirectory: true))
+        // The frames graded on, kept until 2026-12-26: a grade is its settings now (GradeDesk.swift).
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        stills = support.appendingPathComponent("Grade stills", isDirectory: true)
+        try? FileManager.default.removeItem(at: support.appendingPathComponent("Grade stills", isDirectory: true))
     }
 
     var clips: [String: URL] { Dictionary(footage.map { ($0.key, $0.url) }, uniquingKeysWith: { a, _ in a }) }
@@ -106,7 +106,9 @@ final class VideoLibrary {
     var turns: [String: Int] { ServerClips.shared.turns }
 
     /// The timelines that use a clip.
-    func uses(_ key: String) -> [Project] { projects.filter { $0.items.contains { $0.key == key } } }
+    func uses(_ key: String) -> [Project] {
+        projects.filter { p in p.items.contains { $0.key == key } || p.overlays.contains { $0.key == key } }
+    }
 
     // MARK: Loading
 
@@ -119,24 +121,22 @@ final class VideoLibrary {
         read = true
         projects = store.list()
         edits = editStore.load()
-        migrateGrades()
     }
 
     /// Once: the timelines, the clips and their edits, and the grader's kernels. Again: the clips and grades only.
     func load() async {
         if !loaded {
             readEdits()
-            let stills = stills
             // The grader's kernels compile once, off the main thread (on the simulator this takes seconds).
             await Task.detached(priority: .userInitiated) {
-                try? FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true)
                 if GradeCompositor.grader == nil, let gpu = try? GPU() { GradeCompositor.grader = try? FrameGrader(gpu: gpu) }
             }.value
             loaded = true
         }
         await rescan()
         scanPictures()
-        refreshGrades()
+        // Closed with a clip in the photo editor: what it left there.
+        GradeDesk.shared.close()
     }
 
     // MARK: Pictures, for overlays (the owner, 2026-12-16: "overlaying videos, text, images")
@@ -270,43 +270,23 @@ final class VideoLibrary {
         return turned ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
     }
 
-    /// A storyline item graded before clips had edits: its grade moves to its clip, where the clip has none.
-    private func migrateGrades() {
-        var changedEdits = false
-        for p in projects.indices {
-            var changed = false
-            for i in projects[p].items.indices where projects[p].items[i].gradeFrom != nil {
-                let key = projects[p].items[i].key
-                if edits[key]?.gradeFrom == nil {
-                    var e = edits[key] ?? ClipEdit()
-                    (e.grade, e.gradeFrom) = (projects[p].items[i].grade, projects[p].items[i].gradeFrom)
-                    edits[key] = e
-                    changedEdits = true
-                }
-                (projects[p].items[i].grade, projects[p].items[i].gradeFrom) = (nil, nil)
-                changed = true
-            }
-            if changed { _ = try? store.save(projects[p]) }
+    /// The timelines that use clip `key` keep the look they have, `grade` being the clip's until now (the owner,
+    /// 2026-12-26: "A clip that's graded in the library is separate from a clip within a timeline"): their pieces with no
+    /// grade of their own are given it, in every version, with no step in their history and no new date.
+    private func keepTimelines(of key: String, as grade: EditRecipe?) {
+        for var p in projects where p.keepGrades(of: key, as: grade) {
+            guard let saved = try? store.save(p, now: Date(timeIntervalSince1970: Double(p.updated) / 1000)),
+                  let i = projects.firstIndex(where: { $0.id == p.id }) else { continue }
+            projects[i] = saved
+            var h = history(p.id)
+            h.rewrite { var q = $0; q.keepGrades(of: key, as: grade); return q }
+            keepHistory(h, for: p.id)
+            TimelineSync.shared.changed(p.id)
         }
-        if changedEdits { try? editStore.save(edits) }
     }
 
-    /// Each graded clip takes its still's edit as it now is (made in the photo editor since).
-    func refreshGrades() {
-        guard let photoEdits = try? EditStore.standard() else { return }
-        var changed: [String] = []
-        for (key, e) in edits {
-            // A grade your server holds (`server:`, `server-grade:`) has no still on the phone to follow.
-            guard let from = e.gradeFrom, !from.hasPrefix("server"), let edit = try? photoEdits.load(from) else { continue }
-            let grade: EditRecipe? = edit.current == EditRecipe() ? nil : edit.current
-            if e.grade != grade {
-                edits[key]?.grade = grade
-                changed.append(key)
-            }
-        }
-        if !changed.isEmpty { try? editStore.save(edits) }
-        for key in changed where ServerClips.isServer(key) { ServerClips.shared.changed(key) }
-    }
+    /// What a piece of clip `key` starts with on a timeline: a copy of its grade in the library, apart from then on.
+    func startGrade(_ key: String) -> EditRecipe? { Grade.drawn(piece: nil, clip: edit(key).grade) }
 
     /// The clips: what the phone developed of its takes, and the videos brought in, the newest first.
     func rescan() async {
@@ -493,7 +473,9 @@ final class VideoLibrary {
     /// Deleted here, and on your server unless it was deleted there.
     func delete(_ id: String, fromServer: Bool = false) {
         do {
+            let pieces = project(id).map { p in p.items.map(\.id) + p.overlays.map(\.id) } ?? []
             try store.delete(id)
+            GradeDesk.shared.forget(pieces.map { .piece(timeline: id, id: $0) })
             projects.removeAll { $0.id == id }
             histories[id] = nil
             try? FileManager.default.removeItem(at: historyFolder.appendingPathComponent("\(id).json"))
@@ -506,7 +488,13 @@ final class VideoLibrary {
     // MARK: Clips
 
     func setEdit(_ key: String, _ edit: ClipEdit) {
+        let was = self.edit(key).grade
         adopt(key, edit)
+        if !Grade.same(was, edit.grade) {
+            keepTimelines(of: key, as: was)
+            // A clip of the phone's own that your server has too (GradeDesk.swift).
+            ClipGrades.shared.changed(key)
+        }
         // A clip of your server: its edit goes back there (ServerVideos.swift).
         if ServerClips.isServer(key) { ServerClips.shared.changed(key) }
     }
@@ -586,50 +574,11 @@ final class VideoLibrary {
         readEdits()
         footage.removeAll { $0.key == key }
         edits[key] = nil
+        GradeDesk.shared.forget([.clip(key)])
         try? editStore.save(edits)
         for var p in projects where p.items.contains(where: { $0.key == key }) {
             p.items.removeAll { $0.key == key }
             save(p)
-        }
-    }
-
-    // MARK: The grade
-
-    /// The frame of clip `key` at `time`, ungraded, as a 10-bit HLG still for the photo editor; the clip's grade
-    /// follows that still's edit from now on. Returns the still, for the editor to open.
-    func gradeStill(_ key: String, at time: Double) async -> URL? {
-        guard let url = clips[key] else { return nil }
-        let still = stills.appendingPathComponent("\(FootagePathName.cleaned(key))-\(Int(time * 1000)).heic")
-        do {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-            generator.appliesPreferredTrackTransform = true
-            generator.dynamicRangePolicy = .matchSource
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-            let (frame, _) = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
-            let hlg = CGColorSpace(name: CGColorSpace.itur_2100_HLG)!
-            // Turned as the clip is shown, where its file doesn't say (the grade's crop is of the turned picture).
-            var picture = CIImage(cgImage: frame)
-            switch (turns[key] ?? 0) % 4 {
-            case 1: picture = picture.oriented(.right)
-            case 2: picture = picture.oriented(.down)
-            case 3: picture = picture.oriented(.left)
-            default: break
-            }
-            try CIContext().writeHEIF10Representation(of: picture, to: still, colorSpace: hlg)
-            guard let shared = RecentStore.shared.sharedDirectory else { return nil }
-            let received = try ReceivedFiles.receive(still, into: shared)
-            var e = edit(key)
-            // A grade your server holds without a still: the phone's still starts from it, so the grade goes on.
-            if e.gradeFrom == ServerClipDocument.ownGrade, let grade = e.grade {
-                try? EditStore.standard().save(PhotoEdit(history: History(current: grade)), for: received.key)
-            }
-            e.gradeFrom = received.key
-            setEdit(key, e)
-            return still
-        } catch {
-            problem = "The frame could not be kept: \(error)"
-            return nil
         }
     }
 

@@ -2,8 +2,9 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A clip on its own (docs/VIDEO-EDITOR.md, "A clip's own edit"; the owner, 2026-12-13: "a way to go into a video and
 // edit it separately from the timeline, audio levels, stabilisation, colour grading, etc. and the changes must be
-// applied in the timeline"): its grade (a still of it edited in the photo editor), its sound's level, and its
-// steadying. Kept as Cut's ClipEdit by the clip's key, and applied wherever the clip is used. For a clip of your
+// applied in the timeline"): its sound's level and its steadying, applied wherever the clip is used, and its grade in the
+// library (any frame of it in the photo editor: GradeDesk.swift), which a timeline's piece starts from and then has its own
+// (the owner, 2026-12-26). Kept as Cut's ClipEdit by the clip's key. For a clip of your
 // server, opened on its preview (ServerVideos.swift), this is the web's clip page
 // (tonality-editor, web/src/routes/videos/[key]/+page.svelte): the edit is read from the server and saved back there.
 // The clip plays in the timeline's own viewer (the owner, 2026-12-21: "one player for a take and a timeline"): the
@@ -95,7 +96,7 @@ final class ClipModel {
     func load() async {
         await library.load()
         // A clip of your server: its edit as the server now holds it.
-        if ServerClips.isServer(key) { await ServerClips.shared.refresh(key) }
+        if ServerClips.isServer(key) { await ServerClips.shared.refresh(key) } else { await ClipGrades.shared.meet(key) }
         level = edit.volumeDB
         await show()
     }
@@ -208,26 +209,17 @@ final class ClipModel {
         }
     }
 
-    /// The clip's edit read again from your server (its still was edited there in the photo editor), then shown.
-    func refreshFromServer() async {
-        guard ServerClips.isServer(key) else { return }
-        await ServerClips.shared.refresh(key)
-        level = edit.volumeDB
-        await show()
-    }
-
-    func gradeStill() async -> URL? {
+    /// The clip's grade gone on with in the photo editor, on the frame under the playhead.
+    func grade(in editor: (GradeFrame) -> Void) async {
         player.pause()
-        return await library.gradeStill(key, at: playhead)
+        if let why = await GradeDesk.shared.open(.clip(key), at: playhead, in: editor) { library.problem = why }
     }
 }
 
 struct ClipEditorView: View {
     let key: String
-    /// Opens a still in the photo editor (Home's `openFile`).
-    let edit: (URL) -> Void
-    /// Opens a photo of your server in the photo editor (Home's `openServer`): a server clip's still.
-    let openServer: (String, String) -> Void
+    /// Opens a frame in the photo editor for the clip's grade (Home's `grade`).
+    let edit: (GradeFrame) -> Void
     @State private var model: ClipModel
     @State private var library = VideoLibrary.shared
     @State private var jobs = ServerJobs.shared
@@ -236,17 +228,16 @@ struct ClipEditorView: View {
     @State private var removing = false
     @Environment(\.dismiss) private var dismiss
 
-    init(key: String, edit: @escaping (URL) -> Void, openServer: @escaping (String, String) -> Void) {
+    init(key: String, edit: @escaping (GradeFrame) -> Void) {
         self.key = key
         self.edit = edit
-        self.openServer = openServer
         _model = State(initialValue: ClipModel(key: key))
     }
 
     /// What a clip's edit does, in a few words.
     static func summary(_ e: ClipEdit) -> String {
         var parts: [String] = []
-        if e.gradeFrom != nil { parts.append(e.grade == nil ? "graded as it came" : "graded") }
+        if !Grade.isNone(e.grade) { parts.append("graded") }
         if e.muted { parts.append("muted") } else if e.volumeDB != 0 { parts.append(String(format: "%+.1f dB", e.volumeDB)) }
         if let s = e.steady { parts.append(s.byMotion ? "steadied by motion" : "steadied") }
         return parts.isEmpty ? "As it came" : parts.joined(separator: " · ").capitalizedFirst
@@ -262,7 +253,7 @@ struct ClipEditorView: View {
                         .frame(maxHeight: 420)
                     TimelineTracks(model: model.timeline)
                 }
-                Text("What is done here applies wherever this clip is used: "
+                Text("Sound and steadying apply wherever this clip is used: "
                      + (library.uses(key).isEmpty ? "no timeline uses it yet." : library.uses(key).map(\.name).joined(separator: ", ") + "."))
                     .font(.footnote).foregroundStyle(Color.fg2)
                     .identified("clip.uses")
@@ -322,9 +313,10 @@ struct ClipEditorView: View {
         } message: { Text(library.problem ?? "") }
         .task { await model.load() }
         .onAppear {
-            library.refreshGrades()
-            // Back from the photo editor: a server's still was edited there, a phone's here.
-            Task { if serverClips.still(key) != nil { await model.refreshFromServer() } else { await model.show() } }
+            // Back from the photo editor: what it left is the clip's grade.
+            GradeDesk.shared.close()
+            // Not while going to it: the page is made once more as it leaves the screen.
+            if GradeDesk.shared.target == nil { Task { await model.show() } }
         }
         .onDisappear { model.player.pause() }
     }
@@ -337,34 +329,20 @@ struct ClipEditorView: View {
         VStack(alignment: .leading, spacing: 8) {
             heading("Grade")
             HStack {
-                Button {
-                    // Graded on a still your server keeps: that photo, in the photo editor (library mode).
-                    if let still = serverClips.still(key) {
-                        model.player.pause()
-                        openServer(still.key, still.name)
-                    } else {
-                        Task { if let still = await model.gradeStill() { edit(still) } }
-                    }
-                } label: { Text("Grade").fixedSize().padding(.horizontal, 12) }
-                .buttonStyle(ControlButtonStyle(tone: .primary))
-                .accessibilityHint(serverClips.still(key) != nil
-                                   ? "Opens your server’s still of it in the photo editor; the clip takes its edit"
-                                   : "Opens the frame under the playhead in the photo editor; the clip takes its edit")
-                .identified("clip.grade")
+                Button { Task { await model.grade(in: edit) } } label: { Text("Grade").fixedSize().padding(.horizontal, 12) }
+                    .buttonStyle(ControlButtonStyle(tone: .primary))
+                    .accessibilityHint("Opens this frame in the photo editor; its settings grade the whole clip")
+                    .identified("clip.grade")
                 Spacer()
-                let e = model.edit
-                Text(e.grade == nil ? (e.gradeFrom == nil ? "Not graded" : "Graded as it came") : "Graded")
-                    .font(.footnote).foregroundStyle(Color.fg2)
-                if e.gradeFrom != nil {
+                let graded = !Grade.isNone(model.edit.grade)
+                Text(graded ? "Graded" : "Not graded").font(.footnote).foregroundStyle(Color.fg2)
+                    .identified("clip.graded")
+                if graded {
                     Button("Clear the grade") { model.clearGrade() }.buttonStyle(ControlButtonStyle(tone: .quiet))
                         .identified("clip.clearGrade")
                 }
             }
-            Text(serverClips.still(key) != nil
-                 ? "Grade opens your server’s still of this clip; its edit grades every frame."
-                 : model.edit.gradeFrom == ServerClipDocument.ownGrade
-                 ? "Graded on your server. Grade goes on from there, on the frame shown."
-                 : "Grade opens this frame in the photo editor; its edit grades every frame.")
+            Text("Any frame grades the whole clip. Timelines keep their own grade.")
                 .font(.footnote).foregroundStyle(Color.fg2)
         }
     }

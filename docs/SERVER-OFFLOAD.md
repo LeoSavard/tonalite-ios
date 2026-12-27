@@ -106,7 +106,7 @@ the phone edits a still the server already keeps (a photo, in library mode) but 
    timeline cuts and exports **the preview**, not the original, and the clip's page says so.
 4. **Its angle**: `upright: true` (Immich's encode) is shown with the edit's own `turns` only; the server's own
    proxy, as stored, with the clip's `upright` and the edit's `turns` (`ServerClipDocument.shownTurns`, the web's
-   `previewTurns`; `StorylineComposition.make(turns:)`). The grade's still and the thumbnail are turned the same.
+   `previewTurns`; `StorylineComposition.make(turns:)`). The frame graded on and the thumbnail are turned the same.
 5. **Its edit is the server's**: read with `GET …/clips/{key}` when the clip's page loads, written back with
    `PUT …/edit` 0.8 s after the last change. The server's edit is kept whole (`ServerClipDocument`), the phone's
    `ClipEdit` read out of it and written over it:
@@ -116,8 +116,8 @@ the phone edits a still the server already keeps (a photo, in library mode) but 
 | `volumeDb`, `muted` | `volume_db`, `muted` | The same |
 | `steady` | `steady` | The same shifts. Measured here on the proxy; where the proxy is upright and the stored picture isn't, turned between the two (`Steadying.turned`). The server's `budget` and `moved` stay while the steadying is the one read, and go when the phone measures its own. One by the phone's motion can't be shown on a turned proxy: kept, named |
 | `grade` | `grade` | `ServerEdit` ↔ `EditRecipe`, written over the server's grade, so its fields the phone doesn't know stay. What the phone can't render of it is named |
-| `still` (a photo's key) | `grade_from` = `server:<key>` | The server's still: Grade opens that photo in the photo editor in library mode, and its edit there is the grade (the answer's `grade`). The phone never writes `grade` or `still` while it is set; Clear the grade takes both away |
-| `grade` without `still` | `grade_from` = `server-grade:` | Shown, untouched. Grade makes a still on the phone from the proxy, starting from that grade; from then on the phone's still is the grade's source and `grade` is written |
+| `still` (a photo's key) | `grade_from` = `server:<key>` | The server's still, whose edit is the grade (the answer's `grade`): shown, and left alone until the clip is graded here. Then its settings, changed, are written as `grade` and `still` is let go (2026-12-26: a grade is settings, on whichever frame). Clear the grade takes both away |
+| `grade` without `still` | `grade_from` = `server-grade:` | Shown, untouched until the clip is graded here, which goes on from it |
 | `gradeFrom` (seconds) | — | Kept |
 | `inS`, `outS` | — (a storyline item's) | Kept, named on the clip's page; the whole clip plays here |
 | `turns` | — | Kept, named; shown |

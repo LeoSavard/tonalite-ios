@@ -40,6 +40,30 @@ private let keys = [
     #expect(top["name"] == .string("Walk") && top["fps_num"] == .number(60))
 }
 
+@Test func aLanesClipKeepsItsOwnGradeOnTheServerAndBack() throws {
+    var p = timeline()
+    p.addOverlay(.video, key: "Videos/IMG_1.mov", outS: 2, at: 1)
+    var bright = EditRecipe()
+    bright.exposure = 1
+    p.setGrade(bright, of: p.overlays[0].id)
+    // The clip as it came, said by an empty grade rather than none.
+    p.setGrade(EditRecipe(), of: p.items[1].id)
+    p.items[0].gradeFrom = nil
+    let sent = try ServerTimeline.project(p, keys: keys)
+    guard case .object(let top) = sent, case .array(let lanes)? = top["overlays"], case .object(let lane) = lanes[0],
+          case .array(let items)? = top["items"], case .object(let second) = items[1]
+    else { Issue.record("not the timeline's shape"); return }
+    #expect(lane["grade"] == .object(ServerEdit(bright).tree) && second["grade"] == .object(ServerEdit(EditRecipe()).tree))
+    let names = Dictionary(uniqueKeysWithValues: keys.map { ($0.value, $0.key) })
+    let back = try ServerTimeline.local(sent, id: p.id) { key, _ in names[key] ?? key }
+    #expect(back == p, "a grade changed on its way to the server and back")
+    // One saved before the ProRAW tone map had a say (process 12) does not turn it off: a film has none.
+    var old = top
+    old["overlays"] = .array([.object(lane.merging(["grade": .object(["processVersion": .number(12), "exposure": .object(["ev": .number(1)])])]) { $1 })])
+    let read = try ServerTimeline.local(.object(old), id: p.id) { key, _ in names[key] ?? key }.overlays[0].grade
+    #expect(read?.exposure == 1 && read?.cameraToneMap == true)
+}
+
 @Test func aClipWithNoKeyIsSaid() {
     #expect(throws: ServerTimeline.Problem.noKey("Videos/IMG_1.mov")) {
         try ServerTimeline.project(timeline(), keys: ["Takes/run-1/take-01/developed.mov": String(repeating: "a", count: 40)])

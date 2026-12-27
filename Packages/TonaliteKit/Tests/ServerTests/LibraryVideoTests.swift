@@ -196,6 +196,27 @@ extension Requests {
         #expect(cleared.still == nil && cleared.tree["grade"] == nil && cleared.tree["gradeFrom"] == nil)
     }
 
+    /// The owner, 2026-12-26: the settings follow the clip, not the frame. A clip graded on your server's still, then here:
+    /// what is written is that still's grade with the change, and the still is let go.
+    @Test func aGradeMadeHereTakesOverAServersStill() throws {
+        let doc = try document(#"{"still":"aa11","gradeFrom":3.5,"grade":null,"volumeDb":-2.0,"turns":1}"#)
+        let resolved = ServerEdit(tree: ["processVersion": .number(12), "exposure": .object(["ev": .number(0.5)]), "cameraProfile": .object(["id": .string("x")])])
+        var mine = doc.clipEdit(resolved: resolved)
+        #expect(mine.gradeFrom == "server:aa11" && mine.grade?.exposure == 0.5)
+        mine.gradeFrom = "grade:1"
+        mine.grade?.contrast = 20
+        mine.volumeDB = 6
+        let out = doc.applyingGrade(mine, resolved: resolved)
+        #expect(out.still == nil && out.grade?.tree["cameraProfile"] == .object(["id": .string("x")]))
+        #expect(Grade.same(out.clipEdit(resolved: nil).grade, mine.grade))
+        #expect(out.tree["volumeDb"] == .number(-2) && out.turns == 1, "more than the grade was written")
+        #expect(doc.applying(mine, resolved: resolved).tree["volumeDb"] == .number(6))
+        // Taken back to nothing here, it is nothing there.
+        mine.grade = nil
+        #expect(doc.applyingGrade(mine, resolved: resolved).shownGrade(resolved: resolved) == nil)
+        #expect(doc.shownGrade(resolved: resolved)?.exposure == 0.5)
+    }
+
     @Test func aSteadyingIsLeftAloneUntilThePhoneMeasuresItsOwn() throws {
         let doc = try document(#"{"steady":{"times":[0.0,0.5],"dx":[0.01,-0.02],"dy":[0.0,0.03],"zoom":1.06,"budget":0.1,"moved":[0.0,0.0,0.01,0.02]}}"#)
         let mine = doc.clipEdit(resolved: nil)

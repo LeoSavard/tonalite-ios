@@ -2253,8 +2253,9 @@ final class EditorModel {
     private(set) var copy: PhotoEdit.VirtualCopy?
     /// The photo's copies, as its own edit lists them.
     private(set) var copies: [PhotoEdit.VirtualCopy] = []
-    /// Copies are kept on this iPhone: not for a photo on your server, whose edit is the server's.
-    var offersCopies: Bool { photoKey != nil && serverPhoto == nil && store != nil }
+    /// Copies are kept on this iPhone: not for a photo on your server, whose edit is the server's, nor for a film's grade,
+    /// which is one edit.
+    var offersCopies: Bool { photoKey != nil && serverPhoto == nil && grading == nil && store != nil }
 
     /// The photo's list of copies changed, in its own edit, whichever is open.
     private func changeCopies(_ change: (inout [PhotoEdit.VirtualCopy]) -> Void) {
@@ -2505,9 +2506,7 @@ final class EditorModel {
         }
     }
 
-    /// `recent` is false for a clip's frame opened for its grade (VideoLibrary's `gradeStill`): it is the video's, and
-    /// has no place among the photos of Recent (the owner, 2026-12-18).
-    func receive(_ url: URL, longEdge: Int, recent: Bool = true) {
+    func receive(_ url: URL, longEdge: Int) {
         guard decoder != nil, let directory = RecentStore.shared.sharedDirectory else { return }
         loading?.cancel()
         phase = .loading
@@ -2517,7 +2516,29 @@ final class EditorModel {
                     defer { SharedInbox.discard(url) }
                     return try ReceivedFiles.receive(url, into: directory)
                 }.value
-                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge, recent: recent)
+                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge)
+            } catch is CancellationError {
+            } catch {
+                phase = .failed("\(error)")
+            }
+        }
+    }
+
+    /// The history of the grade whose frame is open (GradeDesk.swift), or being opened; nil for a photo.
+    private(set) var grading: String?
+
+    /// A film's frame opened for its grade: the edit is the grade's own, whichever frame it is, and the frame has no place
+    /// among the photos of Recent (the owner, 2026-12-18).
+    func grade(_ frame: GradeFrame, longEdge: Int) {
+        guard decoder != nil else { return }
+        loading?.cancel()
+        phase = .loading
+        // Known at once: until this lets go of it, the desk keeps the frame and takes no settings (`GradeDesk.close`).
+        grading = frame.history
+        Self.current = self
+        loading = Task {
+            do {
+                try await openFile(frame.picture, key: frame.history, fileName: frame.name, longEdge: longEdge, recent: false, grading: frame.history)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")
@@ -2526,7 +2547,7 @@ final class EditorModel {
     }
 
     /// Opens a file kept in the app, and continues the edit kept under `key`.
-    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true) async throws {
+    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true, grading: String? = nil) async throws {
         guard let decoder else { return }
         let toneMap = toneMapToOpen(key: key, photos: EditRecipe())
         noteFirstOpen(raw: ImageDecoder.isRAW(url))
@@ -2538,6 +2559,7 @@ final class EditorModel {
         try Task.checkCancellation()
         close()
         recentKey = recent ? key : nil
+        self.grading = grading
         show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap,
              crop: FileCrop.asked(by: url, decoded: decoded.fullSize), around: around)
         if recent { RecentStore.shared.opened(key, fileName: fileName) }
@@ -3364,6 +3386,7 @@ final class EditorModel {
 
     private func close() {
         saveNow()
+        grading = nil
         // The RAW decode's picture at full size, kept for this photo's loupe: some hundreds of megabytes.
         ImageDecoder.forgetRawPicture()
         serverRender = nil

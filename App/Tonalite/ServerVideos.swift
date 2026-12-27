@@ -93,12 +93,6 @@ final class ServerClips {
         return e.document.kept(resolved: e.resolved, proxyTurns: ServerClipDocument.proxyTurns(clip: e.clip, proxyUpright: e.proxyUpright))
     }
 
-    /// The server's still the grade is made on, if it is: a photo there, opened in the photo editor in library mode.
-    func still(_ localKey: String) -> (key: String, name: String)? {
-        guard let e = entry(localKey), let still = e.document.still else { return nil }
-        return (still, "\((e.clip.name as NSString).deletingPathExtension) still")
-    }
-
     // MARK: Opening
 
     struct Failure: Error, CustomStringConvertible {
@@ -209,7 +203,7 @@ final class ServerClips {
         if entry.unsaved { return await save(localKey) }
         do {
             let state = try await client.clip(server: server, token: token, key: key)
-            // The phone's own still stays the grade's source while the grade is the one last seen here.
+            // A grade made here stays so while it is the one last seen there.
             let mine = VideoLibrary.shared.edit(localKey)
             let localStill = mine.gradeFrom.flatMap { from in
                 !from.hasPrefix("server") && state.edit.tree["grade"] == entry.document.tree["grade"] ? from : nil
@@ -252,7 +246,7 @@ final class ServerClips {
         let mine = VideoLibrary.shared.edit(localKey)
         let turns = ServerClipDocument.proxyTurns(clip: entry.clip, proxyUpright: entry.proxyUpright)
         do {
-            let kept = try await client.saveClip(server: server, token: token, key: key, edit: entry.document.applying(mine, proxyTurns: turns))
+            let kept = try await client.saveClip(server: server, token: token, key: key, edit: entry.document.applying(mine, resolved: entry.resolved, proxyTurns: turns))
             entries[key]?.document = kept
             if kept.still == nil { entries[key]?.resolved = kept.grade }
             // Changed again while this was on its way: that save follows.

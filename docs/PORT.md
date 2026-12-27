@@ -137,10 +137,10 @@ written down:
 - **Home in two zones** (`HomeView.swift`, `PhotosPage.swift`, `VideosPage.swift`): Photos (the web's Home: Open,
   Recent, Merge photos) and Videos (Takes, New timeline, the timelines, the clips, Add videos from Takes, Photos or
   Files); Glossary and Settings in Home's top bar; the camera button on Home and on each page. The map above.
-- **A clip's own edit** (docs/VIDEO-EDITOR.md, "A clip's own edit"): grade, sound level and mute, steadying, applied
-  wherever the clip is used. Kept as Cut's `ClipEdit` by clip key in `Documents/Clips/edits.json`: `grade` (a
+- **A clip's own edit** (docs/VIDEO-EDITOR.md, "A clip's own edit"): sound level and mute, steadying, applied wherever the
+  clip is used, and its grade in the library, which a timeline's piece starts from and then has its own (2026-12-26). Kept as Cut's `ClipEdit` by clip key in `Documents/Clips/edits.json`: `grade` (a
   recipe), `grade_from`, `volume_db`, `muted`, `steady` (`times`, `dx`, `dy`, `zoom`, and for a steadying by motion
-  `homographies` and `size`). The web NLE's project keeps a grade per storyline item; the phone moved it to the clip.
+  `homographies` and `size`). The web NLE's project keeps a grade per storyline item, and so does the phone's since 2026-12-26 (`grade`, on a lane too).
 - **Steadying by the phone's motion** (docs/VIDEO-EDITOR.md, "Steadying by the phone's motion"): a take's
   `motion.csv`, `frames.csv` and `stats.json` (which the server already receives with a take) give each frame's turn;
   `Cut/MotionSteadying.swift` is plain Swift, the server's Rust can follow it step for step. The camera ← phone axes
