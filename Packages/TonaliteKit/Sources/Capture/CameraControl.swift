@@ -202,6 +202,9 @@ public final class CameraControl {
     /// The light last asked of the camera.
     private var lightAsked: Float = 0
     private var lastDriftNote = Date.distantPast
+    /// What the camera had as the app stopped being active, and whether iOS has it now (Settling.swift).
+    private var kept: (duration: CMTime, iso: Float, white: AVCaptureDevice.WhiteBalanceGains, lens: Float)?
+    private var away = false
 
     public init(camera: AVCaptureDevice, fps: Int, controls: CameraControls, longestExposure: Int, log: @escaping (String, [String: Any]) -> Void) {
         (cam, self.fps, self.controls, self.log) = (camera, fps, controls, log)
@@ -341,7 +344,7 @@ public final class CameraControl {
     /// stop, a little short of it so that it settles rather than hunts.
     private func step() {
         let (c, held) = lock.withLock { (controls, exposureHeld) }
-        guard !held else { return }
+        guard !held, !away else { return }
         let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
         let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
         guard shutter != nil || fixedISO != nil else { return }
@@ -370,6 +373,82 @@ public final class CameraControl {
         log("control", ["heldAgain": drifts, "mode": cam.exposureMode.rawValue,
                         "found": ["shutterMs": CMTimeGetSeconds(nowDuration) * 1000, "iso": Double(nowISO)],
                         "held": ["shutterMs": CMTimeGetSeconds(wantDuration) * 1000, "iso": Double(wantISO)]])
+    }
+
+    // MARK: Taken and given back by iOS (Settling.swift)
+
+    /// The app is no longer active, and iOS may be about to take the camera: what it has now is what it is to have again.
+    func remember() {
+        queue.async { [self] in
+            guard !away, cam.iso > 0, cam.exposureDuration.isNumeric, cam.exposureDuration > .zero else { return }
+            kept = (cam.exposureDuration, cam.iso, cam.deviceWhiteBalanceGains, cam.lensPosition)
+        }
+    }
+
+    /// iOS has the camera: what it says of itself is nothing to go by until it is given back.
+    func taken() { queue.async { [self] in away = true } }
+
+    /// The camera given back, at its own exposure: what was held, by hand, by a long press or for the take, is set again;
+    /// where the exposure is the camera's own, it has a moment to find it. `settled` is told the time of the first frame that
+    /// has it all.
+    func restore(_ settled: @escaping (Double) -> Void) {
+        queue.async { [self] in
+            away = false
+            let (c, exposure, focus, white) = lock.withLock { (controls, exposureHeld, focusHeld, takeWhiteBalance) }
+            guard (try? cam.lockForConfiguration()) != nil else { return settled(CACurrentMediaTime()) }
+            let group = DispatchGroup(), last = Latest()
+            func wait() -> (CMTime) -> Void {
+                group.enter()
+                return { t in
+                    last.add(CMTimeGetSeconds(t))
+                    group.leave()
+                }
+            }
+            let shutter = c.shutterSeconds(fps: fps).map { duration($0) }, fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
+            let byHand = shutter != nil || fixedISO != nil || exposure
+            if byHand, let d = shutter ?? kept.map({ duration(CMTimeGetSeconds($0.duration)) }), let i = fixedISO ?? kept.map({ iso($0.iso) }) {
+                cam.setExposureModeCustom(duration: d, iso: i, completionHandler: wait())
+            }
+            if c.whiteBalance == .kelvin {
+                cam.setWhiteBalanceModeLocked(with: gains(kelvin: c.kelvin, tint: c.tint), completionHandler: wait())
+            } else if white, let g = kept?.white {
+                let top = cam.maxWhiteBalanceGain
+                cam.setWhiteBalanceModeLocked(with: .init(redGain: min(max(g.redGain, 1), top), greenGain: min(max(g.greenGain, 1), top),
+                                                          blueGain: min(max(g.blueGain, 1), top)), completionHandler: wait())
+            }
+            if c.focus == .manual || focus, cam.isLockingFocusWithCustomLensPositionSupported, let lens = c.focus == .manual ? c.lensPosition : kept?.lens {
+                // Not waited for: the lens takes its time, and the picture may be seen meanwhile.
+                cam.setFocusModeLocked(lensPosition: min(max(lens, 0), 1), completionHandler: nil)
+            }
+            // The light goes out with the camera.
+            if lightAsked > 0, cam.torchMode == .off {
+                let level = lightAsked
+                lightAsked = 0
+                setLight(level)
+            }
+            cam.unlockForConfiguration()
+            log("control", ["restored": true, "byHand": byHand])
+            group.notify(queue: queue) { [self] in
+                if byHand { settled(last.value) } else { findsItself(until: CACurrentMediaTime() + 0.5, after: 0.1, settled) }
+            }
+        }
+    }
+
+    /// The camera's own exposure found: told once it no longer moves, or at `until`.
+    private func findsItself(until: Double, after: Double, _ settled: @escaping (Double) -> Void) {
+        queue.asyncAfter(deadline: .now() + after) { [self] in
+            let now = CACurrentMediaTime()
+            if now >= until || !cam.isAdjustingExposure { return settled(now) }
+            findsItself(until: until, after: 0.02, settled)
+        }
+    }
+
+    /// The latest of the times several settings are told to be there from, each on a queue of AVFoundation's.
+    private final class Latest: @unchecked Sendable {
+        private let lock = NSLock()
+        private var latest = 0.0
+        func add(_ t: Double) { lock.withLock { if t.isFinite { latest = max(latest, t) } } }
+        var value: Double { lock.withLock { latest } }
     }
 
     /// The exposure compensation: the camera's own exposure follows it, and so does the meter here.

@@ -390,6 +390,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                 self?.onBias?(v)
             }, onLens: { [weak self] v in self?.onLens?(v) }, say: say)
         }
+        watchInterruptions()
         session.startRunning()
         if settings.motion {
             let m = MotionLog()
@@ -854,6 +855,31 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private var silence = SilenceWatch()
     /// An external microphone is recorded: its silence is told (`onSilence`). Under `lock`.
     private var externalMicrophone = false
+    /// The camera and the microphone after iOS had them (Settling.swift), under `lock`; and what watches for that.
+    private var settling = Settling()
+    private var soundSettling = SoundSettling()
+    private var lastChannels = 2
+    private var interruptions: [NSObjectProtocol] = []
+
+    /// Control Centre, a call, another app: iOS takes the camera and gives it back at its own exposure.
+    private func watchInterruptions() {
+        let center = NotificationCenter.default
+        interruptions = [
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { [weak self] _ in self?.cameraControl?.remember() },
+            center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                lock.withLock {
+                    self.settling.interrupted(at: CACurrentMediaTime())
+                    self.soundSettling.interrupted()
+                }
+                cameraControl?.taken()
+            },
+            center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                lock.withLock { self.soundSettling.givenBack(at: CACurrentMediaTime()) }
+            },
+        ]
+    }
     private var microphoneChanges: [[String: Any]] = []
 
     /// The external microphone has gone silent (true), or is heard again; from the sound's queue.
@@ -884,7 +910,13 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     /// The microphone's level now, a pair a channel: its mean and its peak held, in dB under full scale.
     public func audioLevels() -> [(average: Float, peak: Float)] {
-        audio.connection(with: .audio)?.audioChannels.map { ($0.averagePowerLevel, $0.peakHoldLevel) } ?? []
+        let all = audio.connection(with: .audio)?.audioChannels.map { ($0.averagePowerLevel, $0.peakHoldLevel) } ?? []
+        return lock.withLock {
+            // As many bars as there were, and nothing on them.
+            guard let shown = soundSettling.shown(all, at: CACurrentMediaTime()) else { return Array(repeating: (-120, -120), count: lastChannels) }
+            if !shown.isEmpty { lastChannels = shown.count }
+            return shown
+        }
     }
 
     /// Whether the preview counts and draws its waveforms, from the next frame.
@@ -958,6 +990,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     /// Lets go of the camera and of everything a take holds on the GPU, whoever still holds the recorder: the sweeps
     /// of 2026-12-09 lost about 280 MB a take (the kernels and the developer's textures) until the phone ran out.
     private func release() {
+        interruptions.forEach(NotificationCenter.default.removeObserver)
+        interruptions = []
         cameraControl?.stop()
         motion?.stop()
         motion = nil
@@ -1064,6 +1098,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         if output === audio {
             soundMonitor?.hear(sb)
             listenForSilence(sb)
+            if let peak = SteadySound.peak(sb) {
+                lock.withLock { soundSettling.hear(peak: 20 * log10(max(peak, 1e-6)), at: CACurrentMediaTime()) }
+            }
             guard lock.withLock({ recording && !finished }) else { return }
             // As the take's sound began, whatever the microphone now (SteadySound).
             for whole in steady.take(sb) {
@@ -1077,6 +1114,27 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         let arrive = CACurrentMediaTime()
         guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        // Given back by iOS, and not yet at the exposure held: let go, from the picture and from the take.
+        let answer = lock.withLock { settling.frame(at: CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))) }
+        if answer != .show {
+            if case .restore(let number) = answer {
+                cameraControl?.restore { [weak self] t in
+                    guard let self else { return }
+                    lock.withLock { self.settling.settled(from: t, for: number) }
+                    events.write("control", ["settledFrom": events.time(t)])
+                }
+            }
+            let recording = lock.withLock { () -> Bool in
+                let take = self.recording && !finished
+                if take { drops["settling", default: 0] += 1 } else { standbyDrops["settling", default: 0] += 1 }
+                return take
+            }
+            if recording, let fl = frameLog {
+                fl.write(FrameLog.Info(n: nil, t: CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)), attachments: [:], lens: nil,
+                                       intrinsics: nil), status: "settling")
+            }
+            return
+        }
         var attachments = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any]) ?? [:]
         for (k, v) in (CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any]) ?? [:] { attachments[k] = v }
         let info = try? Btp2Frame(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb),
