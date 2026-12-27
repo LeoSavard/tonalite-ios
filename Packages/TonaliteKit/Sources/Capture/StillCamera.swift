@@ -1822,7 +1822,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             // iOS's lights were shorter with it (about 1.25 s, from 2.4 to 2.7 s), but the files' white was no longer the
             // flash's (AsShotNeutral 0.544, 1, 0.427 in every photo without it; a different one in each with it).
             let cap = CMTime(value: 1, timescale: 30)
-            if UserDefaults.standard.bool(forKey: "photo.flash.cap"), camera.activeVideoMaxFrameDuration > cap,
+            // Second trial, 2026-12-27 (`-photo.flash.cap NO` leaves the frames alone): held again, and the photo asked
+            // for only once the white has stopped moving (below). Without it iOS's lights took 2.04 to 2.17 s in six
+            // photos, whether the focus was held or not: their time goes by the frames.
+            if UserDefaults.standard.object(forKey: "photo.flash.cap") == nil || UserDefaults.standard.bool(forKey: "photo.flash.cap"),
+               camera.activeVideoMaxFrameDuration > cap,
                camera.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameDuration <= cap && cap <= $0.maxFrameDuration }) {
                 if camera.activeVideoMinFrameDuration > cap { camera.activeVideoMinFrameDuration = cap }
                 camera.activeVideoMaxFrameDuration = cap
@@ -1856,9 +1860,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             // The camera meters again in its photo format, what the flash is weighed against: a moment for that, no
             // more (it was 1.2 s from the shutter until 2026-12-26), for iOS meters and focuses again by the flash's
             // first lights. `-photo.flash.settle <seconds>` sets the moment, for a comparison.
-            let most = (UserDefaults.standard.object(forKey: "photo.flash.settle") as? NSNumber)?.doubleValue ?? 0.3
+            let most = (UserDefaults.standard.object(forKey: "photo.flash.settle") as? NSNumber)?.doubleValue ?? (capped ? 0.6 : 0.3)
             while clock() - swapped < most {
-                settled = !camera.isAdjustingExposure
+                settled = !camera.isAdjustingExposure && !(capped && camera.isAdjustingWhiteBalance)
                 if settled, clock() - swapped >= 0.05 { break }
                 Thread.sleep(forTimeInterval: 0.01)
             }
