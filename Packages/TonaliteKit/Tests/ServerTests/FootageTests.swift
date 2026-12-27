@@ -16,6 +16,17 @@ private let server = URL(string: "https://photos.example.com")!
 
 // MARK: - The stand-in server
 
+/// How many requests the stand-in had been made, each time it is noted.
+private final class Asked: @unchecked Sendable {
+    private let lock = NSLock()
+    private var noted: [Int] = []
+    var counts: [Int] { lock.withLock { noted } }
+    func note() {
+        let now = FootageServer.lock.withLock { FootageServer.requests.count }
+        lock.withLock { noted.append(now) }
+    }
+}
+
 final class FootageServer: URLProtocol, @unchecked Sendable {
     struct Upload {
         var day: String, take: String, name: String, size: Int, sha256: String, data = Data()
@@ -627,12 +638,18 @@ extension Requests {
         await queue.add(t.folder)
         let client = ServerClient(session: session)
         // Cancelled once the movie's first piece is on its way: as the system ends a send in the background.
+        let asked = Asked()
         let task = Task {
             try await queue.run(client: client, server: server, token: token) { p in
-                if p.doing == "sending", p.sent > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+                if p.doing == "sending", p.sent > 0 {
+                    asked.note()
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
             }
         }
         try await task.value
+        // Nothing more is asked of the server once cancelled (one more request was, on Linux, and crashed there at times).
+        #expect(asked.counts == [FootageServer.lock.withLock { FootageServer.requests.count }], "\(asked.counts)")
         let stopped = try #require(await queue.entries.first)
         #expect(!stopped.isOnServer)
         #expect(stopped.problem == nil, "a cancelled send is not a problem")

@@ -327,8 +327,11 @@ extension ServerClient {
         let piece = max(1 << 20, Int(standing.piece ?? 64 << 20))
         var resent = resent, restarts = 0
         while !standing.done {
-            try Task.checkCancellation()
             event(.at(offset: standing.offset))
+            // After `event`, which may be what cancels it: on Linux a request made from a cancelled task still goes out,
+            // and cancelling it as it is answered can crash Foundation there (`TaskRegistry`, "a behaviour for a task
+            // that in not in the registry": ten runs of the Linux tests, 23 to 27 December 2026).
+            try Task.checkCancellation()
             let data = try Self.read(url, at: standing.offset, count: piece)
             guard !data.isEmpty else { throw ServerError.refused(status: 0, message: "\(name) is shorter than when it was queued.") }
             do {
