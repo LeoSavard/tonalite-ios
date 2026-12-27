@@ -3,6 +3,8 @@
 // Settings → Camera: what a person sets for the camera, from Tonalité NLE's OpenGateLab (its Settings.swift, the part
 // shown from the camera screen), in its words. The lab's settings stay with the test app (docs/ONE-APP.md). From the
 // camera screen (`inCamera`) the same page, without what the screen itself sets; the screen gives it its Done.
+// It is the video camera's: what only the photo camera has is on its own page (PhotoSettingsView.swift; the owner,
+// 2026-12-27). Camera Control is both cameras', and on both.
 
 import Capture
 import RawIngest
@@ -15,7 +17,6 @@ struct CameraSettingsView: View {
     var inCamera = false
     @State private var rules = SendRules.saved
     @AppStorage(HardwareButton.key) private var hardwareButton = true
-    @AppStorage(PhotoOptions.fastFlashKey) private var fastFlash = false
 
     var body: some View {
         Form {
@@ -23,7 +24,6 @@ struct CameraSettingsView: View {
                 recording
                 developed
                 if !inCamera { sending }
-                flashSection
                 if HardwareButton.present { button }
                 Section {
                     Button("Reset to defaults", role: .destructive) { (store.record, hardwareButton) = (RecordSettings(), true) }
@@ -88,16 +88,6 @@ struct CameraSettingsView: View {
                 }
             }
             .font(.footnote).foregroundStyle(Color.fg2)
-        }
-    }
-
-    /// Fast flash (docs/PHOTO-MODE.md, "Fast flash"): off unless set (the owner, 2026-12-27).
-    private var flashSection: some View {
-        Section {
-            Toggle("Fast flash", isOn: $fastFlash)
-                .identified("camera.fastFlash")
-            Hint("With the flash on, the photo is taken sooner after the shutter.",
-                 more: "The camera is kept ready for the flash while it is on. The picture on the screen is then the iPhone’s own, without Tonalité’s colours or scope, and the shutter and ISO are the camera’s. On Auto, only once the room is dark enough for the flash.")
         }
     }
 

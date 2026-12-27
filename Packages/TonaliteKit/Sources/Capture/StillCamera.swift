@@ -2040,6 +2040,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// from well under the mark, so that the screen does not go back and forth. Under `lock`.
     private var autoDark = false
     private var autoCount = 0
+    private var brightByLightAt: Double?
+    private var lightFooled = false
     private var autoWatch: DispatchSourceTimer?
 
     /// The watch running while fast flash is on Auto, and not otherwise. On `arming`.
@@ -2048,7 +2050,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if !wanted {
             autoWatch?.cancel()
             autoWatch = nil
-            lock.withLock { (autoDark, autoCount) = (false, 0) }
+            lock.withLock { (autoDark, autoCount, brightByLightAt, lightFooled) = (false, 0, nil, false) }
             return
         }
         guard autoWatch == nil else { return }
@@ -2067,13 +2069,26 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let (wanted, _) = roomWants()
         let changed = lock.withLock { () -> Bool in
             guard fastFlash, flash == .auto, running else { return false }
+            let now = Self.hostClock()
             if autoDark {
-                // The preview light is on because it is dark, whatever the room measures by it.
-                autoCount = !light && wanted < Self.flashFrom * 0.6 ? autoCount + 1 : 0
-                if autoCount >= 4 { (autoDark, autoCount) = (false, 0); return true }
+                // With the light on the room measures brighter by it: bright again only from far under the mark (a
+                // lit room; the light on a subject across a dark one asks for about 100), and not at all once the
+                // light alone has been taken for a bright room (`lightFooled`).
+                let bright = light ? !lightFooled && wanted < Self.flashFrom * 0.15 : wanted < Self.flashFrom * 0.6
+                autoCount = bright ? autoCount + 1 : 0
+                if autoCount >= 4 {
+                    (autoDark, autoCount) = (false, 0)
+                    brightByLightAt = light ? now : nil
+                    return true
+                }
             } else {
                 autoCount = light || wanted > Self.flashFrom * 1.5 ? autoCount + 1 : 0
-                if autoCount >= 2 { (autoDark, autoCount) = (true, 0); return true }
+                if autoCount >= 2 {
+                    (autoDark, autoCount) = (true, 0)
+                    // Dark again within moments of the light going out: it was the light, close on its subject.
+                    if let t = brightByLightAt, now - t < 6 { lightFooled = true }
+                    return true
+                }
             }
             return false
         }

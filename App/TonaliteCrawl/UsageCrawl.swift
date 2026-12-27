@@ -56,6 +56,14 @@ final class UsageCrawl: XCTestCase {
         light.tap()
         depth.tap()
         XCTAssertFalse(light.exists, "the preview light stays without the flash")
+        // The photo camera's own settings, behind the gear on the picture: fast flash, off until set.
+        app.buttons["photo.settings"].tap()
+        let fast = app.switches["photo.fastFlash"]
+        XCTAssertTrue(fast.waitForExistence(timeout: 5), "no fast flash in the photo camera's settings")
+        XCTAssertEqual(fast.value as? String, "0", "fast flash is on before anyone set it")
+        keep(app, "the photo camera's settings")
+        app.buttons["photo.settings.done"].tap()
+        XCTAssertTrue(flash.waitForExistence(timeout: 5), "the camera is not back after its settings")
         XCTAssertEqual(flash.value as? String, "Off", "the flash stays lit with Depth")
         app.buttons["camera.close"].tap()
 

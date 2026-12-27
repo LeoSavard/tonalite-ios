@@ -233,7 +233,7 @@ the photo. From the shutter to the flash 2.5 to 2.8 s. Tried, and what came of i
   0.544, 1, 0.427 in every photo without it), with or without a wait for the white, and the time was no shorter the
   second day. Off.
 
-**Fast flash** (Settings, Camera, `photo.fastFlash`; the owner, 2026-12-27: "a separate option called fast flash,
+**Fast flash** (the photo camera's settings, `photo.fastFlash`; the owner, 2026-12-27: "a separate option called fast flash,
 toggled in the settings and not set by default for new users, keep our stack whole for now"). With it, while the flash
 is On, the camera stays in iOS's photo format with the photo output in the frames' place (`StillCamera.settleArmed`),
 so the change of format and the camera's settling in it are done before the shutter, and the shutter only asks for
@@ -249,8 +249,23 @@ the iOS preview if the auto mode detects a flash is needed"): the room is judged
 a second above one and a half times the mark Auto fires from, bright again after two seconds under 0.6 of it; with the
 preview light on it stays dark. A photo taken while the camera is ready fires.
 
-First photos with it on the owner's phone (2026-12-27, four): the flash 0.95 and 1.2 s after the shutter for a camera
-6 s and 1.2 s in the format, 2.3 and 2.8 s for one 1.9 and 0.6 s in it. Not yet known: what makes iOS's lights short.
+What it gains, on the owner's phone (2026-12-27, 24 photos with it): iOS's lights before the exposure go by how the
+camera is exposing when the photo is asked for, not by how long it has been in the format. A scene it cannot see (1/15 s
+at the format's top ISO, 12096): 2.1 to 2.6 s, 13 of 13. A scene lit by the preview light (ISO 1700 to 2000): 0.95 to
+1.3 s, 8 of 9. Without fast flash the same day: 3.0 to 3.1 s from the shutter, and the light alone, without the camera
+held in the format, 2.5 to 2.8 s. So the two go together (the owner, the same day: fast flash "decides whether the bulb
+turns on automatically or not"): while the camera is held ready, the preview light is lit by itself
+(`PhotoModel.readied`), and put out when the frames come back. A tap on the bulb puts it out and it stays out until a
+tap lights it, the flash is put out or the camera opens again; the photo is then the slower one. A light the phone
+refuses (too warm) is not an error here. On Auto the light makes the room measure brighter: bright again is then judged
+from 0.15 of the mark, and never once the light alone was taken for a bright room (dark again within 6 s of its going
+out: `lightFooled`).
+
+**The photo camera's settings** (the owner, the same day): a gear on the picture, beside the notes' glyph
+(`photo.settings`), opens `PhotoSettingsView` in a sheet; Settings has it too, under the video camera's. It holds what
+only the photo camera has and the screen does not set: fast flash, with what was measured in its words so that a person
+can choose; and Camera Control, which is both cameras' and on both pages. The video camera's page
+(`CameraSettingsView`) has nothing of the photo camera's.
 
 The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
 phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.

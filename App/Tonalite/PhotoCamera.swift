@@ -211,7 +211,7 @@ final class PhotoModel {
         cam.onBias = Self.biasHandler(self, cam)
         cam.onLens = Self.lensHandler(self, cam)
         cam.onFastFlash = Self.fastFlashHandler(self, cam)
-        inPhotoFormat = false
+        (inPhotoFormat, lightDeclined, lightByItself) = (false, false, false)
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
@@ -290,7 +290,7 @@ final class PhotoModel {
     func setFastFlash(_ on: Bool) { camera?.setFastFlash(on) }
 
     nonisolated private static func fastFlashHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (Bool) -> Void {
-        { on in Task { @MainActor in if model.camera === cam { model.inPhotoFormat = on } } }
+        { on in Task { @MainActor in if model.camera === cam { model.readied(on) } } }
     }
 
     nonisolated private static func biasHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (Float) -> Void {
@@ -363,14 +363,23 @@ final class PhotoModel {
     func setFlash(_ f: FlashChoice) {
         flash = f
         camera?.setFlash(f)
-        if f == .off { setPreviewLight(false) }
+        if f == .off {
+            setPreviewLight(false, byHand: false)
+            (lightDeclined, lightByItself) = (false, false)
+        }
     }
 
     /// The preview light (StillCamera.setLight): the phone's light held on, low, to see where the flash will fall and
     /// to tap what it should focus on. Out each time the camera opens, and with the flash.
     private(set) var previewLight = false
 
-    func setPreviewLight(_ on: Bool) {
+    /// `byHand`: a tap on the bulb. With fast flash the light comes on by itself while the camera is ready for the
+    /// flash (`readied`); a tap that puts it out then keeps it out, until a tap lights it or the camera opens again.
+    func setPreviewLight(_ on: Bool, byHand: Bool = true) {
+        if byHand {
+            lightDeclined = !on && inPhotoFormat
+            lightByItself = false
+        }
         guard on != previewLight else { return }
         previewLight = on
         #if !targetEnvironment(simulator)
@@ -379,10 +388,28 @@ final class PhotoModel {
             let did = await Task.detached { cam.setLight(on) }.value
             if on, !did, camera === cam {
                 previewLight = false
-                problem = "The phone keeps its light off for now: it may be too warm."
+                // By itself and refused (the phone too warm): nothing to say, the photo is only slower.
+                if byHand { problem = "The phone keeps its light off for now: it may be too warm." }
             }
         }
         #endif
+    }
+
+    @ObservationIgnored private var lightDeclined = false
+    @ObservationIgnored private var lightByItself = false
+
+    /// Fast flash has the camera ready (or no longer): the light with it, unless a hand put it out or had it on already.
+    private func readied(_ on: Bool) {
+        inPhotoFormat = on
+        if on {
+            if !previewLight, !lightDeclined {
+                setPreviewLight(true, byHand: false)
+                lightByItself = true
+            }
+        } else if lightByItself {
+            setPreviewLight(false, byHand: false)
+            lightByItself = false
+        }
     }
 
     /// The flash as last chosen: it may change while the camera opens.
@@ -750,6 +777,7 @@ struct PhotoModeView: View {
     private var scope: ScopeTool? { session.scope }
     /// What the camera runs, open over the picture.
     @State private var notesOpen = false
+    @State private var settingsOpen = false
     /// Where a tap focused, on the picture, until its mark goes.
     @State private var focused: FocusMark.Place?
     /// The focus slider beside the picture since the last tap, and how many there have been.
@@ -864,6 +892,15 @@ struct PhotoModeView: View {
         .onChange(of: scope) { model.watch(scope != nil) }
         .onChange(of: flash) { model.setFlash(flash) }
         .onChange(of: fastFlash) { model.setFastFlash(fastFlash) }
+        .sheet(isPresented: $settingsOpen) {
+            NavigationStack {
+                PhotoSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { settingsOpen = false }.identified("photo.settings.done") }
+                    }
+            }
+            .preferredColorScheme(.dark)
+        }
         .onChange(of: model.lensMoves) { (focusing, focusTaps) = (true, focusTaps + 1) }
         // Turned end for end the screen's size is the same, and only the island has changed sides.
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
@@ -1015,6 +1052,15 @@ struct PhotoModeView: View {
                 .accessibilityLabel("What the camera runs")
                 .accessibilityValue(model.summary)
                 .identified("photo.info")
+                Button { settingsOpen = true } label: {
+                    Image(systemName: "gearshape").font(.system(size: 18))
+                        .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.state == .taking || model.state == .exposing)
+                .accessibilityLabel("Photo camera settings")
+                .identified("photo.settings")
             }
             if notesOpen {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1100,9 +1146,12 @@ struct PhotoModeView: View {
         if flash != .off {
             all.append(("Flash", (flash == .auto ? "Fires when it is dark." : "Fires with every photo.")
                         + (model.handLens == nil ? " It focuses where you tapped, or by itself." : "")))
-            if model.inPhotoFormat { all.append(("Fast flash", "The camera is kept ready for the flash. The picture here is the iPhone's own meanwhile; shutter and ISO are the camera's.")) }
+            if model.inPhotoFormat {
+                all.append(("Fast flash", "The camera is ready for the flash" + (model.previewLight ? ", its light on: the photo comes about a second after the shutter." : ". With the light out, the photo takes longer.")
+                            + " The picture here is the iPhone's own meanwhile."))
+            }
         }
-        if model.previewLight { all.append(("Preview light", "Shows where the flash will fall, and lets you tap what to focus on. The flash itself is brighter.")) }
+        if model.previewLight, !model.inPhotoFormat { all.append(("Preview light", "Shows where the flash will fall, and lets you tap what to focus on. The flash itself is brighter.")) }
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
         if model.handLens != nil { all.append(("Focus", "Held where the slider is. Tap the picture, or Auto, to let the camera focus.")) }
         if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }
