@@ -305,6 +305,7 @@ public final class CameraModel: ObservableObject {
                 let lens = settings.camera
                 DispatchQueue.main.async {
                     self.state = .failed(why.contains("frames a second") ? why
+                        : why.contains("Bayer pattern") ? "The \(lens.label) lens doesn't record video yet: its sensor's colour pattern is one the video camera can't read. Choose another lens under Take."
                         : lens == .main ? "The camera didn't start. Leave it and open it again."
                         : "The \(lens.label) camera didn't start. Choose another lens under Take, or leave and open it again.")
                 }
