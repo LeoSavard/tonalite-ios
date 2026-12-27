@@ -169,7 +169,8 @@ private struct TakesToDevelop: View {
     @State private var count = 0
 
     var body: some View {
-        Group {
+        // Not a Group: with nothing in it, it would never appear, and never count.
+        VStack(spacing: 0) {
             if count > 0 {
                 Text(count == 1 ? "1 take to develop" : "\(count) takes to develop").font(.footnote).foregroundStyle(Color.warning)
                     .identified("home.toDevelop")

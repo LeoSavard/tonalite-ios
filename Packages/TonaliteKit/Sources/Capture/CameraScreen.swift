@@ -928,10 +928,9 @@ public struct CameraView: View {
     /// The settings' grid, or, monitoring, the waveform and what the camera reads in the same frame: the grid keeps its place,
     /// unseen, so that nothing around it moves. A tap on the waveform opens Tools, which chooses its kind.
     private func grid(columns: Int) -> some View {
-        CameraControlsGrid(model: model, open: $open, onSettings: script == nil ? { openSettings() } : nil, columns: columns)
-            .opacity(monitorView ? 0 : 1)
-            .allowsHitTesting(!monitorView)
-            .accessibilityHidden(monitorView)
+        let settings = CameraControlsGrid(model: model, open: $open, onSettings: script == nil ? { openSettings() } : nil, columns: columns)
+        // `hidden`, not a clear one: VoiceOver would still read what isn't there.
+        return Group { if monitorView { settings.hidden() } else { settings } }
             .overlay {
                 if monitorView {
                     VStack(alignment: .leading, spacing: 4) {
