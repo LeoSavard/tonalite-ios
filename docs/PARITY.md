@@ -92,8 +92,8 @@ test writes `contract/phone/pipeline.json` from the phone's constants (`TONALITE
 example), only the keys the phone implements, and the server's `the_phones_pipeline_is_the_servers` holds that to
 its own. A process version bump or a new constant changes both files in the same PR, or the other side's test fails.
 
-Held today (all agree with the server at f46307f, its branch `numerics-canonical`, within the test's 1e-9; every
-literal the phone types is the server's digit for digit, the derived matrices named below within 5e-11):
+Held today (all agree with the server at b7cff3b, its `main` after its PRs #77 and #78, within the test's 1e-9;
+every literal the phone types is the server's digit for digit, the one derived matrix named below within 5e-11):
 `process.version`, `process.clarity`, `process.cameraToneMap`; `develop.mapLong`; `develop.localContrast`,
 `develop.tone` (`baselineEv` is `CameraColor.standInBaselineEV`, which `ImageDecoder.standInBaselineEV` reads),
 `develop.light`, `negative`, `defringe`, `mixer`, `film`, `masks`, `haze` whole; `camera` whole (`baselineEv` again,
@@ -110,8 +110,9 @@ literal the phone types is the server's digit for digit, the derived matrices na
 `colour` whole (`luma2020`; `OKLab.toLMS`, `fromLMS`, `lmsToLab`, `labToLms`; `JMh.inRows`, `outRows`, its seven
 viewing factors and `mixCentres`; `ColourSteps.rec2020ToAP1`, `ap1ToRec2020`, `gcThreshold`, `gcLimit`, `gcPower`,
 `gamutGrow`, `gamutSteps`, `hueHoldEpsilon`; `ChromaticAdaptation.bradford`, `WhitePoint.d65`/`d50`,
-`CameraProfile.proPhoto`'s primaries; and `xyzToRec2020`, `rec2020ToP3`, `rec2020ToSrgb` derived from
-`RGBColorSpace`'s primaries, where the server types ten digits); `parity` (`Parity.meanLimit`/`p99Limit`,
+`CameraProfile.proPhoto`'s primaries; `rec2020ToP3` and `rec2020ToSrgb` from `DisplayMatrices`, the server's ten
+digits copied, which the develop computes with ("Numerics"); and `xyzToRec2020` derived from `RGBColorSpace`'s
+primaries, where the server types ten digits); `parity` (`Parity.meanLimit`/`p99Limit`,
 `Parity.lab`, `DeltaE.definition`, `Parity.p99IndexRule`: the phone's harness, `Lab.swift`, `DeltaE.swift`,
 `PictureDifference` and `Evidence.swift`'s percentile through `Parity.p99Index(_:)`, is that definition). A `Float`
 constant is written as its shortest decimal, as the server writes its `f32`s, so `0.985` compares equal to `0.985`.
@@ -121,7 +122,7 @@ The server's keys the phone does not implement, so neither writes nor checks:
 | Key | Server | Why not |
 |---|---|---|
 | `process.cameraPoints` | 12 | No constant on the phone marks the camera-points cutover (`ServerEdit.unsaidProcessVersion`, 12, is what an older server writes: another thing). |
-| `ingest.generation`, `ingest.metaRevision`, `ingest.cameraGeneration` | 8, 8, 2 | The worker's caches of proxies and metadata; the phone has none. |
+| `ingest.generation`, `ingest.metaRevision`, `ingest.cameraGeneration` | 9, 8, 2 | The worker's caches of proxies and metadata; the phone has none. |
 | `develop.mapLayers` | 4 | The phone binds its whole-frame maps by name, not as a counted set. |
 | `develop.grading.gradeChroma`, `gradeLightness` | 0.06, 0.15 | The phone has the same numbers, as literals in `Develop.swift` (the grade's wheels), not named constants. |
 | `develop.sky.*` (`far`, `farReach`, `rough`, `green`, `skyDrop`, `band`, `neighbourhood`) | | The server's sky found from the depth map (`tonality_engine::sky`); the phone's `SkyMatte` has constants of its own, none of these. |
