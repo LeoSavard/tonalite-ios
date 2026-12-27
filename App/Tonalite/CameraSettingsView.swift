@@ -124,58 +124,22 @@ struct CameraSettingsView: View {
         }
     }
 
-    private static let framesAtOnce = "Frames at once: fewer when the phone is hot; the movie is the same."
-
+    /// What Develop asks each time, too (DevelopSheet.swift).
     private var developed: some View {
         Section {
             Picker("Develop", selection: $settings.developWhere) {
                 ForEach(AppSettings.DevelopWhere.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .identified("camera.developWhere")
-            Picker("Size", selection: $store.record.develop.size) {
-                Text("full, 4216 × 3016").tag(DevelopSize.full); Text("half, 2112 × 1512").tag(DevelopSize.half)
-                Text("grey, 4224 × 3024").tag(DevelopSize.grey); Text("combined, 4224 × 3024").tag(DevelopSize.combined)
-            }
-            if store.record.develop.size == .half {
-                Toggle("Reconstruct highlights", isOn: $store.record.develop.highlights)
-            }
-            if store.record.develop.size == .grey || store.record.develop.size == .combined {
-                Toggle("Corrected locally", isOn: $store.record.develop.local)
-            }
-            if store.record.develop.size == .half || store.record.develop.size == .combined {
-                Toggle("Red and blue centred", isOn: $store.record.develop.aligned)
-            }
-            Picker("Codec", selection: $store.record.movie.codec) {
-                ForEach(Codec.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            if store.record.movie.codec.isHEVC {
-                Picker("Mean rate", selection: $store.record.movie.bitsPerSecond) {
-                    ForEach([10, 15, 25, 35, 50, 75, 100, 150, 200, 300, 400], id: \.self) { Text("\($0) Mbit/s").tag($0 * 1_000_000) }
-                }
-            }
-            Picker("Frames at once", selection: $store.record.develop.framesInFlight) {
-                ForEach([1, 2, 3, 4], id: \.self) { Text("\($0)").tag($0) }
-            }
-            Toggle("Delete the mosaic once developed", isOn: $store.record.deleteMosaicAfterDevelop)
+            DevelopOptions()
         } header: {
-            Text("The developed movie")
+            Text("Developing")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                switch store.record.develop.size {
-                case .full:
-                    Hint("These settings make Develop’s movies in Takes, and those recorded developed.", more: Self.framesAtOnce)
-                case .half:
-                    Hint("Half: one pixel for each 2 × 2 of the sensor; several times less work.",
-                         more: "Reconstruct highlights works as at full size; off, a clipped highlight is white. " + Self.framesAtOnce)
-                case .grey:
-                    Hint("Grey: each point of the sensor a grey pixel; its pattern shows in colours.", more: Self.framesAtOnce)
-                case .combined:
-                    Hint("Combined: the grey picture, given the half size’s colour.", more: Self.framesAtOnce)
-                }
+                Text("A take is recorded, then developed into a film. Develop shows these too.")
                 if settings.developWhere == .server {
                     Text("Your server develops a take once it has it, and sends the film back.")
                 }
-                Text("With its mosaic deleted, a take can’t be developed again or sent to your server.")
             }
             .font(.footnote).foregroundStyle(Color.fg2)
         }

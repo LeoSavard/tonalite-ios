@@ -399,38 +399,22 @@ final class TakesModel {
 
     // MARK: Developing
 
-    /// The takes asked for while another was being developed, each developed after it in turn (`developNext`).
-    private(set) var waiting: [URL] = []
-
-    /// Develops one take now, as Develop does them all; after the one under way, if there is one.
-    func develop(_ take: Take) {
-        let queue = DevelopQueue.shared
-        guard !queue.running else {
-            if !isDeveloping(take), !waiting.contains(take.folder) { waiting.append(take.folder) }
-            return
-        }
+    /// Develops `chosen` on this iPhone as the settings say, after the develop under way if there is one, in its background
+    /// task (DevelopQueue's `add`).
+    func develop(_ chosen: [Take]) {
         let s = CameraSettings.store.record
-        queue.start([take.folder], in: Takes.shared.root, format: s.movie, develop: s.develop, deleteMosaic: s.deleteMosaicAfterDevelop) {
+        DevelopQueue.shared.add(chosen.filter(\.toDevelop).map(\.folder), in: Takes.shared.root, format: s.movie, develop: s.develop,
+                                deleteMosaic: s.deleteMosaicAfterDevelop) {
             Task { await TakesModel.shared.refresh() }
         }
     }
 
-    /// The develop under way ended (TonaliteApp's `onRunning`): the next take asked for, unless the person stopped it or
-    /// it waits for the app to come back.
-    func developNext() {
-        let queue = DevelopQueue.shared
-        if queue.stopped { waiting = [] }
-        guard !queue.running, queue.paused.isEmpty else { return }
-        while !waiting.isEmpty {
-            let folder = waiting.removeFirst()
-            if let take = takes.first(where: { $0.folder == folder }), MosaicDevelop.needsDeveloping(folder) { return develop(take) }
-        }
-    }
-
     /// Stops the develop under way, and what waited for it: its finished seconds are kept, and it goes on from them.
-    func pauseDevelop() {
-        waiting = []
-        DevelopQueue.shared.cancel()
+    func pauseDevelop() { DevelopQueue.shared.cancel() }
+
+    /// Asked for, and not begun.
+    func waits(_ take: Take) -> Bool {
+        !isDeveloping(take) && DevelopQueue.shared.asked.contains { $0.standardizedFileURL == take.folder.standardizedFileURL }
     }
 
     func isDeveloping(_ take: Take) -> Bool {
@@ -446,23 +430,6 @@ final class TakesModel {
     func developOnServer(_ take: Take, force: Bool = false) async {
         let size: DevelopSizeOnServer = CameraSettings.store.record.develop.size == .half ? .half : .full
         if let why = await ServerJobs.shared.develop(take: take, size: size, force: force) { notice = why }
-    }
-
-    /// Develops this take where Settings → Camera says: here; on your server, or here when it hasn't the take. True when
-    /// the person is to be asked which.
-    func developWhereChosen(_ take: Take) -> Bool {
-        // Its space freed here: only the server has the mosaic.
-        guard take.toDevelop else { Task { await developOnServer(take) }; return false }
-        switch AppSettings.shared.developWhere {
-        case .phone: develop(take)
-        case .server:
-            if serverCanDevelop(take) { Task { await developOnServer(take) } }
-            else { develop(take); notice = "Your server hasn’t this take yet: developed on this iPhone." }
-        case .ask:
-            if serverCanDevelop(take) { return true }
-            develop(take)
-        }
-        return false
     }
 }
 
@@ -492,7 +459,7 @@ struct TakesView: View {
     @State private var model = TakesModel.shared
     @Bindable private var server = YourServer.shared
     @ObservedObject private var develop = DevelopQueue.shared
-    @ObservedObject private var settings = CameraSettings.store
+    @State private var developing: ToDevelop?
     @State private var deleting: TakesModel.Take?
     @State private var mobileData: Int64?
     @State private var watching = false
@@ -501,26 +468,28 @@ struct TakesView: View {
         List {
             Group {
                 Section {
-                    NavigationLink {
-                        DevelopView(folder: Takes.shared.root, format: settings.record.movie, develop: settings.record.develop,
-                                    deleteMosaic: settings.record.deleteMosaicAfterDevelop)
-                            .scrollContentBackground(.hidden)
-                            .background(Color.ground)
-                            .navigationTitle("Develop")
-                    } label: {
-                        Text(develop.takes.isEmpty ? "Develop" : "Develop (\(develop.takes.count) to develop)")
+                    // Every take at once: what the films are made as is asked first (DevelopSheet.swift).
+                    let waiting = model.takes.filter { t in t.toDevelop && !model.isDeveloping(t) && !model.waits(t) }
+                    if waiting.isEmpty {
+                        if !develop.running { Text("Every take is developed.").foregroundStyle(Color.fg2) }
+                    } else {
+                        Button(waiting.count == 1 ? "Develop the take that isn’t yet" : "Develop all \(waiting.count) not developed yet") { developing = ToDevelop(takes: waiting) }
+                            .buttonStyle(ControlButtonStyle(tone: .primary, chip: true, row: true))
+                            .identified("takes.develop")
                     }
-                    .identified("takes.develop")
                     if develop.running {
                         Text(develop.line).font(.footnote.monospacedDigit())
                         ProgressView(value: develop.fraction)
+                        Button("Pause") { model.pauseDevelop() }
+                            .buttonStyle(ControlButtonStyle(chip: true, row: true))
+                            .identified("takes.develop.pause")
                         // A long develop watched on the low-energy screen (WorkingScreen.swift; the owner, 2026-12-19).
                         Button("Watch on a dark screen") { watching = true }
                             .buttonStyle(ControlButtonStyle(chip: true, row: true))
                             .identified("takes.develop.watch")
                     }
                 } footer: {
-                    Text("Develop makes each take's movie on the phone, beside its mosaic: Settings → Camera says how.")
+                    Text("A take is recorded, then developed into a film.")
                 }
                 ServerSection(sendAll: sendAll)
                 Section {
@@ -558,6 +527,7 @@ struct TakesView: View {
         }
         .refreshable { await model.refresh() }
         .deleteDialog($deleting)
+        .developSheet($developing)
         .mobileDataDialog($mobileData) { Task { await model.send() } }
         .notices(model)
     }
@@ -692,7 +662,7 @@ struct TakeView: View {
     @State private var freeing = false
     @State private var mobileData: Int64?
     @State private var jobs = ServerJobs.shared
-    @State private var askingWhere = false
+    @State private var developing: ToDevelop?
     @Environment(\.dismiss) private var dismiss
 
     /// As it is now: the model reads the take again after each change.
@@ -713,15 +683,17 @@ struct TakeView: View {
                 Section("Developed") {
                     if take.films.isEmpty {
                         if MosaicDevelop.needsDeveloping(take.folder) {
-                            if develop.running {
+                            if model.isDeveloping(take) {
                                 Text(develop.line).font(.footnote.monospacedDigit())
-                                ProgressView(value: develop.fraction)
+                                ProgressView(value: develop.currentFraction)
+                            } else if model.waits(take) {
+                                Text("Waiting for the take before it.").font(.footnote).foregroundStyle(Color.fg2)
                             } else {
                                 if let why = take.developFailed {
                                     Text("The last develop failed: \(why)").font(.footnote).foregroundStyle(Color.danger)
                                         .identified("take.develop.failed")
                                 }
-                                Button(take.developFailed == nil ? "Develop this take" : "Develop again") { askingWhere = model.developWhereChosen(take) }
+                                Button(take.developFailed == nil ? "Develop this take" : "Develop again") { developing = ToDevelop(takes: [take]) }
                                     .buttonStyle(ControlButtonStyle(tone: .primary, chip: true, row: true))
                                     .identified("take.develop")
                             }
@@ -784,12 +756,7 @@ struct TakeView: View {
         }
         .deleteDialog($deleting) { dismiss() }
         .mobileDataDialog($mobileData) { Task { await model.send([take]) } }
-        .confirmationDialog("Develop this take where?", isPresented: $askingWhere, titleVisibility: .visible) {
-            Button("On this iPhone") { model.develop(current) }
-            Button("On your server") { Task { await model.developOnServer(current) } }
-        } message: {
-            Text("Settings → Camera remembers a choice.")
-        }
+        .developSheet($developing)
         .notices(model)
     }
 

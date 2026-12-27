@@ -99,8 +99,9 @@ Colour stock had no None by the owner's word of 2026-12-21, given under the old 
 | Focus peaking | the editor | 2 | View, Focus peaking |
 | The next photo | the editor | 1 | where it was opened from a list |
 | Export with what was chosen last | the editor | 2 | Export, Export |
-| Develop every new take | Home | 4 | Videos, Develop or send all, Develop, and where it is asked, On this iPhone |
-| Develop one take | Home | 2 | Videos, Develop on its tile (4 before 2026-12-26) |
+| Develop every new take | Home | 4 | Videos, Develop or send all, Develop all, Develop |
+| Develop one take | Home | 3 | Videos, Develop on its tile, Develop (4 before 2026-12-26, its settings elsewhere) |
+| Change what a take is developed into | a take's tile | 2 | Develop, the size (6 before, through Settings) |
 | Merge photos into a panorama | Home | 4 and the picker | Photos, Merge photos into a panorama, From Photos, …, Merge |
 | A clip into a timeline | a timeline | 3, then 1 each | +, Import from takes, + on each |
 

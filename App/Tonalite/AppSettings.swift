@@ -16,12 +16,11 @@ final class AppSettings {
     /// Where Develop this take runs (docs/SERVER-OFFLOAD.md): on this phone, on your server when it has the take,
     /// or asked each time. On the phone until chosen otherwise.
     enum DevelopWhere: String, CaseIterable {
-        case phone, server, ask
+        case phone, server
         var label: String {
             switch self {
             case .phone: "On this iPhone"
             case .server: "On your server"
-            case .ask: "Ask each time"
             }
         }
     }

@@ -638,7 +638,10 @@ final class Crawler {
             row.tap()
             look("A take")
             defer { goBack() }
+            // What the film is made as is asked there, the choices of last time lit (DevelopSheet.swift).
             guard tap("take.develop", at: "A take") else { return }
+            look("Develop")
+            guard tap("develop.start", at: "Develop") else { return }
             // 48 small frames; the simulator's GPU is the Mac's, through Metal's simulator layer.
             let film = app.descendants(matching: .any)["take.film.developed.mov"]
             let failed = app.staticTexts["take.develop.failed"]

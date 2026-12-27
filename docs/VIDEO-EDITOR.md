@@ -24,11 +24,20 @@ inspiration from the photo library, its confusing to look for movies in takes in
   it; a video brought in; a clip of your server) opens its own edit. **A take not developed yet is there too**, with a
   picture of its own: one frame of its mosaic developed at half size (`TakePoster`), made once and kept in the app's
   caches. **Develop** is on its tile, as Merge is on a burst's, with its progress and **Pause**; one asked for while
-  another is developed waits its turn. The bin deletes, after a question. A film's tile, held, has **The take's files**
+  another is developed waits its turn, in the same background task (`DevelopQueue.add`), so it is developed with the phone
+  locked too. The bin deletes, after a question. A film's tile, held, has **The take's files**
   (the take's own page: its files, and sending it).
 - **Develop or send all**, on the Library's line: Takes, for every take at once and for your server.
 - The camera button at the bottom right, in video mode (Photos' page has its own, in photo mode; Home's keeps the
   mode last used).
+
+**Two steps** (the owner, 2026-12-26: "It should be easier to change the settings for developing a take, they are buried in
+the video mode or the takes page and it's not obvious that the process takes two steps"): a take is recorded, then developed
+into a film. **Develop**, on a tile, on a take's page or for every take, opens a sheet (`DevelopSheet.swift`), as Export does for
+a photo: the two steps, the first ticked; where, if your server can develop it too; the film's size, format and rate, and whether
+the recording goes after, each remembered; about how large the film will be; and Develop in the bar. The same settings are in
+Settings → Camera, "Developing" (`DevelopOptions`), those for a test folded under More. The camera says "Take 1 recorded · develop
+it in Videos" for a few seconds after a take, and Home how many takes are left to develop, under Videos.
 
 A **timeline** (`App/Tonalite/VideoEditor.swift`) is the web's page on a phone, in its words:
 
