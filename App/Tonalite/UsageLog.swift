@@ -273,12 +273,16 @@ struct UsageSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Usage recording").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
-            Text("Writes down where your fingers go, what they touch and each step of an edit, to study how the app is used. It stays on this iPhone until you share it. Names of files may be in it; what you type is not.")
-                .font(.subheadline).foregroundStyle(Color.fg2)
+            Group {
+                // Said whole: what is written down is for the person to know before the switch, not behind a glyph.
+                Text("Writes down where your fingers go, the controls they touch and each edit.")
+                Text("It stays on this iPhone until you share it. It may name files, never what you type.")
+            }
+            .font(.subheadline).foregroundStyle(Color.fg2)
             Toggle("Record how I use the app", isOn: $usage.on)
                 .font(.subheadline).foregroundStyle(Color.fg)
                 .padding(.horizontal, 12).frame(minHeight: 56)
-                .background(Color.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.raised, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                 .identified("settings.usage")
             if !files.isEmpty {
                 HStack(spacing: 8) {

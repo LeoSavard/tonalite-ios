@@ -3,6 +3,7 @@
 // The history tree's rules (Tonalité's), and the store: plain Swift, so these run on Linux too.
 
 import ColorScience
+import Cut
 import Develop
 import Foundation
 import History
@@ -396,4 +397,55 @@ struct HistoryTests {
     // A recipe stored before the field: the phone's own.
     #expect(try EditRecipe.decoded(EditRecipe().encoded()).masksFrom == nil)
     #expect(!String(decoding: try EditRecipe().encoded(), as: UTF8.self).contains("masksFrom"))
+}
+
+/// A film's grade opened on any of its frames (the owner, 2026-12-26: "it still opens a new photo with an empty editor
+/// history"): the history goes on from the settings the clip has.
+@Suite("A grade's history") struct GradeHistoryTests {
+    private func recipe(_ ev: Double) -> EditRecipe {
+        var r = EditRecipe()
+        r.exposure = ev
+        return r
+    }
+
+    @Test("Where the settings are the history's own, nothing is added") func same() {
+        var e = PhotoEdit(history: History(current: recipe(1)))
+        let before = e
+        e.goOn(from: recipe(1))
+        #expect(e == before)
+        // A change not yet a version counts as where the history stands.
+        e.draft = .init(recipe: recipe(2), base: e.history.head, saved: Date())
+        let drafted = e
+        e.goOn(from: recipe(2))
+        #expect(e == drafted)
+    }
+
+    @Test("Settings changed elsewhere are the next version, and what was here stays before them") func elsewhere() {
+        var e = PhotoEdit(history: History(current: recipe(1)))
+        e.draft = .init(recipe: recipe(2), base: e.history.head, saved: Date())
+        e.goOn(from: recipe(3))
+        #expect(e.current == recipe(3) && e.draft == nil)
+        #expect(e.history.nodes.map(\.recipe.exposure) == [0, 1, 2, 3], "a version was lost")
+    }
+
+    @Test("Settings taken back to a version it has make that one current") func undone() {
+        var e = PhotoEdit(history: History(current: recipe(1)))
+        e.history.commit(recipe(2), base: e.history.head, checkpoint: false, session: nil)
+        e.goOn(from: recipe(1))
+        #expect(e.current == recipe(1) && e.history.nodes.count == 3)
+        e.goOn(from: EditRecipe())
+        #expect(e.current == EditRecipe() && e.history.head == History.original && e.history.nodes.count == 3)
+    }
+}
+
+@Test func aTimelinesVersionsAreRewrittenInPlace() {
+    var p = Project.create(name: "T")
+    p.add(key: "a", duration: 4)
+    var h = VersionTree(original: Project.create(name: "T"), current: p)
+    p.add(key: "a", duration: 2)
+    h.commit(p, base: h.head, checkpoint: false, session: nil)
+    let (head, count) = (h.head, h.nodes.count)
+    h.rewrite { var q = $0; q.keepGrades(of: "a", as: nil); return q }
+    #expect(h.head == head && h.nodes.count == count)
+    #expect(h.nodes.map { $0.recipe.items.filter { $0.grade != nil }.count } == [0, 1, 2])
 }

@@ -156,6 +156,73 @@ final class CameraScreensCrawl: XCTestCase {
         app.buttons["photo.panorama"].tap()
     }
 
+    /// What a setting does is said over the picture once it is chosen and its menu closed, once since the app opened, and goes
+    /// by itself (the owner, 2026-12-26); not at the menus' foot.
+    @MainActor
+    func testASettingIsExplainedOnceItIsChosen() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteVideoScreen", "-photo.panorama", "NO", "-photo.threeCameras", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"], note = app.descendants(matching: .any)["camera.note"].firstMatch
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["camera.mode.video"].waitForExistence(timeout: 5), "the camera button's menu has no Video")
+        app.buttons["camera.mode.video"].tap()
+        func control(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch }
+        func leaves() -> Bool {
+            let until = Date().addingTimeInterval(15)
+            while Date() < until, note.exists { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+            return !note.exists
+        }
+        XCTAssertTrue(control("Shutter").waitForExistence(timeout: 15), "no Shutter in the video camera")
+        // From Auto, whatever was left lit: an angle chosen where one was already is no choice. What Auto says goes first.
+        control("Shutter").tap()
+        XCTAssertTrue(app.buttons["Auto"].firstMatch.waitForExistence(timeout: 3), "the shutter's menu did not open")
+        app.buttons["Auto"].firstMatch.tap()
+        control("Shutter").tap()
+        XCTAssertTrue(leaves(), "the explanation of Auto stays")
+        // Looked at and closed: nothing said.
+        control("Shutter").tap()
+        XCTAssertTrue(app.buttons["Angle"].waitForExistence(timeout: 3), "the shutter's menu did not open")
+        control("Shutter").tap()
+        XCTAssertFalse(note.waitForExistence(timeout: 1.5), "a menu looked at says something")
+        // Chosen: said once the menu is closed, not before, and gone by itself.
+        control("Shutter").tap()
+        app.buttons["Angle"].tap()
+        XCTAssertFalse(note.exists, "said with the menu still open")
+        keep(app, "the shutter's menu, an angle")
+        control("Shutter").tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 2), "nothing says what an angle is")
+        keep(app, "a setting explained, video")
+        XCTAssertTrue(leaves(), "the explanation stays")
+        // Again: known by now.
+        control("Shutter").tap()
+        app.buttons["Auto"].firstMatch.tap()
+        control("Shutter").tap()
+        control("Shutter").tap()
+        app.buttons["Angle"].tap()
+        control("Shutter").tap()
+        XCTAssertFalse(note.waitForExistence(timeout: 1.5), "said a second time")
+        control("Tools").tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, "the Tools menu")
+        control("Tools").tap()
+        // Photo mode's Mode, whose menu closes as one is chosen.
+        app.buttons["camera.mode.photo"].tap()
+        let mode = app.buttons["photo.series"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 15), "no Mode in photo mode")
+        if mode.label != "Mode Single" { mode.tap(); app.buttons["photo.single"].tap() }
+        mode.tap()
+        keep(app, "Mode's menu")
+        app.buttons["photo.burst"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 2), "nothing says what a burst is")
+        keep(app, "a setting explained, photo")
+        XCTAssertTrue(leaves(), "the explanation stays")
+        mode.tap()
+        app.buttons["photo.single"].tap()
+    }
+
     /// Three cameras with Depth, merged: the merge has the Depth tool, as each of its photos does.
     @MainActor
     func testThreeCamerasMergedKeepTheirDepth() throws {
@@ -216,18 +283,12 @@ final class CameraScreensCrawl: XCTestCase {
         for id in ["camera.light", "camera.monitor", "camera.mode.photo"] {
             XCTAssertEqual(app.buttons[id].frame.midY, record.midY, accuracy: 1, "\(id) is not level with the record button")
         }
-        app.buttons["camera.monitor"].tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        keep(app, "video mode, monitoring")
-        app.buttons["camera.monitor"].tap()
+        staysPut(app, "video mode, monitoring")
         XCUIDevice.shared.orientation = .landscapeLeft
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         XCTAssertGreaterThan(app.buttons["Record"].frame.maxX, app.frame.width - 60, "an empty strip at the right")
         keep(app, "video mode, sideways")
-        app.buttons["camera.monitor"].tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        keep(app, "video mode, monitoring sideways")
-        app.buttons["camera.monitor"].tap()
+        staysPut(app, "video mode, monitoring sideways")
         XCUIDevice.shared.orientation = .portrait
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         photo.tap()
@@ -236,6 +297,31 @@ final class CameraScreensCrawl: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         keep(app, "a panorama")
         app.buttons["photo.panorama"].tap()
+    }
+
+    /// Monitoring on, then off: the settings' grid goes and a waveform is in its place, and nothing else moves by a point (the
+    /// owner, 2026-12-26: "the ui swaps sides in monitoring, and the view also becomes smaller. I would like the ui to stay
+    /// put").
+    @MainActor private func staysPut(_ app: XCUIApplication, _ name: String) {
+        let grid = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shutter,'")).firstMatch
+        let wave = app.descendants(matching: .any)["camera.monitor.waveform"].firstMatch
+        let still = [app.descendants(matching: .any)["camera.picture"].firstMatch, app.buttons["Record"], app.buttons["camera.light"],
+                     app.buttons["camera.monitor"], app.buttons["camera.mode.photo"], app.buttons["camera.close"]]
+        XCTAssertTrue(grid.exists, "\(name): no settings to begin with")
+        let first = grid.frame
+        let before = still.map(\.frame)
+        app.buttons["camera.monitor"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, name)
+        XCTAssertEqual(still.map(\.frame), before, "\(name): something moved")
+        XCTAssertFalse(grid.exists, "\(name): the settings are still there")
+        XCTAssertTrue(wave.exists, "\(name): no waveform")
+        // A chip takes a touch 4 points around it, which its frame here has.
+        XCTAssertEqual(wave.frame.minX, first.minX, accuracy: 5, "\(name): the waveform is not where the settings were: \(wave.frame)")
+        XCTAssertEqual(wave.frame.minY, first.minY, accuracy: 5, "\(name): the waveform is not where the settings were: \(wave.frame)")
+        app.buttons["camera.monitor"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(grid.exists && !wave.exists, "\(name): the settings did not come back")
     }
 
     @MainActor private func gone(_ e: XCUIElement) -> Bool {

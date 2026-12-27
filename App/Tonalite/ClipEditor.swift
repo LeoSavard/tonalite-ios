@@ -2,8 +2,9 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A clip on its own (docs/VIDEO-EDITOR.md, "A clip's own edit"; the owner, 2026-12-13: "a way to go into a video and
 // edit it separately from the timeline, audio levels, stabilisation, colour grading, etc. and the changes must be
-// applied in the timeline"): its grade (a still of it edited in the photo editor), its sound's level, and its
-// steadying. Kept as Cut's ClipEdit by the clip's key, and applied wherever the clip is used. For a clip of your
+// applied in the timeline"): its sound's level and its steadying, applied wherever the clip is used, and its grade in the
+// library (any frame of it in the photo editor: GradeDesk.swift), which a timeline's piece starts from and then has its own
+// (the owner, 2026-12-26). Kept as Cut's ClipEdit by the clip's key. For a clip of your
 // server, opened on its preview (ServerVideos.swift), this is the web's clip page
 // (tonality-editor, web/src/routes/videos/[key]/+page.svelte): the edit is read from the server and saved back there.
 // The clip plays in the timeline's own viewer (the owner, 2026-12-21: "one player for a take and a timeline"): the
@@ -95,7 +96,7 @@ final class ClipModel {
     func load() async {
         await library.load()
         // A clip of your server: its edit as the server now holds it.
-        if ServerClips.isServer(key) { await ServerClips.shared.refresh(key) }
+        if ServerClips.isServer(key) { await ServerClips.shared.refresh(key) } else { await ClipGrades.shared.meet(key) }
         level = edit.volumeDB
         await show()
     }
@@ -208,26 +209,17 @@ final class ClipModel {
         }
     }
 
-    /// The clip's edit read again from your server (its still was edited there in the photo editor), then shown.
-    func refreshFromServer() async {
-        guard ServerClips.isServer(key) else { return }
-        await ServerClips.shared.refresh(key)
-        level = edit.volumeDB
-        await show()
-    }
-
-    func gradeStill() async -> URL? {
+    /// The clip's grade gone on with in the photo editor, on the frame under the playhead.
+    func grade(in editor: (GradeFrame) -> Void) async {
         player.pause()
-        return await library.gradeStill(key, at: playhead)
+        if let why = await GradeDesk.shared.open(.clip(key), at: playhead, in: editor) { library.problem = why }
     }
 }
 
 struct ClipEditorView: View {
     let key: String
-    /// Opens a still in the photo editor (Home's `openFile`).
-    let edit: (URL) -> Void
-    /// Opens a photo of your server in the photo editor (Home's `openServer`): a server clip's still.
-    let openServer: (String, String) -> Void
+    /// Opens a frame in the photo editor for the clip's grade (Home's `grade`).
+    let edit: (GradeFrame) -> Void
     @State private var model: ClipModel
     @State private var library = VideoLibrary.shared
     @State private var jobs = ServerJobs.shared
@@ -236,17 +228,16 @@ struct ClipEditorView: View {
     @State private var removing = false
     @Environment(\.dismiss) private var dismiss
 
-    init(key: String, edit: @escaping (URL) -> Void, openServer: @escaping (String, String) -> Void) {
+    init(key: String, edit: @escaping (GradeFrame) -> Void) {
         self.key = key
         self.edit = edit
-        self.openServer = openServer
         _model = State(initialValue: ClipModel(key: key))
     }
 
     /// What a clip's edit does, in a few words.
     static func summary(_ e: ClipEdit) -> String {
         var parts: [String] = []
-        if e.gradeFrom != nil { parts.append(e.grade == nil ? "graded as it came" : "graded") }
+        if !Grade.isNone(e.grade) { parts.append("graded") }
         if e.muted { parts.append("muted") } else if e.volumeDB != 0 { parts.append(String(format: "%+.1f dB", e.volumeDB)) }
         if let s = e.steady { parts.append(s.byMotion ? "steadied by motion" : "steadied") }
         return parts.isEmpty ? "As it came" : parts.joined(separator: " · ").capitalizedFirst
@@ -262,7 +253,7 @@ struct ClipEditorView: View {
                         .frame(maxHeight: 420)
                     TimelineTracks(model: model.timeline)
                 }
-                Text("What is done here applies wherever this clip is used: "
+                Text("Sound and steadying apply wherever this clip is used: "
                      + (library.uses(key).isEmpty ? "no timeline uses it yet." : library.uses(key).map(\.name).joined(separator: ", ") + "."))
                     .font(.footnote).foregroundStyle(Color.fg2)
                     .identified("clip.uses")
@@ -286,6 +277,7 @@ struct ClipEditorView: View {
                         Button("Delete this video", systemImage: "trash", role: .destructive) { deleting = true }
                     } label: { Label("Clip", systemImage: "ellipsis.circle") }
                     .identified("clip.menu")
+                        .tint(Color.fg)
                 }
             }
             if model.clip?.onServer == true {
@@ -294,6 +286,7 @@ struct ClipEditorView: View {
                         Button("Remove from this iPhone", systemImage: "minus.circle", role: .destructive) { removing = true }
                     } label: { Label("Clip", systemImage: "ellipsis.circle") }
                     .identified("clip.menu")
+                        .tint(Color.fg)
                 }
             }
         }
@@ -320,9 +313,10 @@ struct ClipEditorView: View {
         } message: { Text(library.problem ?? "") }
         .task { await model.load() }
         .onAppear {
-            library.refreshGrades()
-            // Back from the photo editor: a server's still was edited there, a phone's here.
-            Task { if serverClips.still(key) != nil { await model.refreshFromServer() } else { await model.show() } }
+            // Back from the photo editor: what it left is the clip's grade.
+            GradeDesk.shared.close()
+            // Not while going to it: the page is made once more as it leaves the screen.
+            if GradeDesk.shared.target == nil { Task { await model.show() } }
         }
         .onDisappear { model.player.pause() }
     }
@@ -335,34 +329,20 @@ struct ClipEditorView: View {
         VStack(alignment: .leading, spacing: 8) {
             heading("Grade")
             HStack {
-                Button {
-                    // Graded on a still your server keeps: that photo, in the photo editor (library mode).
-                    if let still = serverClips.still(key) {
-                        model.player.pause()
-                        openServer(still.key, still.name)
-                    } else {
-                        Task { if let still = await model.gradeStill() { edit(still) } }
-                    }
-                } label: { Text("Grade").fixedSize().padding(.horizontal, 12) }
-                .buttonStyle(ControlButtonStyle(tone: .primary))
-                .accessibilityHint(serverClips.still(key) != nil
-                                   ? "Opens the still your server keeps of this clip in the photo editor; the clip takes its edit"
-                                   : "Opens the frame under the playhead in the photo editor; the clip takes its edit")
-                .identified("clip.grade")
+                Button { Task { await model.grade(in: edit) } } label: { Text("Grade").fixedSize().padding(.horizontal, 12) }
+                    .buttonStyle(ControlButtonStyle(tone: .primary))
+                    .accessibilityHint("Opens this frame in the photo editor; its settings grade the whole clip")
+                    .identified("clip.grade")
                 Spacer()
-                let e = model.edit
-                Text(e.grade == nil ? (e.gradeFrom == nil ? "Not graded" : "Graded as it came") : "Graded")
-                    .font(.footnote).foregroundStyle(Color.fg2)
-                if e.gradeFrom != nil {
+                let graded = !Grade.isNone(model.edit.grade)
+                Text(graded ? "Graded" : "Not graded").font(.footnote).foregroundStyle(Color.fg2)
+                    .identified("clip.graded")
+                if graded {
                     Button("Clear the grade") { model.clearGrade() }.buttonStyle(ControlButtonStyle(tone: .quiet))
                         .identified("clip.clearGrade")
                 }
             }
-            Text(serverClips.still(key) != nil
-                 ? "Graded on a still your server keeps of this clip: Grade opens that still in the photo editor, and whatever is done to it there grades every frame of the clip."
-                 : model.edit.gradeFrom == ServerClipDocument.ownGrade
-                 ? "Graded on your server. Grade opens the frame under the playhead in the photo editor with that grade, to go on from."
-                 : "The frame under the playhead opens in the photo editor: whatever is done to it there grades every frame of the clip.")
+            Text("Any frame grades the whole clip. Timelines keep their own grade.")
                 .font(.footnote).foregroundStyle(Color.fg2)
         }
     }
@@ -384,7 +364,7 @@ struct ClipEditorView: View {
             case nil:
                 Text("This edit is kept on your server.").font(.footnote).foregroundStyle(Color.fg2).identified("clip.server.saved")
             }
-            Text("This is your server’s clip, shown by a preview of it. A timeline on this iPhone cuts and exports the preview, not the original.")
+            Text("A preview of your server’s clip: exports from this iPhone use it, not the original.")
                 .font(.footnote).foregroundStyle(Color.fg2)
             let kept = serverClips.kept(key)
             if !kept.isEmpty {
@@ -443,13 +423,13 @@ struct ClipEditorView: View {
                         Text(job.line).font(.footnote).foregroundStyle(Color.danger).identified("clip.server.failed")
                     }
                 }
-                Text(notYet ?? "\(on.file) of \(on.take), rendered on your server through this edit; the film comes back into Exports.")
+                Text(notYet ?? "\(on.file) of \(on.take), rendered with this edit; the film comes back into Exports.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             } else if model.needsServerFilm {
-                Text("Your server has this take: develop it there first (Takes), and the film it makes can be rendered there.")
+                Text("Your server has this take: develop it there first, in Takes, to render it.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             } else {
-                Text("A film your server developed of a take it has can be rendered there (Settings → Your server).")
+                Text("Your server can render films it developed from its takes (Settings → Your server).")
                     .font(.footnote).foregroundStyle(Color.fg2)
             }
         }
@@ -457,7 +437,10 @@ struct ClipEditorView: View {
 
     private var steady: some View {
         VStack(alignment: .leading, spacing: 8) {
-            heading("Steadying")
+            HStack(spacing: 4) {
+                heading("Steadying")
+                InfoButton(term: "steadying", label: "Steadying")
+            }
             Toggle("Steady the picture", isOn: Binding(get: { model.edit.steady != nil || model.measuring != nil },
                                                        set: { model.setSteady($0) }))
                 .identified("clip.steady")
@@ -466,17 +449,17 @@ struct ClipEditorView: View {
                     .identified("clip.steady.progress")
             } else if let s = model.edit.steady {
                 Text(s.byMotion
-                     ? String(format: "Steadied by the phone's motion, recorded with the take: each frame turned back onto a smooth path, its roll included, the picture enlarged by %.0f %% so that its edges don't show.",
+                     ? String(format: "Steadied by the phone's motion, the picture enlarged by %.0f %%.",
                               (s.zoom - 1) * 100)
-                     : String(format: "Steadied by the picture: each frame shifted against the shake, the picture enlarged by %.0f %% so that its edges don't show.",
+                     : String(format: "Steadied by the picture, which is enlarged by %.0f %%.",
                               (s.zoom - 1) * 100))
                     .font(.footnote).foregroundStyle(Color.fg2)
                     .identified("clip.steady.how")
             } else if model.hasMotion {
-                Text("This take has the phone's motion beside it: each frame is turned back onto a smooth path, turns and roll included. The picture is enlarged a little.")
+                Text("Uses the phone's motion, recorded with the take. The picture is enlarged a little.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             } else {
-                Text("Measures how the picture shakes from frame to frame and shifts each frame along a smooth path. The picture is enlarged a little; turns of the camera are not undone.")
+                Text("Measures the shake from the picture, enlarged a little. The camera’s turns stay.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             }
         }

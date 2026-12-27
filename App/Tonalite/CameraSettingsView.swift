@@ -72,16 +72,20 @@ struct CameraSettingsView: View {
         } header: {
             Text("Recording")
         } footer: {
-            Text("""
-                The mosaic: the sensor's frames packed and encoded as they come, little work for the phone, so it \
-                keeps up when hot; developed afterwards, in Takes or on your server. Developed: the picture made \
-                while recording, which a hot phone cannot sustain at full size at 30 fps; at half size it is one \
-                light pass. Half size beside the mosaic: both at once, the picture at half size beside the mosaic, \
-                which stays to be developed again. The mosaic as a grey picture: every sensel where the sensor has \
-                it, a black-and-white movie any player shows, developed in colour as the four planes are. 400 Mbit/s \
-                is 3 GB a minute. Depth: the LiDAR scanner's maps beside the take, if the phone lets its camera run \
-                beside the one that records.
-                """)
+            // What explains what is chosen (docs/UX-REVIEW.md, "Words"); the rest behind the glyph.
+            VStack(alignment: .leading, spacing: 6) {
+                if store.record.capture == .mosaic {
+                    Hint("The mosaic: the sensor’s frames as they come, developed afterwards.",
+                         more: "Little work for the phone, so it keeps up when hot. Develop it in Takes or on your server. As a grey picture, any player shows it, in black and white. Half size beside it: a developed picture at once, too.")
+                } else {
+                    Hint("Developed: the picture is made while recording. A hot phone may not keep up.",
+                         more: "At full size, a hot phone cannot sustain 30 frames a second. Half size is one light pass.")
+                }
+                if store.record.depth == .lidar {
+                    Text("LiDAR: depth maps beside the take, if the phone runs that camera with yours.")
+                }
+            }
+            .font(.footnote).foregroundStyle(Color.fg2)
         }
     }
 
@@ -89,8 +93,8 @@ struct CameraSettingsView: View {
         Section {
             Toggle("Camera Control", isOn: $hardwareButton)
                 .identified("camera.hardwareButton")
-        } footer: {
-            Text("The button on the phone's side sets exposure and focus; pressed, it is the shutter, as the volume buttons are. Changed, it counts from the next time the camera opens.")
+            Hint("The button on the phone’s side sets exposure and focus; pressed, it is the shutter.",
+                 more: "The volume buttons are the shutter too. A change here counts from the next time the camera opens.")
         }
     }
 
@@ -106,59 +110,38 @@ struct CameraSettingsView: View {
         } header: {
             Text("Sending to your server")
         } footer: {
-            Text("""
-                Off, takes go to your server only when you send them, from Takes. On, each take goes by itself once the \
-                camera closes and whenever the app is open and the rule allows: on Wi-Fi (the default); on Wi-Fi with \
-                the phone on its charger; or on any network, mobile data too. Nothing is sent until a server is paired \
-                (Settings → Your server) and takes footage.
-                """)
+            VStack(alignment: .leading, spacing: 6) {
+                if rules.automatic {
+                    Hint("Each take goes by itself once the camera closes, as the rule allows.",
+                         more: "It goes whenever the app is open, too. The rule is on Wi-Fi, on Wi-Fi with the phone on its charger, or on any network, mobile data too.")
+                } else {
+                    Hint("Takes go to your server only when you send them, from Takes.",
+                         more: "On, each take goes by itself once the camera closes and whenever the app is open: on Wi-Fi, unless you choose otherwise.")
+                }
+                Text("Nothing is sent until a server that takes footage is paired (Settings → Your server).")
+            }
+            .font(.footnote).foregroundStyle(Color.fg2)
         }
     }
 
+    /// What Develop asks each time, too (DevelopSheet.swift).
     private var developed: some View {
         Section {
             Picker("Develop", selection: $settings.developWhere) {
                 ForEach(AppSettings.DevelopWhere.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .identified("camera.developWhere")
-            Picker("Size", selection: $store.record.develop.size) {
-                Text("full, 4216 × 3016").tag(DevelopSize.full); Text("half, 2112 × 1512").tag(DevelopSize.half)
-                Text("grey, 4224 × 3024").tag(DevelopSize.grey); Text("combined, 4224 × 3024").tag(DevelopSize.combined)
-            }
-            if store.record.develop.size == .half {
-                Toggle("Reconstruct highlights", isOn: $store.record.develop.highlights)
-            }
-            if store.record.develop.size == .grey || store.record.develop.size == .combined {
-                Toggle("Corrected locally", isOn: $store.record.develop.local)
-            }
-            if store.record.develop.size == .half || store.record.develop.size == .combined {
-                Toggle("Red and blue centred", isOn: $store.record.develop.aligned)
-            }
-            Picker("Codec", selection: $store.record.movie.codec) {
-                ForEach(Codec.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            if store.record.movie.codec.isHEVC {
-                Picker("Mean rate", selection: $store.record.movie.bitsPerSecond) {
-                    ForEach([10, 15, 25, 35, 50, 75, 100, 150, 200, 300, 400], id: \.self) { Text("\($0) Mbit/s").tag($0 * 1_000_000) }
+            DevelopOptions()
+        } header: {
+            Text("Developing")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("A take is recorded, then developed into a film. Develop shows these too.")
+                if settings.developWhere == .server {
+                    Text("Your server develops a take once it has it, and sends the film back.")
                 }
             }
-            Picker("Frames at once", selection: $store.record.develop.framesInFlight) {
-                ForEach([1, 2, 3, 4], id: \.self) { Text("\($0)").tag($0) }
-            }
-            Toggle("Delete the mosaic once developed", isOn: $store.record.deleteMosaicAfterDevelop)
-        } header: {
-            Text("The developed movie")
-        } footer: {
-            Text("""
-                What Develop writes in Takes (and what is recorded with Record: developed). Half: one pixel for each \
-                2 × 2 block of the sensor, nothing demosaiced, several times less work. Reconstruct highlights: \
-                Tonalité's, as at full size; off, a clipped highlight is white. Grey: every sensel a pixel of grey, \
-                times its colour's correction; where the subject has colour, the sensor's pattern shows. Combined: \
-                the grey given the half size's colour. Frames at once: fewer when the phone is hot; the movie is the \
-                same. Deleting the mosaic saves space on the phone; the take can then not be developed again, or \
-                sent to your server. Develop: on this iPhone as these settings say; on your server once it has the \
-                take, full or half size as chosen here, the film brought back beside the mosaic; or asked each time.
-                """)
+            .font(.footnote).foregroundStyle(Color.fg2)
         }
     }
 }

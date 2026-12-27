@@ -7,6 +7,7 @@
 // opacity, from}]`, proposed to the server (tonality-editor docs/UI.md), whose reader keeps a field it doesn't know
 // until its export composes them too. The web's timeline page has no overlays yet. Plain Swift, tested on Linux.
 
+import Develop
 import Foundation
 
 extension Project {
@@ -50,6 +51,8 @@ extension Project {
         /// at 0 and false.
         public var gainDB = 0.0
         public var muted = false
+        /// A video's own grade, as a storyline item's (Grade.swift), saved as `grade`; none is its clip's.
+        public var grade: EditRecipe?
 
         public init(kind: Kind, key: String, inS: Double, outS: Double, atS: Double, lane: Int = 0) {
             (self.kind, self.key, self.inS, self.outS, self.atS, self.lane) = (kind, key, inS, outS, atS, lane)
@@ -61,7 +64,7 @@ extension Project {
 
         enum CodingKeys: String, CodingKey {
             case id, kind, key, inS = "in_s", outS = "out_s", atS = "at_s", lane, transform, opacity, from, title
-            case fadeIn = "fade_in", fadeOut = "fade_out", speed, soundApart = "sound_apart", gainDB = "gain_db", muted
+            case fadeIn = "fade_in", fadeOut = "fade_out", speed, soundApart = "sound_apart", gainDB = "gain_db", muted, grade
         }
 
         public init(from decoder: Decoder) throws {
@@ -84,6 +87,8 @@ extension Project {
             if kind != .video { Project.still(&inS, &outS, &speed) }
             soundApart = kind == .video && ((try? c.decodeIfPresent(Bool.self, forKey: .soundApart)) ?? false)
             level = SoundLevel.read(try? c.decodeIfPresent(Double.self, forKey: .gainDB), try? c.decodeIfPresent(Bool.self, forKey: .muted))
+            // Only a clip is graded.
+            grade = kind == .video ? try c.decodeIfPresent(EditRecipe.self, forKey: .grade) : nil
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -105,6 +110,7 @@ extension Project {
             if soundApart { try c.encode(true, forKey: .soundApart) }
             if gainDB != 0 { try c.encode(gainDB, forKey: .gainDB) }
             if muted { try c.encode(true, forKey: .muted) }
+            try c.encodeIfPresent(grade, forKey: .grade)
         }
 
         public static func == (a: Overlay, b: Overlay) -> Bool {
@@ -112,7 +118,7 @@ extension Project {
                 && a.lane == b.lane && (a.transform ?? Transform()) == (b.transform ?? Transform())
                 && a.opacity == b.opacity && a.from == b.from && a.title == b.title
                 && a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut && a.speed == b.speed && a.soundApart == b.soundApart
-                && a.gainDB == b.gainDB && a.muted == b.muted
+                && a.gainDB == b.gainDB && a.muted == b.muted && a.grade == b.grade
         }
 
         /// It and `other` are on the timeline at the same time, whatever their lanes.

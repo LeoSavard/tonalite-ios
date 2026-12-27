@@ -5,6 +5,11 @@
 // Tonalité's WGSL (tonality-editor, shaders/depth/effects.wgsl and shaders/client/depth_refine.wgsl,
 // depth_down.wgsl, depth_gather.wgsl, depth_compose.wgsl, the owner's Apache-2.0 work).
 
+// Relaxed maths (docs/PARITY.md, "Numerics"): NaN and infinity kept, as the server's Vulkan render keeps them; not
+// safe, which cost 1.8–2.8× on the develop for no measured gain. SwiftPM compiles these shaders with the compiler's
+// default (fast), and the app project's MTL_MATH_MODE does not reach a package: the pragma takes precedence over both.
+#pragma METAL fp math_mode(relaxed)
+
 #include <metal_stdlib>
 using namespace metal;
 

@@ -61,7 +61,7 @@ final class TimelineOnServer {
             case .notDeveloped(_, let size): "Your server has its take but hasn’t developed it at \(size.rawValue) size yet."
             case .video(let key):
                 ImportedFootage.shared.onServer(key)
-                    ? "Sent to your server, which hasn’t read it into its video library yet: Look again in a moment."
+                    ? "Sent, but your server hasn’t read it in yet: Look again in a moment."
                     : ImportedFootage.shared.line(for: key)
             case .notHere: "Its file isn’t on this iPhone."
             case .failed(let why): why
@@ -230,6 +230,10 @@ final class TimelineOnServer {
         if project.overlays.contains(where: { $0.speed != 1 || $0.soundApart }) && !YourServer.shared.laneSpeeds {
             return "Your server can’t play a lane’s clip at another speed, or apart from its sound, yet: export this timeline on this iPhone."
         }
+        // It draws a lane's clip with its clip's grade until it knows a lane's own (`laneGrades`).
+        if project.overlays.contains(where: { $0.grade != nil && !Grade.same($0.grade, library.edit($0.key).grade) }) && !YourServer.shared.laneGrades {
+            return "Your server can’t grade a lane’s clip apart from the library’s yet: export this timeline on this iPhone."
+        }
         if project.overlays.contains(where: { $0.lane < 0 }) && !YourServer.shared.lanesBelow {
             return "Your server can’t lay clips under the storyline yet: export this timeline on this iPhone."
         }
@@ -300,13 +304,15 @@ struct ServerExportSheet: View {
                                     }
                                     .disabled(busy || ImportedFootage.shared.sending)
                                     .font(.caption.weight(.semibold))
+                                    .chip()
                                     .identified("serverExport.sendVideo")
                                 }
                             }
                         }
                     }
                 } footer: {
-                    Text("Your server exports the timeline from its own copies at full size: a take’s film is the server’s develop of it, from the take’s mosaic. The film comes back into the timeline’s Exports." + (onServer.savedID != nil ? " It exports the timeline as saved there." : ""))
+                    Hint("Your server exports from its own full-size copies; the film comes back into Exports.",
+                         more: "A take’s film is the server’s develop of it, from the take’s mosaic." + (onServer.savedID != nil ? " It exports the timeline as saved there." : ""))
                 }
                 if let problem {
                     Text(problem).foregroundStyle(Color.warning)
@@ -322,9 +328,11 @@ struct ServerExportSheet: View {
                                 }
                             }
                             .disabled(developing)
+                            .chip()
                             .identified("serverExport.develop")
                         }
                         Button("Look again") { Task { await onServer.check(model.project) } }
+                            .chip()
                             .identified("serverExport.check")
                         Button("Export on your server") {
                             Task {
@@ -337,7 +345,7 @@ struct ServerExportSheet: View {
                             }
                         }
                         .disabled(!onServer.ready)
-                        .fontWeight(.semibold)
+                        .chip(.primary)
                         .identified("serverExport.start")
                     }
                 }
@@ -346,7 +354,7 @@ struct ServerExportSheet: View {
             .background(Color.ground)
             .navigationTitle("Export on your server")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(Color.fg) } }
             .task { await onServer.check(model.project) }
         }
         .presentationDetents([.medium, .large])

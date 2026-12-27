@@ -83,31 +83,41 @@ struct LookLutTests {
     /// to what the amount leaves.
     @Test func anIdentityLookChangesNothingInGamut() throws {
         let identity = try CubeLut(cube: Self.identity(17))
-        // Colours of the smallest gamut, sRGB's, which all three spaces hold.
+        // Colours of the smallest gamut, sRGB's, which all three spaces hold; the develop's output read here in
+        // Rec. 2020 (a video frame's), so the matrices are the spaces' own from the working space.
         let colours = [RGB(0.18, 0.18, 0.18), RGB(0.5, 0.2, 0.05), RGB(0.02, 0.6, 0.3), RGB(0.9, 0.7, 0.8), RGB(1, 0, 0)]
             .map { LutSpace.srgb.fromRec2020.inverse * $0 }
         for space in LutSpace.allCases {
             for amount in [100.0, 40] {
                 let look = LookLut(id: "i", name: "identity", amount: amount, space: space)
                 for c in colours {
-                    let o = look.apply(c, identity)
+                    let o = look.apply(c, identity, display: .rec2020)
                     #expect(far(o, c) < 1e-9, "\(space) \(amount): \(c) → \(o)")
+                }
+                // In Display P3, where the screen's develop ends, the same colours as P3 values.
+                let m = look.matrices(for: .displayP3)
+                #expect(m.toLut.maxDifference(to: space.fromRec2020 * DisplayMatrices.p3ToRec2020) < 1e-12)
+                #expect((m.toLut * m.fromLut).maxDifference(to: .identity) < 1e-12)
+                for c in colours {
+                    let inP3 = DisplayMatrices.rec2020ToP3 * c
+                    #expect(far(look.apply(inP3, identity), inP3) < 1e-9, "\(space) \(amount) in P3: \(c)")
                 }
             }
         }
         let wide = RGB(0, 0.9, 0.3)
         let srgb = LutSpace.srgb.fromRec2020
-        let full = LookLut(id: "i", name: "identity").apply(wide, identity)
+        let full = LookLut(id: "i", name: "identity").apply(wide, identity, display: .rec2020)
         #expect(far(full, srgb.inverse * (srgb * wide).clamped(lowerBound: .zero, upperBound: .one)) < 1e-9)
-        let some = LookLut(id: "i", name: "identity", amount: 40).apply(wide, identity)
+        let some = LookLut(id: "i", name: "identity", amount: 40).apply(wide, identity, display: .rec2020)
         #expect(far(some, full + (wide - full) * 0.6) < 1e-9)
         var invert = "LUT_3D_SIZE 2\n"
         for b in 0..<2 { for g in 0..<2 { for r in 0..<2 { invert += "\(1 - r) \(1 - g) \(1 - b)\n" } } }
         let none = LookLut(id: "n", name: "invert", amount: 0)
         #expect(none.apply(RGB(0.3, 0.2, 0.1), try CubeLut(cube: invert)) == RGB(0.3, 0.2, 0.1))
         let inverted = LookLut(id: "n", name: "invert", amount: 100, space: .rec709)
-        // In γ 2.4, black inverts to white: (1,1,1) in Rec. 709 is (1,1,1) in Rec. 2020.
+        // In γ 2.4, black inverts to white: (1,1,1) in Rec. 709 is (1,1,1) in Display P3 and in Rec. 2020.
         #expect(far(inverted.apply(RGB(0, 0, 0), try CubeLut(cube: invert)), RGB(1, 1, 1)) < 1e-9)
+        #expect(far(inverted.apply(RGB(0, 0, 0), try CubeLut(cube: invert), display: .rec2020), RGB(1, 1, 1)) < 1e-9)
     }
 
     @Test func recipeCarriesTheLut() throws {

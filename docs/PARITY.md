@@ -31,7 +31,7 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | Light | Light | Done (Info on each slider, 2026-12-15) | — |
 | Light | Texture, Clarity, Dehaze (`presence`) | Done (2026-12-14) | — |
 | Light | Curve | Done | — (the web has one curve) |
-| Colour | White balance | Done | — |
+| Colour | White balance | Done; the server's own model where the camera that made the working image is known, the re-adaptation where not (2026-12-26, "Numerics"); the eyedropper (2026-12-26: `WhitePick`, the web's `pickWhite`) | — |
 | Colour | Mixer | Done: a RAW's on the scene's light (the server's `Mixer::scene`), a developed file's in OKLab; Primaries (2026-12-15: red, green and blue hue and strength, a white-keeping 3×3 after the white balance, `Primaries.matrix`) | — (a RAW's mixer from before `scene`, in OKLab after the tones, renders there since 2026-12-15: `EditRecipe.mixerScene`, evidence `develop.raw-mixer-after-tones`) |
 | Colour | Colour grading | Done | — |
 | Colour | LUT (module `luts`) | A `.cube` file brought in from Files (kept on the iPhone by its hash, as the server keeps it), None or one of those kept, Amount, Built for (sRGB, Rec.709 video, Display P3); the look after everything else on the screen, in the loupe, the thumbnail and the export (2026-12-15); a `.cube` shared from another app (2026-12-16) | A LUT the edit names fetched from the user's server (`GET /api/luts/{id}`) when this iPhone hasn't it |
@@ -92,21 +92,123 @@ test writes `contract/phone/pipeline.json` from the phone's constants (`TONALITE
 example), only the keys the phone implements, and the server's `the_phones_pipeline_is_the_servers` holds that to
 its own. A process version bump or a new constant changes both files in the same PR, or the other side's test fails.
 
-Held today (all agree with the server at 87c6eea): `process.version`, `process.clarity`, `process.cameraToneMap`;
-`develop.mapLong`; `develop.localContrast` whole; `develop.tone` but `baselineEv`; `develop.light`, `negative`,
-`defringe`, `mixer`, `film`, `masks`, `haze` whole.
+Held today (all agree with the server at b7cff3b, its `main` after its PRs #77 and #78, within the test's 1e-9;
+every literal the phone types is the server's digit for digit, the one derived matrix named below within 5e-11):
+`process.version`, `process.clarity`, `process.cameraToneMap`; `develop.mapLong`; `develop.localContrast`,
+`develop.tone` (`baselineEv` is `CameraColor.standInBaselineEV`, which `ImageDecoder.standInBaselineEV` reads),
+`develop.light`, `negative`, `defringe`, `mixer`, `film`, `masks`, `haze` whole; `camera` whole (`baselineEv` again,
+`blackEv` and `whiteEv` `Tone.cameraBlackEV`/`cameraWhiteEV`, `captureScale` `HLG.captureScale`, which
+`RawDeveloper.toOutput` scales by); `levels` whole (`TopOfRange.bins`, `floor`, `share`, `relief`, `declared`;
+`Levels.shortOfDeclared`, `clipOfObserved`, `clipCap`); `ingest` but the worker's three generations
+(`RawDecode/IngestConstants.swift`, the one place the passes read their literals from: `hiliteHeadroom`,
+`hilitePyramidWeights`, `desaturation`, `softWhite`, `reduceLumaEdges`, `reduceSaturationEdges`, `reduceGain`,
+`assembleAlphaGain`, `rcdEpsilon`, `rcdLowPassEpsilon`, `rcdClamp`, `hotPixelRatio`, `hotPixelFloor`);
+`whiteBalance` whole (`WhiteBalance.planckianU`/`planckianV` as [a₀, a₁, a₂, 1, a₃, a₄], `normalFactors`,
+`tintScale`, `temperatureRange`, `inverseScan` in mired, `goldenIterations`); `tone` whole (`Tone.greyEncoded`,
+`headroomStops`, `shoulderOrder`, `blacksRange`, `whitesRange`, `lutSize`; `srgb` from `SRGB.linearLimit`,
+`encodedLimit`, `slope`, `scale`, `offset`, `gamma`, which `Tone.encode`/`decode` and `SRGB`'s own functions read);
+`colour` whole (`luma2020`; `OKLab.toLMS`, `fromLMS`, `lmsToLab`, `labToLms`; `JMh.inRows`, `outRows`, its seven
+viewing factors and `mixCentres`; `ColourSteps.rec2020ToAP1`, `ap1ToRec2020`, `gcThreshold`, `gcLimit`, `gcPower`,
+`gamutGrow`, `gamutSteps`, `hueHoldEpsilon`; `ChromaticAdaptation.bradford`, `WhitePoint.d65`/`d50`,
+`CameraProfile.proPhoto`'s primaries; `rec2020ToP3` and `rec2020ToSrgb` from `DisplayMatrices`, the server's ten
+digits copied, which the develop computes with ("Numerics"); and `xyzToRec2020` derived from `RGBColorSpace`'s
+primaries, where the server types ten digits); `parity` (`Parity.meanLimit`/`p99Limit`,
+`Parity.lab`, `DeltaE.definition`, `Parity.p99IndexRule`: the phone's harness, `Lab.swift`, `DeltaE.swift`,
+`PictureDifference` and `Evidence.swift`'s percentile through `Parity.p99Index(_:)`, is that definition). A `Float`
+constant is written as its shortest decimal, as the server writes its `f32`s, so `0.985` compares equal to `0.985`.
 
 The server's keys the phone does not implement, so neither writes nor checks:
 
 | Key | Server | Why not |
 |---|---|---|
 | `process.cameraPoints` | 12 | No constant on the phone marks the camera-points cutover (`ServerEdit.unsaidProcessVersion`, 12, is what an older server writes: another thing). |
-| `ingest.generation`, `ingest.metaRevision`, `ingest.cameraGeneration` | 8, 6, 2 | The worker's caches of proxies and metadata; the phone has none. |
+| `ingest.generation`, `ingest.metaRevision`, `ingest.cameraGeneration` | 9, 8, 2 | The worker's caches of proxies and metadata; the phone has none. |
 | `develop.mapLayers` | 4 | The phone binds its whole-frame maps by name, not as a counted set. |
-| `develop.tone.baselineEv` | 1.15 | No such constant on the phone. |
 | `develop.grading.gradeChroma`, `gradeLightness` | 0.06, 0.15 | The phone has the same numbers, as literals in `Develop.swift` (the grade's wheels), not named constants. |
 | `develop.sky.*` (`far`, `farReach`, `rough`, `green`, `skyDrop`, `band`, `neighbourhood`) | | The server's sky found from the depth map (`tonality_engine::sky`); the phone's `SkyMatte` has constants of its own, none of these. |
-| `parity.meanDeltaE2000`, `parity.p99DeltaE2000` | 0.5, 2.0 | The phone's bounds are this document's words (above); its evidence cases carry bounds of their own (`Evidence.swift`), no shared constant. |
+| `parity.meanDeltaE2000`, `parity.p99DeltaE2000` | 0.5, 2.0 | The same two bounds under their older names; the phone writes each once, as `parity.meanLimit` and `p99Limit`. |
+
+### Numerics
+
+The phone's pipeline is held to the server's reference renders, and those are made on Vulkan (an NVIDIA RTX 4000
+Ada, `dev/reference`), where the maths is IEEE's. So the phone keeps the same semantics, and spells each formula as
+the server's WGSL spells it (2026-12-26; PEER.md P-80):
+
+- **Relaxed math, not fast and not safe.** The Metal compiler's default is fast math: reassociation and contraction,
+  NaN and infinity assumed away, `pow`/`exp2`/`log2` the fast variants. The phone compiles every shader *relaxed*:
+  each `.metal` in `Sources/Render/Shaders` begins with `#pragma METAL fp math_mode(relaxed)`, the kernels compiled at
+  run time from the server's WGSL (`MetalKernels/Kernels.swift`) get `MTLCompileOptions.mathMode = .relaxed` (iOS 18 /
+  macOS 15 on, below the phone's floor), and both Xcode projects set `MTL_MATH_MODE = RELAXED`. The project setting
+  reaches only the shaders an app target compiles itself: TonaliteKit's are a SwiftPM resource (`Render`,
+  `resources: [.process("Shaders")]`, loaded with `makeDefaultLibrary(bundle:)`), compiled with the compiler's
+  defaults and no way to pass a flag, so the pragma governs them; it takes precedence over any flag (Metal Shading
+  Language Specification, "Floating-point math mode"). Relaxed means: no NaN or infinity assumed away (an infinity or a
+  NaN that arises is kept, as the server's Vulkan renders keep theirs), while reassociation and contraction stay
+  permitted, as the server's Vulkan drivers also contract; wgpu's own Metal backend compiles its MSL the same way
+  (`MTLMathMode::Relaxed`). Not *safe*: measured on the owner's Mac (AMD Radeon Pro 5500M, `DevelopKernel` on
+  4224 × 3024, median of 20 runs, 2026-12-26), safe made the develop 1.8–2.8× slower — a RAW with every control
+  41–43 → 106–112 ms, film 63–66 → 120–129 ms, black and white 55–61 → 112–116 ms, a neutral RAW and a developed file
+  unchanged at about 32 ms — for no measured gain: over the 56 evidence cases the mean ΔE2000 against the Swift
+  reference averages 0.0015 under either mode, and no case differs between them by more than 0.00002. Relaxed runs at
+  the times `main` had. Neither mode touches the transcendental functions: in the AIR, `pow`, `exp2` and `log2` remain
+  `air.fast_pow`, `air.fast_exp2` and `air.fast_log2` under safe as under relaxed. Precise ones would need the compiler
+  flag `-fmetal-math-fp32-functions=precise` (Xcode's `MTL_MATH_FP32_FUNCTIONS`; at run time
+  `MTLCompileOptions.mathFloatingPointFunctions = .precise`), untimed, left for the owner.
+- **No `half` arithmetic, no `fma`.** Shaders compute in `float`; textures of `half` are read into `float` and written
+  back. Neither side calls `fma` by name; what the two compilers contract on their own is left to them (relaxed mode
+  allows contraction, as Vulkan's drivers do), and is part of the bound the vectors are held within.
+- **`exp2`, `log2`, `pow` as the server writes them**, including `sign(x) * pow(abs(x), 1.0/3.0)` for the signed cube
+  root (`cbrt_signed`; the Swift reference too, not Foundation's `cbrt`), `x * x * x` for the light ramp's cube, and
+  `n = max(order, 1.000001)` in `straight_stops`.
+- **Clamps as the server's.** `srgb_encode1`/`srgb_decode1` clamp to 0…1; `tone_encode` to 0…max(headroom, 1);
+  `tone_decode` passes white only with headroom; the user's curve continues past 1 only with headroom
+  (`user_curve`), a layer's whatever the screen (`layer_curve_at`); the alpha channel's opacity (`site_alpha`) is
+  clamped after encoding; the display curve's encode is deliberately unclamped (`tone_display_curve_in`).
+- **Tables interpolated by hand**, two texels and a `mix`, as the server does (`lut_sample`, the look's 3D LUT), not a
+  sampler's filtering, so the arithmetic is the same on both. The one hardware sample left is the density map's
+  bilinear read on the server, which the phone writes out as the four texels and two `mix`es.
+- **Map coordinates** `at / k - 0.5`, dividing by `k` (the frame's pixels per map texel), not multiplying by a
+  reciprocal: `RegionMap.scale`, `HazeTexture.scale` and `DensityTexture.scale` hold `k` as the server's `map_texel`
+  does.
+- **`mix`** is `a + (b - a) * t` on both (WGSL's definition; Metal's and the Swift reference's), not `a * (1 - t) +
+  b * t`.
+- **The develop ends in the display's space**, as the server's `output_transform` leaves it (2026-12-26): Display P3
+  on screen, the file's space (sRGB, Display P3 or Rec. 2020) on export, Rec. 2020 for a video frame
+  (`DevelopParameters.display`). Present and the histogram convert nothing for the develop's output; the channels'
+  finish and the look read the picture there with the server's own matrices for that display (`Channels::uniform`'s
+  `to_srgb`, `LookLut::uniform`'s `to_lut`). Before, the develop went to Display P3, clamped, and came back to
+  Rec. 2020, and Present went to P3 again: one more matrix each way than the server, in half precision. The one
+  picture Present shows that never went through the develop, the camera's rendering beside the edit
+  (`ImageDecoder.cameraTexture`, linear Rec. 2020), Present takes to the screen's space itself, with the same constant
+  (`PresentSource.rec2020`; the evidence case `present.rec2020-to-p3-half-stop`). A graded video frame did change with
+  this: it was held to Display P3 (the develop's old end) and is held to Rec. 2020 now, the container's gamut, as the
+  server's `worker/src/timeline.rs` grades it; the frame goes on to HLG in Rec. 2020's primaries either way.
+- **The global white balance is the server's model where the camera is known** (the owner, 2026-12-26). The server
+  resolves the camera's multipliers and its matrix at the edit's white (`camera::resolve`, `pack_with`) and the shader
+  applies them to camera RGB; the phone has the working image, developed at the as-shot white, so where the camera
+  that made it is known (the phone's own decode of a mosaic, a server's proxy: `DecodedImage.balance`) its develop
+  applies the one matrix that takes that image to the server's rendering at the chosen white
+  (`CameraColor.rebalance`: the target's resolution over the inverse of the as-shot's, the baseline exposure
+  cancelling), the same uniform the kernel took before. Where the phone has no such camera (a RAW Core Image decoded,
+  a developed file) the working image is re-adapted from the as-shot white to the chosen one as before
+  (`ChromaticAdaptation.rebalance`, Bradford held on the working space's green): the same matrix for a camera whose
+  RGB is Rec. 2020's, a model of its own otherwise. The mask layers' own white is unchanged (the owner's L1: a
+  diagonal in Bradford's cone space, `MaskParameters`). Measured by the develop vectors' white-balance edits: the
+  `balance` group's camera is of a real one's shape (docs/TESTING.md, "The whole develop"). A white picked from a
+  colour follows the model that renders: the film negative's starting white, which makes the inverted picture's mean
+  grey (`setNegative`), is the camera's own neutral where the camera made the image
+  (`CameraColor.white(neutralising:developedAt:)`: the mean back to camera RGB through the inverse of the proxy's
+  matrix, then the server's `neutral_xy`; `DevelopParameters.white(neutralising:asShot:camera:)`), the re-adaptation's
+  inverse where not; the old pick under the new model left the mean ΔE 1 to 5 from grey on the owner's cameras.
+  Photos already edited on the phone with a white balance of their own open rendered by the new model: up to ΔE 5.7
+  apart from before at −1500 K on the vectors' camera, the owner's decision (L9).
+- **The display matrices are the server's digits.** `ColorScience/DisplayMatrices.swift` copies `REC2020_TO_P3` and
+  `REC2020_TO_SRGB` from `crates/color/src/mat.rs` (ten digits), and inverts them as `mat::inverse` does, operation
+  for operation; the phone's own derivation from chromaticities is within 5 × 10⁻¹¹ of them
+  (`DisplayMatricesTests`), and stays only for spaces the server has no constant for. `HEADROOM_STOPS` is written
+  `2.47393118833241`, `tone.rs`'s digits, in the Swift reference (`Tone.headroomStops`), and the server's `tone.wgsl`
+  moves from its nine digits to the same (the same f32 either way); Develop.metal has no literal of its own, it reads
+  the uniform.
 
 ## The steps
 
@@ -234,3 +336,33 @@ folder.
   made again after it; the branch it was asked from stays as it was, with the phone's own masks. A version therefore
   records whose masks it uses.
 - **Still open from the video plans:** an SDR clip in an HLG render, and the HDR shoulder (VIDEO.md, "Open questions").
+
+### Ingest: one spelling on both sides, and the differences that stay (2026-12-26)
+
+The owner (2026-12-26): every formula of the pipeline in one canonical form, written identically on the phone and the
+server, the server's WGSL and Rust being the form. The ingest's Swift (`RawDecode/IngestPasses.swift`) now spells
+each step as its shader does — `mix` as `a + (b - a) * t`, `dot` where the shader has `dot`, a vector's largest
+channel as `max(c.r, max(c.g, c.b))`, `all(rgb < white)` for the three comparisons, `sum / max(n, 1)` in
+`hilite_fill`, `desat²` inside the reduce's loop — the same values on the kept vectors to the digit but one proxy's
+last bit (PEER.md P-81 has the before-and-after). `Levels.swift`, `Mosaic.swift`, `Ingest.swift` and `Picture.swift` were read
+against `levels.rs`, `raw/src/lib.rs` and `engine/src/ingest.rs` the same day and already matched, `reducedSize` in
+double precision as the server's `downsample` is. `Picture.resampled`, the proxy's last bilinear pass, is the server's
+`resample.wgsl` and `RgbaF32::resampled` since the server wrote that pass out in plain arithmetic (its S-71, PR #78,
+`INGEST_GENERATION` 9): the floor and fraction in integers, `a + (b − a)·t` per axis in that order, in place of an
+emulated sampler's 1/256 weights (P-84; the kept ingest vectors made again at d3afd67, the Bayer proxy the CPU's to
+the bit). Three differences are kept, each on purpose:
+
+- **Degenerate white points.** `CameraColor.neutral` and `asShot` return D65 where the server's `neutral_xy` and
+  `as_shot_xy` have no guard and return NaN: a neutral with a zero, a NaN or an infinity, or a zero multiplier. Only a
+  broken file reaches them; on any other input the two agree.
+- **Swift has no `clamp`:** `clamp(x, 0, 1)` is `min(max(x, 0), 1)` throughout; the same value.
+- **`doub`'s Bayer block** is four scalars where the shader has one `vec4f`; the operations and their order are the
+  same (read side by side 2026-12-26), and a `k[c] = 1` store where the shader `select`s component `c` (a driver's
+  bug the shader works around) is the same value.
+
+The sRGB curve has the server's two spellings (`ColorScience/TransferFunction.swift`): `SRGB.encode`/`decode`,
+unclamped and mirrored, is `dcp.rs`'s `srgb_encode`; `encodeClamped`/`decodeClamped` is `shaders/common/transfer.wgsl`'s
+`srgb_encode1`/`srgb_decode1` (and `lut.rs`'s). Callers today all clamp before the plain pair or mirror `dcp.rs`
+(`Develop/Channels.swift` → `channels.rs`/`channels.wgsl`, which clamp their own input; `Masks/SkyMatte.swift` → the
+server's sky guide, clamped before; `Render/PresentKernel.swift` → `look.wgsl`'s `srgb_decode1` on a constant in 0…1),
+so none changes value; a new caller whose twin is the WGSL takes the clamped pair.

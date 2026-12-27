@@ -60,6 +60,14 @@ public struct DecodedImage: @unchecked Sendable {
     /// A RAW's camera, where it is known: its own file's colour (`RawFile.camera`) or the server's. With it the working
     /// image can be taken back to the photosites' red, green and blue (`DevelopParameters.sites`).
     public var camera: CameraColor?
+    /// The camera whose multipliers and matrix made `texture` (`CameraColor.proxyMatrix`: the phone's own decode of a
+    /// mosaic, `rawDecode` `.tonalite`, or a server's proxy), for the develop's global white balance to be the server's
+    /// (`DevelopParameters`, `balance`). nil for a RAW Core Image decoded, whose picture is Apple's rendering at the
+    /// as-shot white, and for a developed file: the develop re-adapts those from their as-shot white instead.
+    public var balance: CameraColor? { rawDecode == .apple ? nil : camera }
+    /// Where a RAW's sensor clipped, at `texture`'s size: known for the phone's own decode of a mosaic and a server's proxy;
+    /// nil where nothing did, or where it isn't known (Core Image's decode). The white balance eyedropper leaves it out.
+    public var clipped: ClipMask?
 }
 
 /// Decodes files with Core Image on the shared GPU. Core Image contexts are thread-safe (`@unchecked Sendable`).
@@ -83,11 +91,12 @@ public final class ImageDecoder: @unchecked Sendable {
     /// `skyMatte`, Apple's sky matte comes too where the file has one (`DecodedImage.skyMatte`). Never wider or higher
     /// than a texture holds: a panorama all the way round is.
     public func decode(_ url: URL, maxDimension: Int, toneMap: Bool = false, skyMatte: Bool = false) throws -> DecodedImage {
-        let ((image, isRAW, fullSize, asShot, carries), rawDecode) = try Self.loadTelling(
+        let ((image, isRAW, fullSize, asShot, carries), rawDecode, clipped) = try Self.loadTelling(
             url, maxDimension: CGFloat(min(maxDimension, Pane.longestSide)), toneMap: toneMap)
         let texture = try render(image, label: url.lastPathComponent)
         var decoded = DecodedImage(texture: texture, isRAW: isRAW, fullSize: fullSize, asShot: asShot, carriesToneMap: carries)
         decoded.rawDecode = rawDecode
+        decoded.clipped = clipped
         if isRAW { decoded.camera = MosaicDecode.camera(url) }
         if skyMatte, let matte = Self.appleSkyMatte(url) {
             decoded.skyMatte = try render(matte, label: "Apple's sky matte", format: .r8Unorm, managed: false)
@@ -269,8 +278,8 @@ public final class ImageDecoder: @unchecked Sendable {
     /// Tonalité's baseline exposure for a RAW that states none it reads (tonality-editor, crates/color/src/params.rs,
     /// `BASELINE_EV`): where a correctly exposed capture puts middle grey, measured against 196 cameras' own JPEGs.
     /// One number for every camera, as the server applies it; Core Image's own table differs by camera (Canon EOS
-    /// 5D Mark IV 0.6, Sony α7 III 0.35, Fujifilm X-T3 0.12).
-    public static let standInBaselineEV = 1.15
+    /// 5D Mark IV 0.6, Sony α7 III 0.35, Fujifilm X-T3 0.12). `CameraColor`'s number, which the contract holds.
+    public static let standInBaselineEV = CameraColor.standInBaselineEV
 
     /// The stops the decode brightens a RAW's values by: the BaselineExposure it states when it is a linear DNG the
     /// server decodes itself (ProRAW, a merge) or a photo of Tonalité's own camera, which opens as its preview showed it;
@@ -307,7 +316,7 @@ public final class ImageDecoder: @unchecked Sendable {
         // more for two photos of 30 MP read twice each (2026-12-17).
         try autoreleasepool {
             // `load`, with the server's decode's clip mask where it made the picture.
-            let decoded: CIImage, clipped: MosaicDecode.ClipMask?
+            let decoded: CIImage, clipped: ClipMask?
             if let own = MosaicDecode.load(url, maxDimension: CGFloat(maxDimension)) {
                 (decoded, clipped) = (own.image, own.clipped)
             } else {
@@ -422,16 +431,16 @@ public final class ImageDecoder: @unchecked Sendable {
         try loadTelling(url, maxDimension: maxDimension, toneMap: toneMap).picture
     }
 
-    /// `load`, and which decode a RAW's picture came from.
+    /// `load`, and which decode a RAW's picture came from and where it clipped.
     static func loadTelling(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws
-        -> (picture: (CIImage, Bool, CGSize, Chromaticity, Bool), rawDecode: RawDecodeKind?) {
+        -> (picture: (CIImage, Bool, CGSize, Chromaticity, Bool), rawDecode: RawDecodeKind?, clipped: ClipMask?) {
         // A RAW the phone unpacks itself goes through the server's decode (MosaicDecode.swift); any other through
         // Core Image's below.
         if let own = MosaicDecode.load(url, maxDimension: maxDimension) {
-            return ((own.image, true, own.fullSize, own.asShot, false), .tonalite)
+            return ((own.image, true, own.fullSize, own.asShot, false), .tonalite, own.clipped)
         }
         let picture = try loadApple(url, maxDimension: maxDimension, toneMap: toneMap)
-        return (picture, picture.1 ? .apple : nil)
+        return (picture, picture.1 ? .apple : nil, nil)
     }
 
     static func loadApple(_ url: URL, maxDimension: CGFloat, toneMap: Bool) throws -> (CIImage, Bool, CGSize, Chromaticity, Bool) {

@@ -80,9 +80,12 @@ struct ServerPanoramas: View {
                 } header: {
                     Text("On this phone")
                 } footer: {
-                    Text(YourServer.shared.takesFinishedPanoramas
-                         ? "A panorama goes to your server as the picture this phone merged, with what the merge decided. Its frames stay on this phone."
-                         : "A panorama is sent whole: its frames, and what this phone’s merge decided. Your server merges it first into the picture this phone makes of it.")
+                    if YourServer.shared.takesFinishedPanoramas {
+                        Text("The merged picture goes, with the merge’s choices; its frames stay on this phone.")
+                    } else {
+                        Hint("A panorama goes whole: its frames, and what this phone’s merge decided.",
+                             more: "Your server merges it first into the picture this phone makes of it.")
+                    }
                 }
             }
             if let there {

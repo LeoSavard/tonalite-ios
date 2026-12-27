@@ -8,6 +8,7 @@
 // Home has got to is kept while a photo is open in the editor (`HomeNavigation`), so that coming back returns there.
 
 import Capture
+import Combine
 import Cut
 import SwiftUI
 
@@ -18,6 +19,8 @@ enum HomePage: Hashable {
     case timeline(String)
     /// A clip's own edit, by its key.
     case clip(String)
+    /// A take's own page: its files, its films and where each is (TakesView.swift), by its id.
+    case take(String)
 }
 
 /// Where Home has got to, kept while the photo editor is open (Home is gone meanwhile); and the camera, opened from
@@ -38,8 +41,8 @@ struct HomeView: View {
     let open: (String) -> Void
     /// A file chosen in Files: kept as a shared photo is (`EditorModel.receive`).
     let openFile: (URL) -> Void
-    /// Opens a clip's frame for its grade: as `openFile`, but never listed in Recent.
-    let grade: (URL) -> Void
+    /// Opens a film's frame for its grade (GradeDesk.swift).
+    let grade: (GradeFrame) -> Void
     /// A photo on the server: its key and file name.
     let openServer: (String, String) -> Void
     @State private var navigation = HomeNavigation.shared
@@ -52,9 +55,9 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     zone(.photos, title: "Photos", systemImage: "photo",
-                         text: "Develop a photo: a RAW or any other from your library or Files, edited and saved back into Photos; the original is never lost. Photos taken before can be merged into a panorama.")
+                         text: "Edit RAWs and photos, or merge several into one. The original is never lost.")
                     zone(.videos, title: "Videos", systemImage: "film",
-                         text: "Develop the camera's takes into films, then cut them into timelines: each clip graded with the photo editor, its sound and steadying set, and the timeline exported.")
+                         text: "Develop the camera's takes into films, grade and cut them, and export the timeline.")
                 }
                 .padding(16)
                 .padding(.bottom, 76)
@@ -71,9 +74,11 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Glossary", systemImage: "book") { glossary = true }
+                        .tint(Color.fg)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape") }
+                        .tint(Color.fg)
                 }
             }
         }
@@ -102,24 +107,33 @@ struct HomeView: View {
         case .timeline(let id):
             if let project = library.project(id) {
                 VideoEditorView(project: project, edit: grade)
+                    .onAppear { VideoRecents.shared.opened(VideoRecents.timeline(id)) }
             } else {
-                // What happened in a sentence, and a way on (the web's 7d4905d).
-                VStack(spacing: 12) {
-                    Text("This timeline isn’t here: it may have been deleted.").foregroundStyle(Color.fg2)
-                        .multilineTextAlignment(.center)
-                    Button("Back to Videos") {
-                        let path = HomeNavigation.shared.path
-                        HomeNavigation.shared.path = Array(path.prefix { $0 != .timeline(id) })
-                    }
-                    .buttonStyle(ControlButtonStyle())
-                    .identified("gone.back")
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
+                gone("This timeline isn’t here: it may have been deleted.", page: page)
             }
         case .clip(let key):
-            ClipEditorView(key: key, edit: grade, openServer: openServer)
+            ClipEditorView(key: key, edit: grade)
+                .onAppear { VideoRecents.shared.opened(VideoRecents.clip(key)) }
+        case .take(let id):
+            TakePage(id: id)
+                .onAppear { VideoRecents.shared.opened(VideoRecents.take(id)) }
         }
+    }
+
+    /// What happened in a sentence, and a way on (the web's 7d4905d).
+    private func gone(_ what: String, page: HomePage) -> some View {
+        VStack(spacing: 12) {
+            Text(what).foregroundStyle(Color.fg2)
+                .multilineTextAlignment(.center)
+            Button("Back to Videos") {
+                let path = HomeNavigation.shared.path
+                HomeNavigation.shared.path = Array(path.prefix { $0 != page })
+            }
+            .buttonStyle(ControlButtonStyle())
+            .identified("gone.back")
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ground)
     }
 
     private func zone(_ page: HomePage, title: String, systemImage: String, text: String) -> some View {
@@ -134,6 +148,7 @@ struct HomeView: View {
                     Text(text).font(.subheadline).foregroundStyle(Color.fg2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                    if page == .videos { TakesToDevelop() }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").foregroundStyle(Color.fg2)
@@ -145,6 +160,25 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .identified("home.\(title.lowercased())")
+    }
+}
+
+/// How many takes are recorded and not developed yet, under Videos: the step that is left (the owner, 2026-12-26: "it's not
+/// obvious that the process takes two steps"). Nothing where there are none.
+private struct TakesToDevelop: View {
+    @State private var count = 0
+
+    var body: some View {
+        // Not a Group: with nothing in it, it would never appear, and never count.
+        VStack(spacing: 0) {
+            if count > 0 {
+                Text(count == 1 ? "1 take to develop" : "\(count) takes to develop").font(.footnote).foregroundStyle(Color.warning)
+                    .identified("home.toDevelop")
+            }
+        }
+        // The count alone: a develop says how far it is each second.
+        .onReceive(DevelopQueue.shared.$takes.map(\.count).removeDuplicates()) { count = $0 }
+        .task { DevelopQueue.shared.refresh(in: Takes.shared.root, also: Takes.shared.others) }
     }
 }
 

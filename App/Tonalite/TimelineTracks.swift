@@ -702,7 +702,7 @@ struct TimelineTracks: View {
         .font(.system(size: 11, weight: .medium))
         .foregroundStyle(Color.fg)
         .padding(.horizontal, 4).padding(.vertical, 2)
-        .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
         .padding(3)
     }
 
@@ -715,9 +715,9 @@ struct TimelineTracks: View {
         let moves: Bool = if case .sound = target { false } else { true }
         return content()
             .frame(width: width, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.photoRadius, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: Metrics.photoRadius, style: .continuous)
                     .strokeBorder(chosen || boxed ? Color.trim : Color.line.opacity(0.6), lineWidth: chosen ? 3 : boxed ? 2 : 1)
             }
             // Outside its ends, so a short clip stays in view between them.
@@ -970,7 +970,7 @@ struct TimelineTracks: View {
             .font(.caption.monospacedDigit().weight(.semibold))
             .foregroundStyle(Color.black)
             .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(Color.trim, in: Capsule())
+            .background(Color.trim, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
             .padding(.top, 2)
             .allowsHitTesting(false)
             .identified("video.trim")
@@ -1159,9 +1159,9 @@ struct TimelineTracks: View {
                 let top = tops.overlays[lane] ?? (lane >= 0
                     ? max(0, (lane > 0 ? tops.overlays[lane - 1] ?? tops.storyline : tops.storyline) - Self.gap - 4)
                     : (tops.overlays[lane + 1] ?? tops.storyline) + (lane + 1 < 0 ? Self.lane : storyline) + 2)
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: Metrics.photoRadius, style: .continuous)
                     .fill(Color.trim.opacity(0.25))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.trim, lineWidth: 2))
+                    .overlay(RoundedRectangle(cornerRadius: Metrics.photoRadius, style: .continuous).strokeBorder(Color.trim, lineWidth: 2))
                     .frame(width: max(CGFloat(length) * pps, 6), height: rowTops.overlays[lane] == nil ? 6 : Self.lane)
                     .offset(x: half + CGFloat(time) * pps, y: top)
                     .allowsHitTesting(false)

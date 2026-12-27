@@ -284,11 +284,11 @@ final class ServerPhotoCrawl: XCTestCase {
         shot("The file's camera profile chosen")
         let with = photoColour()
         XCTAssertGreaterThan(distance(before, with), 3, "the photo looks the same with the file's profile: \(before) → \(with)")
-        // A second tap: back to the camera matrix, no field in the edit.
-        file.tap()
+        // Back to the camera matrix, no field in the edit.
+        matrix.tap()
         try await until { server.headEdit(key)["cameraProfile"] == nil }
         XCTAssertNil(server.headEdit(key)["cameraProfile"], "the camera matrix left the profile in the edit")
-        XCTAssertTrue(matrix.isSelected, "a second tap didn't go back to the camera matrix")
+        XCTAssertTrue(matrix.isSelected, "the camera matrix isn't chosen")
         try await Task.sleep(for: .seconds(2))
         let back = photoColour()
         XCTAssertLessThan(distance(before, back), 1.5, "the camera matrix doesn't look as before: \(before) → \(back)")
@@ -319,8 +319,7 @@ final class ServerPhotoCrawl: XCTestCase {
         let slide = app.buttons["colourStock.\(StandInServer.slideID)"]
         XCTAssertTrue(slide.waitForExistence(timeout: 15), "the server's colour stock isn't offered")
         XCTAssertFalse(slide.isSelected, "a stock is chosen for film without one")
-        // No None chip (the owner, 2026-12-21): the chosen stock tapped again goes back to none.
-        XCTAssertFalse(app.buttons["colourStock.none"].exists, "the colour stocks still have a None chip")
+        XCTAssertTrue(app.buttons["colourStock.none"].isSelected, "None isn't what stands without a stock")
         XCTAssertFalse(app.buttons["colourStock.stand-in-mono"].exists, "a black-and-white stock is offered as a colour one")
         XCTAssertTrue(server.requests.contains("GET /api/device/library/stocks"), "the stocks weren't listed")
         let before = photoColour()
@@ -343,7 +342,7 @@ final class ServerPhotoCrawl: XCTestCase {
         shot("A colour stock chosen")
         let through = photoColour()
         XCTAssertGreaterThan(distance(before, through), 3, "the photo looks the same through the stock: \(before) → \(through)")
-        // The scene's light: Tungsten written, a second tap back to Daylight, which the edit leaves out.
+        // The scene's light: Tungsten written, then Daylight, which the edit leaves out.
         let tungsten = app.buttons["colourStock.light.tungsten"]
         for _ in 0..<3 where !tungsten.isHittable { app.swipeUp() }
         XCTAssertTrue(tungsten.waitForExistence(timeout: 5), "no scene's light with a stock")
@@ -354,17 +353,18 @@ final class ServerPhotoCrawl: XCTestCase {
         shot("A colour stock under tungsten")
         let tungstenColour = photoColour()
         XCTAssertGreaterThan(distance(through, tungstenColour), 1, "tungsten didn't change the slide: \(through) → \(tungstenColour)")
-        tungsten.tap()
+        app.buttons["colourStock.light.daylight"].tap()
         try await until { (server.headEdit(key)["film"] as? [String: Any])?["light"] == nil }
         XCTAssertNil((server.headEdit(key)["film"] as? [String: Any])?["light"], "Daylight wasn't left out of the edit")
-        XCTAssertTrue(app.buttons["colourStock.light.daylight"].isSelected, "a second tap didn't go back to Daylight")
-        // The stock tapped again: out of the edit, the film's sliders back.
-        for _ in 0..<3 where !slide.isHittable { app.swipeDown() }
-        slide.tap()
+        XCTAssertTrue(app.buttons["colourStock.light.daylight"].isSelected, "Daylight isn't chosen")
+        // None: the stock out of the edit, the film's sliders back.
+        let none = app.buttons["colourStock.none"]
+        for _ in 0..<3 where !none.isHittable { app.swipeDown() }
+        none.tap()
         try await until { (server.headEdit(key)["film"] as? [String: Any])?["stock"] == nil }
         film = server.headEdit(key)["film"] as? [String: Any]
-        XCTAssertNil(film?["stock"], "a second tap left the stock in the edit")
-        XCTAssertEqual(film?["amount"] as? Double, 100, "a second tap took the film out")
+        XCTAssertNil(film?["stock"], "None left the stock in the edit")
+        XCTAssertEqual(film?["amount"] as? Double, 100, "None took the film out")
         XCTAssertFalse(slide.isSelected, "the stock is still shown chosen")
         try await Task.sleep(for: .seconds(2))
         let back = photoColour()
@@ -751,8 +751,8 @@ final class ServerPhotoCrawl: XCTestCase {
         var local = digest.label
         if toneMapOff {
             let light = app.buttons["group.light"]
-            if light.waitForExistence(timeout: 10), !app.buttons["toneMap.off"].exists { light.tap() }
-            let off = app.buttons["toneMap.off"]
+            if light.waitForExistence(timeout: 10), !app.buttons["toneMap"].exists { light.tap() }
+            let off = app.buttons["toneMap"]
             XCTAssertTrue(off.waitForExistence(timeout: 10), "no ProRAW tone map switch: \(file.lastPathComponent) isn't a ProRAW")
             off.tap()
             // Decoded again without it, and the loupe's tile with it.

@@ -9,16 +9,35 @@ editor as a colour grading pass." The base is Tonalité NLE's web editor (tonali
 
 Home has two zones since 13 December (the owner: "start with a video or photo choice, then videos and photos each
 have a recents section"), each with a word on what developing means there. **Videos**
-(`App/Tonalite/VideosPage.swift`) holds:
+(`App/Tonalite/VideosPage.swift`) is laid out as Photos is since 26 December (the owner: "The video library should take
+inspiration from the photo library, its confusing to look for movies in takes instead of recents"). It holds:
 
-- **Takes**, where the camera's takes are developed into films, and **New timeline** ("Name of the new timeline").
-- **Timelines**, the latest first, each opening its editor; held, **Delete the timeline** (its clips and exports
-  stay).
-- **Clips**, the latest first, each opening its own edit: the films the phone developed of its takes (Takes,
-  `developed.mov` and the rest of Capture's `MosaicDevelop.filmNames`) and videos brought in, with **Add video**
-  (**From Photos**, **From Files**), copied into Documents/Videos.
+- **From Photos** and **From Files**, copied into Documents/Videos: one video brought in opens on its own page, as a
+  photo chosen does; and **Your server**, where it lets the phone in.
+- **Recent**: what was recorded, brought in or opened lately, the latest first, timelines, films and takes in one row
+  slid sideways, each saying what it is and when; held, **Remove from Recent**. When each was opened is kept in
+  `Recent/videos.json`, beside the photos' own.
+- **Timelines**, the latest first, each opening its editor, and **New timeline** ("Name of the new timeline"); held,
+  **Delete the timeline** (its clips and exports stay).
+- The **Library**: every movie on the phone, two across, newest first by when it was recorded. A film (what the phone
+  developed of a take, `developed.mov` and the rest of Capture's `MosaicDevelop.filmNames`; what your server made of
+  it; a video brought in; a clip of your server) opens its own edit. **A take not developed yet is there too**, with a
+  picture of its own: one frame of its mosaic developed at half size (`TakePoster`), made once and kept in the app's
+  caches. **Develop** is on its tile, as Merge is on a burst's, with its progress and **Pause**; one asked for while
+  another is developed waits its turn, in the same background task (`DevelopQueue.add`), so it is developed with the phone
+  locked too. The bin deletes, after a question. A film's tile, held, has **The take's files**
+  (the take's own page: its files, and sending it).
+- **Develop or send all**, on the Library's line: Takes, for every take at once and for your server.
 - The camera button at the bottom right, in video mode (Photos' page has its own, in photo mode; Home's keeps the
   mode last used).
+
+**Two steps** (the owner, 2026-12-26: "It should be easier to change the settings for developing a take, they are buried in
+the video mode or the takes page and it's not obvious that the process takes two steps"): a take is recorded, then developed
+into a film. **Develop**, on a tile, on a take's page or for every take, opens a sheet (`DevelopSheet.swift`), as Export does for
+a photo: the two steps, the first ticked; where, if your server can develop it too; the film's size, format and rate, and whether
+the recording goes after, each remembered; about how large the film will be; and Develop in the bar. The same settings are in
+Settings → Camera, "Developing" (`DevelopOptions`), those for a test folded under More. The camera says "Take 1 recorded · develop
+it in Videos" for a few seconds after a take, and Home how many takes are left to develop, under Videos.
 
 A **timeline** (`App/Tonalite/VideoEditor.swift`) is the web's page on a phone, in its words:
 
@@ -41,10 +60,9 @@ it in the photo editor, and **Back to Tonalité** returns to the clip.
 The owner (2026-12-13): "The video section must include a way to go into a video and edit it separately from the
 timeline, audio levels, stabilisation, colour grading, etc. and the changes must be applied in the timeline."
 `App/Tonalite/ClipEditor.swift`, kept as Cut's `ClipEdit` (plain Swift, tested on Linux) by the clip's key, all of
-them in Documents/Clips/edits.json, and applied by `StorylineComposition` wherever the clip is used:
+them in Documents/Clips/edits.json, and applied by `StorylineComposition` wherever the clip is used, but for the grade:
 
-- **Grade**: as before, the frame under the playhead opens in the photo editor; whatever is done to that still grades
-  the clip. A grade made on a storyline item before (12 and 13 December) moves to its clip when the videos load.
+- **Grade**: the clip's in the library ("The grade", below). A timeline's piece starts with it and then has its own.
 - **Sound**: **Level**, −40 to +12 dB in half decibels, and **Mute**: an audio mix, each clip's level from where it
   starts on the storyline.
 - **Steadying**: by the phone's motion where the clip is a take of Tonalité's camera (below), otherwise by the
@@ -158,8 +176,9 @@ The page never scrolls (`VideoEditor.swift`, `TimelineTracks.swift`). From the t
   frame and settings, nothing in it), so opening it brings back that frame and adds no step; a tree begun from the
   blank timeline, before 2026-12-16, is given that start when read (the owner's report, 2026-12-16). What is set
   before the first clip (the shape, the rate, the name) is still the making of it: it goes into that first version.
-- **The tools:** + (your clips, Photos, Files), Edit clip (the chosen clip's own edit: its grade, sound, steadying),
-  then, for the chosen clip, cut at the playhead, separate its sound, remove.
+- **The tools:** + (your clips, Photos, Files), **Grade** (the chosen piece's own grade, lit where it has one; held, the
+  library's or none), the clip's own page (its sound and steadying, wherever it is used, and its grade in the library),
+  then, for the chosen clip, its place in the frame, cut at the playhead, separate its sound, remove.
 - **The timeline:**
   - Time runs left to right under a playhead fixed in the middle. Scrolling scrubs the picture, playing scrolls the
     timeline, and a pinch zooms. It opens whole and stays whole as clips are added, until a pinch. A drag moves it
@@ -416,10 +435,40 @@ transport says where the timeline stands; tapped, what isn't on the server and h
 
 ## The grade
 
-**Grade** keeps the frame under the playhead, ungraded, as a 10-bit HLG HEIF and opens it in the photo editor, as a
-file shared with the app is opened. Whatever is done to that still in the editor is the clip's grade: when the video
-editor opens again, each clip takes its still's edit as it now is (the editor's `EditStore`). **Clear the grade**
-forgets it.
+The owner (2026-12-26): "When I grade a video, it pulls the frame under the play head from the video and opens the editor.
+However, if the video has been graded prior, it still opens a new photo with an empty editor history. I think the grade
+should be applied to a whole clip and rather than save the frame that's been edited, just save the settings that made
+the grade and apply them to the clip and any later frame that's used for grading. These settings should follow the clip
+between the phone and the server. A clip that's graded in the library is separate from a clip within a timeline. A clip
+that has a grade in the timeline, or several grades if it's been cut and graded after, should save its grading in the
+timeline itself."
+
+**A grade is settings** (Cut's `Grade.swift`): a recipe of the photo editor, `ClipEdit.grade` for a clip in the library,
+`Item.grade` and `Overlay.grade` for a piece of a timeline. Until then it was the edit of one still, named by the still's
+content: Grade on another frame made another still with no edit, which then was the clip's grade, and the first was lost.
+
+**Grade** (`GradeDesk.swift`) opens the frame under the playhead, ungraded, as a 10-bit HLG picture in the photo editor.
+The picture is thrown away when the editor closes. The editor's history is the grade's own (`EditStore`, under `grade-` and
+the piece's id, or a hash of the clip's key), so any frame goes on with it. What counts is the settings: where they were
+changed elsewhere (on your server, by the timeline's Undo), they become the history's next version, or make current the
+one it had (`PhotoEdit.goOn`). When the editor closes, or the app is opened again after it was closed with a film in the
+editor, what it left is written to the clip or the piece.
+
+**Whose it is.**
+
+- A clip put on a timeline takes a copy of its library's grade, and the history with it; the two are apart from then on.
+- A cut gives each half the grade and its history. A clip moved onto a lane or back keeps its own.
+- A piece with no grade of its own is drawn with its clip's (one added on another device, or before 26 December), as the
+  server draws it. Before a clip's grade changes in the library, such pieces are given the one they show, in every version
+  of the timeline, with no step in its history (`VideoLibrary.keepTimelines`): grading a clip changes no timeline.
+- An empty grade on a piece is the clip as it came. The timeline's Undo takes a grade back as it does a cut.
+
+**With your server.** A timeline's grades go with the timeline, as `EditParams` (`ServerTimeline`). The library's go with the
+clip where both have it: a take sent there, a video handed over (`ClipGrades`), the grade alone, met when its page is
+opened, when Videos is, and a second after it is graded here. Each side keeps its own history; what comes from the other
+is its next version. A clip opened from your server is graded the same way, and one graded there on a still has its still's
+settings written as its grade, the still let go. A lane's own grade is drawn by a server that says `video.laneGrades`;
+until one does, a timeline with a lane graded apart is exported on the phone.
 
 Each frame of a graded clip goes through the photo editor's own develop, the same kernel an exported photo goes
 through (`Export/VideoGrade.swift`: Render's `DevelopKernel`, Develop.metal), in the editor's working space (linear

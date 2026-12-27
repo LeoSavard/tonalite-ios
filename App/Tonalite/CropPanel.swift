@@ -139,7 +139,7 @@ struct CropPanel: View {
                 slider("Vertical", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.vertical)
                 slider("Horizontal", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.horizontal)
                 slider("Aspect", range: -100...100, step: 1, format: { signed($0, decimals: 0) }, \.aspect)
-                Text("Drag the frame's corners and edges to crop, or inside it to move it. Straighten and keystone keep the crop inside the photo.")
+                Text("Drag corners or edges to crop, inside to move.")
                     .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -188,11 +188,11 @@ struct CropPanel: View {
                 label: "Arc", accessibilityName: "Arc",
                 value: Binding(get: { pane.curve * 100 }, set: { model.setArc($0) }),
                 range: 0...100, step: 1, defaultValue: 0, format: { signed($0, decimals: 0) }, onCommit: model.commit)
-            Text("Drag the frame's corners and edges to size it, its middle to move it, and anywhere else to look around. Flat keeps every straight line straight, up to 140° across. \(pane.curvesBothWays ? "Curved goes wider and higher and bows every line gently, sideways and up and down, as this sphere does." : "Curved goes wider and bows level lines, as the panorama does.") Arc is anything between.")
-                .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+            Hint("Drag corners or edges to size, the middle to move, elsewhere to look around.",
+                 more: "Flat keeps every straight line straight, up to 140° across. \(pane.curvesBothWays ? "Curved goes wider and higher and bows every line gently, sideways and up and down." : "Curved goes wider and bows level lines, as the panorama does.") Arc is anything between.")
         } else {
-            Text("Look where you want the picture, then place a frame: what is outside it is cropped, and what is inside is drawn with its lines straight. Reset gives it all back.")
-                .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+            Hint("Look where you want the picture, then place a frame.",
+                 more: "What is outside the frame is cropped; what is inside is drawn with its lines straight. Reset gives it all back.")
         }
         if !model.aroundIsSaid, let around = model.around { lying(around) }
     }
@@ -223,12 +223,16 @@ struct CropPanel: View {
             label: "Horizon", accessibilityName: "Horizon of the panorama",
             value: Binding(get: { (1 - around.level) * 100 }, set: { model.setLying(level: 1 - $0 / 100) }),
             range: 5...95, step: 0.5, defaultValue: 50, format: { "\($0.formatted(.number.precision(.fractionLength(1)))) %" }, onCommit: lies)
-        Text(model.lying == .unsure
-            ? "This photo doesn’t say how it was merged, and has too few straight lines to tell: this is a guess. Change these until straight things look straight."
-            : model.lying == .found
-                ? "This photo doesn’t say how it was merged: this was worked out from its straight lines. Change these if straight things don’t look straight."
-                : "Set by you, and kept for this photo.")
-            .font(.footnote).foregroundStyle(Color.fg2).fixedSize(horizontal: false, vertical: true)
+        switch model.lying {
+        case .unsure:
+            Hint("This is a guess: change these until straight things look straight.",
+                 more: "This photo doesn’t say how it was merged, and has too few straight lines to tell.")
+        case .found:
+            Hint("Worked out from the photo’s straight lines: change these if they don’t look straight.",
+                 more: "This photo doesn’t say how it was merged.")
+        default:
+            Caption(text: "Set by you, and kept for this photo.")
+        }
     }
 
     /// The panorama's projection, width or horizon was set: kept with the photo, and the frame it moved with the edit.

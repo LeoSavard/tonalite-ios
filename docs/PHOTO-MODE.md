@@ -249,6 +249,12 @@ from the camera, is the camera (`HomeNavigation.backToCamera`). The info glyph s
 iOS says as the camera opens is in the app's log and in `shot.json`. `CameraScreensCrawl` holds it to this; `-TonaliteVideoScreen` shows
 the video camera's real screen in the simulator, with no camera behind it.
 
+**Monitoring**, in video (the owner, 2026-12-26: "the ui swaps sides in monitoring, and the view also becomes smaller. I would like
+the ui to stay put, but hide the menu options and replace them with a waveform, the audio meter stays where it was as well"). The
+settings' grid keeps its place in the layout, unseen, and a waveform and what the camera reads (the rate, the shutter, the ISO, the
+white) are drawn in its very frame: the picture, the level, the record button and the rest cannot move. It has a waveform whatever
+Tools says, and a tap on it opens Tools. Until then it was a layout of its own, the picture smaller and the buttons across from it.
+
 **The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
 top, near at the foot with the nearest the lens goes. It leaves after 4 s; moved, the focus is by hand until Auto or another tap.
 In video another tap only moves where the camera exposes, as before, while the focus is by hand.
@@ -265,6 +271,10 @@ shown, and a press is the shutter, as the volume buttons are (in video not while
 they are). In photo mode a compensation shows on the picture while there is one, and a tap there takes it back. Settings, Camera
 has it off. The simulator has no such button: **not tried on the phone yet**.
 
+**What a setting does** (`Capture/SettingNotes.swift`; the owner, 2026-12-26) is no longer a paragraph at a menu's foot, in photo or
+in video: chosen, it is said over the picture once the menu is closed, once since the app opened, and goes by itself (4 to 12 s, by
+its length). A menu keeps only what the camera reads now (180° at 30 fps is 1/60 s). The info glyph still says all that is on.
+
 The exposure row has a third chip, at its far end, which says what the shutter takes: **Single**, unlit, until one of
 its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and **Burst**, with a line saying what
 each is. The lit one tapped again is a single photo as before. Lit, the chip reads HDR or Burst.
@@ -276,9 +286,11 @@ each is. The lit one tapped again is a single photo as before. Lit, the chip rea
 - Depth goes with a series (the owner, 2026-12-24; it put the series out before), and stays as it was when one is lit:
   "The depth of a series" below.
 - Not with a panorama: the chip is away then, and back as it was after.
-- Not with a long exposure (a shutter marked ⧗), which is neither: of the two, the one chosen last stands. HDR or
-  Burst lit over a long shutter puts the shutter back to auto; a long shutter chosen puts the chip back to Single.
-  An exposure by hand of one frame is kept: the bracket is taken about it, the burst at it.
+- Not with a long exposure (a shutter marked ⧗), which is neither. The shutters longer than a frame are offered to a
+  single photo with one lens alone: with HDR, Burst, a panorama or Three cameras they are not in the row (the owner,
+  2026-12-26: "it brings me back to the single shot mode. I would prefer that the options that are unavailable are just
+  not shown"; one chosen put the chip back to Single until then). Any of those lit over a long shutter puts the shutter
+  back to auto. An exposure by hand of one frame is kept: the bracket is taken about it, the burst at it.
 - Two chips, HDR and Burst, were tried first: beside Shutter and ISO they need 401 points of the 370 an iPhone 17 Pro
   has, and on a row of their own, with a line under the picture saying what the lit one is, the picture lost a ninth
   of its width and the crawl's audit found text clipped.

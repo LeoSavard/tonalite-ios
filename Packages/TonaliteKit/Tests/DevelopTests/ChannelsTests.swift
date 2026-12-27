@@ -39,9 +39,11 @@ struct ChannelsTests {
         let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: false)
         let finish = try #require(p.finish)
         #expect(p.sites == nil)
-        let c = ChannelFinish.fromSRGB * RGB(0.7, 0.4, 0.1)
+        // The picture arrives in the display's space (Display P3); the swap is of sRGB's values.
+        #expect(finish.toSRGB.maxDifference(to: DisplayMatrices.rec2020ToSRGB * DisplayMatrices.p3ToRec2020) < 1e-12)
+        let c = finish.fromSRGB * RGB(0.7, 0.4, 0.1)
         let once = finish.apply(c, p)
-        #expect(Self.near(ChannelFinish.toSRGB * once.colour, RGB(0.1, 0.4, 0.7), 1e-6) && once.opacity == 1)
+        #expect(Self.near(finish.toSRGB * once.colour, RGB(0.1, 0.4, 0.7), 1e-6) && once.opacity == 1)
         #expect(Self.near(finish.apply(once.colour, p).colour, c, 1e-6))
     }
 
@@ -52,9 +54,10 @@ struct ChannelsTests {
         c.toggle(.red)
         r.channels = c
         let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: false)
-        let out = try #require(p.finish).apply(ChannelFinish.fromSRGB * RGB(0.7, 0.4, 0.1), p).colour
+        let finish = try #require(p.finish)
+        let out = finish.apply(finish.fromSRGB * RGB(0.7, 0.4, 0.1), p).colour
         // Blue would have shown red.
-        #expect(Self.near(ChannelFinish.toSRGB * out, RGB(0.1, 0.4, 0), 1e-4))
+        #expect(Self.near(finish.toSRGB * out, RGB(0.1, 0.4, 0), 1e-4))
         c.toggle(.red)
         #expect(c == Self.swapped())
     }
@@ -99,7 +102,8 @@ struct ChannelsTests {
         }
         let blue = try out(c, opaque: false)
         let want = c.background.srgb
-        #expect(blue.opacity == 1 && Self.near(ChannelFinish.toSRGB * blue.colour, SRGB.decode(want), 1e-6) && want.z > want.x)
+        let toSRGB = ChannelFinish(c, stage: .picture, opaque: false).toSRGB
+        #expect(blue.opacity == 1 && Self.near(toSRGB * blue.colour, SRGB.decode(want), 1e-6) && want.z > want.x)
         c.fill = false
         #expect(c.isTransparent)
         #expect(try out(c, opaque: false).opacity == 0)
@@ -115,9 +119,21 @@ struct ChannelsTests {
         var r = EditRecipe()
         r.channels = c
         let p = DevelopParameters(r, asShot: WhitePoint.d65, headroom: 1, isRAW: false, opaque: false)
-        let out = try #require(p.finish).apply(ChannelFinish.fromSRGB * RGB(0.2, 0.4, 0.6), p)
+        let finish = try #require(p.finish)
+        let out = finish.apply(finish.fromSRGB * RGB(0.2, 0.4, 0.6), p)
         #expect(abs(out.opacity - SRGB.encode(0.2)) < 1e-9)
-        #expect(Self.near(ChannelFinish.toSRGB * out.colour, RGB(1, 0.4, 0.6), 1e-6))
+        #expect(Self.near(finish.toSRGB * out.colour, RGB(1, 0.4, 0.6), 1e-6))
+    }
+
+    @Test("The sRGB matrices are the server's for each display: the identity on sRGB, the constant on Rec. 2020")
+    func displays() {
+        let c = Self.swapped()
+        #expect(ChannelFinish(c, stage: .picture, opaque: true, display: .srgb).toSRGB == Matrix3.identity)
+        #expect(ChannelFinish(c, stage: .picture, opaque: true, display: .srgb).fromSRGB == Matrix3.identity)
+        let wide = ChannelFinish(c, stage: .picture, opaque: true, display: .rec2020)
+        #expect(wide.toSRGB == DisplayMatrices.rec2020ToSRGB && wide.fromSRGB == DisplayMatrices.sRGBToRec2020)
+        let p3 = ChannelFinish(c, stage: .picture, opaque: true, display: .displayP3)
+        #expect((p3.toSRGB * p3.fromSRGB).maxDifference(to: .identity) < 1e-12)
     }
 
     @Test("A background colour picked while Luminance is at black or white is seen, and the slider still reaches both")

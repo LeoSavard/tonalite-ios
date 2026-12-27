@@ -496,7 +496,8 @@ final class StandInServer: @unchecked Sendable {
                     ["name": "IMG_0001.JPG", "size": 4_100_000, "modified": 1_765_700_000, "edited": true],
                     ["name": "DSC_0096.NEF", "size": 41_000_000, "modified": 1_765_600_000, "edited": false],
                 ] + (mosaic.map { [["name": $0.name, "size": 43_000_000, "modified": 1_765_600_000, "edited": false]] } ?? [])
-                  + (plain.map { [["name": $0.lastPathComponent, "size": 5_000_000, "modified": 1_765_600_000, "edited": false]] } ?? []),
+                  + // A photo of the folder's own name (the simulator's samples have one) is listed once.
+                    (plain.map { $0.lastPathComponent == "IMG_0001.JPG" ? [] : [["name": $0.lastPathComponent, "size": 5_000_000, "modified": 1_765_600_000, "edited": false]] } ?? []),
                 "truncated": false,
             ])
         case ("POST", "/api/device/library/folders/2/open"):

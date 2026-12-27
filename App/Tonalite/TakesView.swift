@@ -99,6 +99,10 @@ final class TakesModel {
         let serverFilms: [URL]
         /// Why the last develop on the phone failed (its develop-failed.json), if it did.
         let developFailed: String?
+        /// When it was recorded.
+        let recorded: Date
+        /// Its mosaic is on the phone and not developed yet.
+        let toDevelop: Bool
         var id: String { footage.day + "/" + footage.take }
         /// The take as the server files it: its run and its own folder.
         var name: String { footage.take }
@@ -151,7 +155,9 @@ final class TakesModel {
             let failed = (try? Data(contentsOf: folder.appendingPathComponent("develop-failed.json")))
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 .map { ($0["error"] as? String) ?? "the develop failed" }
-            out.append(Take(folder: folder, footage: footage, bytes: bytes, films: films, serverFilms: serverFilms, developFailed: failed))
+            let recorded = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+            out.append(Take(folder: folder, footage: footage, bytes: bytes, films: films, serverFilms: serverFilms, developFailed: failed,
+                            recorded: recorded, toDevelop: MosaicDevelop.needsDeveloping(folder)))
         }
         return out.sorted { $0.folder.path > $1.folder.path }
     }
@@ -365,6 +371,7 @@ final class TakesModel {
         } catch {
             notice = "Couldn’t delete \(take.name): \(error.localizedDescription)"
         }
+        TakePictures.shared.forget(take)
         await queue.remove(take: take.footage.take, day: take.footage.day)
         await refresh()
         DevelopQueue.shared.refresh(in: Takes.shared.root, also: Takes.shared.others)
@@ -390,13 +397,39 @@ final class TakesModel {
         }
     }
 
-    /// Develops one take now, as Develop does them all.
-    func develop(_ take: Take) {
+    // MARK: Developing
+
+    /// Develops `chosen` on this iPhone as the settings say, after the develop under way if there is one, in its background
+    /// task (DevelopQueue's `add`).
+    func develop(_ chosen: [Take]) {
         let s = CameraSettings.store.record
-        DevelopQueue.shared.start([take.folder], in: Takes.shared.root, format: s.movie, develop: s.develop,
-                                  deleteMosaic: s.deleteMosaicAfterDevelop) {
+        DevelopQueue.shared.add(chosen.filter(\.toDevelop).map(\.folder), in: Takes.shared.root, format: s.movie, develop: s.develop,
+                                deleteMosaic: s.deleteMosaicAfterDevelop) {
             Task { await TakesModel.shared.refresh() }
         }
+    }
+
+    /// Stops the develop under way, and what waited for it: its finished seconds are kept, and it goes on from them.
+    func pauseDevelop() { DevelopQueue.shared.cancel() }
+
+    /// Asked for, and not begun.
+    func waits(_ take: Take) -> Bool {
+        !isDeveloping(take) && DevelopQueue.shared.asked.contains { $0.standardizedFileURL == take.folder.standardizedFileURL }
+    }
+
+    func isDeveloping(_ take: Take) -> Bool {
+        DevelopQueue.shared.running && DevelopQueue.shared.current?.standardizedFileURL == take.folder.standardizedFileURL
+    }
+
+    /// Whether your server can develop this take now: it develops takes, and has every file of this one.
+    func serverCanDevelop(_ take: Take) -> Bool {
+        if case .ready(let c) = YourServer.shared.state { return c.developsTakes && onServer(take) }
+        return false
+    }
+
+    func developOnServer(_ take: Take, force: Bool = false) async {
+        let size: DevelopSizeOnServer = CameraSettings.store.record.develop.size == .half ? .half : .full
+        if let why = await ServerJobs.shared.develop(take: take, size: size, force: force) { notice = why }
     }
 }
 
@@ -426,7 +459,7 @@ struct TakesView: View {
     @State private var model = TakesModel.shared
     @Bindable private var server = YourServer.shared
     @ObservedObject private var develop = DevelopQueue.shared
-    @ObservedObject private var settings = CameraSettings.store
+    @State private var developing: ToDevelop?
     @State private var deleting: TakesModel.Take?
     @State private var mobileData: Int64?
     @State private var watching = false
@@ -435,31 +468,34 @@ struct TakesView: View {
         List {
             Group {
                 Section {
-                    NavigationLink {
-                        DevelopView(folder: Takes.shared.root, format: settings.record.movie, develop: settings.record.develop,
-                                    deleteMosaic: settings.record.deleteMosaicAfterDevelop)
-                            .scrollContentBackground(.hidden)
-                            .background(Color.ground)
-                            .navigationTitle("Develop")
-                    } label: {
-                        Text(develop.takes.isEmpty ? "Develop" : "Develop (\(develop.takes.count) to develop)")
+                    // Every take at once: what the films are made as is asked first (DevelopSheet.swift).
+                    let waiting = model.takes.filter { t in t.toDevelop && !model.isDeveloping(t) && !model.waits(t) }
+                    if waiting.isEmpty {
+                        if !develop.running { Text("Every take is developed.").foregroundStyle(Color.fg2) }
+                    } else {
+                        Button(waiting.count == 1 ? "Develop the take that isn’t yet" : "Develop all \(waiting.count) not developed yet") { developing = ToDevelop(takes: waiting) }
+                            .buttonStyle(ControlButtonStyle(tone: .primary, chip: true, row: true))
+                            .identified("takes.develop")
                     }
-                    .identified("takes.develop")
                     if develop.running {
                         Text(develop.line).font(.footnote.monospacedDigit())
                         ProgressView(value: develop.fraction)
+                        Button("Pause") { model.pauseDevelop() }
+                            .buttonStyle(ControlButtonStyle(chip: true, row: true))
+                            .identified("takes.develop.pause")
                         // A long develop watched on the low-energy screen (WorkingScreen.swift; the owner, 2026-12-19).
                         Button("Watch on a dark screen") { watching = true }
+                            .buttonStyle(ControlButtonStyle(chip: true, row: true))
                             .identified("takes.develop.watch")
                     }
                 } footer: {
-                    Text("Develop makes each take's movie on the phone, beside its mosaic: Settings → Camera says how.")
+                    Text("A take is recorded, then developed into a film.")
                 }
                 ServerSection(sendAll: sendAll)
                 Section {
                     if model.takes.isEmpty {
-                        Text("No takes yet. The camera button on Recent records one; takes are kept here and in the Files app (On My iPhone, Tonalité, Takes).")
-                            .foregroundStyle(Color.fg2)
+                        Hint("No takes yet: record one with the camera button.",
+                             more: "Takes are kept here and in the Files app: On My iPhone, Tonalité, Takes.", font: .body)
                     }
                     ForEach(model.takes) { take in
                         NavigationLink { TakeView(take: take) } label: { TakeRow(take: take) }
@@ -491,6 +527,7 @@ struct TakesView: View {
         }
         .refreshable { await model.refresh() }
         .deleteDialog($deleting)
+        .developSheet($developing)
         .mobileDataDialog($mobileData) { Task { await model.send() } }
         .notices(model)
     }
@@ -512,7 +549,7 @@ private struct ServerSection: View {
         Section {
             switch server.state {
             case .notPaired:
-                Text("Pair your own Tonalité server in Settings → Your server to send takes to its videos folder. Nothing is sent until you do, and ask.")
+                Text("Pair your server in Settings → Your server to send takes. Nothing goes before you ask.")
                     .foregroundStyle(Color.fg2)
             case .checking:
                 Text("Asking your server what it takes…").foregroundStyle(Color.fg2)
@@ -525,10 +562,12 @@ private struct ServerSection: View {
                         Text("Sending…").font(.footnote)
                     }
                     Button("Stop sending") { model.stop() }
+                        .buttonStyle(ControlButtonStyle(chip: true, row: true))
                         .identified("takes.stop")
                 } else {
                     Button("Send all to your server") { sendAll() }
                         .disabled(model.takes.isEmpty)
+                        .buttonStyle(ControlButtonStyle(tone: .primary, chip: true, row: true))
                         .identified("takes.send")
                 }
                 if let left = c.footageLeft {
@@ -537,7 +576,7 @@ private struct ServerSection: View {
                         .identified("takes.room")
                 }
             case .ready:
-                Text("Your server doesn’t take footage: turn on its videos folder ([devices] videos) to send takes to it.")
+                Text("Your server doesn’t take footage: turn on its videos folder ([devices] videos).")
                     .foregroundStyle(Color.fg2)
             case .unreachable(let why):
                 Text("Your server can’t be reached: \(why)").foregroundStyle(Color.fg2)
@@ -548,9 +587,10 @@ private struct ServerSection: View {
             Text("Your server")
         } footer: {
             if case .ready(let c) = server.state, c.takesFootage {
-                Text((SendRules.saved.automatic
-                     ? "Takes go by themselves \(SendRules.saved.when.label) (Settings → Camera). Each goes into the server’s videos folder, by day, checked file by file against the phone’s."
-                     : "Each take goes into the server’s videos folder, by day, checked file by file against the phone’s. A send you start goes on when you leave the app, while iOS allows; one that stops goes on from where it was.")
+                Hint(SendRules.saved.automatic
+                     ? "Takes go by themselves \(SendRules.saved.when.label) (Settings → Camera)."
+                     : "Takes go when you send them, and outside the app while iOS allows.",
+                     more: "Each goes into the server’s videos folder, by day, checked file by file against the phone’s. A send that stops goes on from where it was."
                      + (c.footage?.space.map { $0.quota > 0 ? " The room is the server’s allowance for phone footage, less what the phones’ takes hold." : " The room is the server’s disk, less what it keeps in reserve." } ?? ""))
             }
         }
@@ -565,21 +605,50 @@ private struct TakeRow: View {
 
     var body: some View {
         let toDevelop = develop.takes.contains { $0.standardizedFileURL == take.folder.standardizedFileURL }
-        VStack(alignment: .leading, spacing: 2) {
-            Text(take.title).font(.subheadline).foregroundStyle(Color.fg)
-            Text(take.run).font(.caption).foregroundStyle(Color.fg2).lineLimit(1).truncationMode(.middle)
-            Text([take.footage.day, ByteCountFormatter.string(fromByteCount: take.bytes, countStyle: .file), model.standing(take),
-                  toDevelop ? "to develop" : nil].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(Color.fg2)
-            if let why = model.problems[take.id] {
-                Text(why).font(.caption).foregroundStyle(Color.danger)
-            }
-            if take.films.isEmpty, take.developFailed != nil {
-                Text("The last develop failed").font(.caption).foregroundStyle(Color.danger)
+        HStack(spacing: 12) {
+            // What it shows: as every other clip in the app is told apart.
+            picture
+            VStack(alignment: .leading, spacing: 2) {
+                Text(VideoLibrary.name(run: take.run, take: take.title)).font(.subheadline).foregroundStyle(Color.fg)
+                Text([ByteCountFormatter.string(fromByteCount: take.bytes, countStyle: .file), model.standing(take),
+                      toDevelop ? "to develop" : nil].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(Color.fg2)
+                if let why = model.problems[take.id] {
+                    Text(why).font(.caption).foregroundStyle(Color.danger)
+                }
+                if take.films.isEmpty, take.developFailed != nil {
+                    Text("The last develop failed").font(.caption).foregroundStyle(Color.danger)
+                }
             }
         }
         .accessibilityElement(children: .combine)
         .identified("take.\(take.name)")
+    }
+
+    @ViewBuilder private var picture: some View {
+        Group {
+            if let film = take.films.first, let clip = VideoLibrary.shared.footage.first(where: { $0.url.standardizedFileURL == film.standardizedFileURL }) {
+                ClipThumbnail(clip: clip)
+            } else {
+                TakePicture(take: take)
+            }
+        }
+        .frame(width: 80, height: 45)
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.photoRadius, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+/// A take's page opened from the library by its id (HomePage.take): the take as it was then, so that deleting it here
+/// closes the page rather than emptying it.
+struct TakePage: View {
+    @State private var take: TakesModel.Take?
+
+    init(id: String) { _take = State(initialValue: TakesModel.shared.takes.first { $0.id == id }) }
+
+    var body: some View {
+        if let take { TakeView(take: take) }
+        else { Text("This take isn’t here: it may have been deleted.").foregroundStyle(Color.fg2).padding(24) }
     }
 }
 
@@ -593,7 +662,7 @@ struct TakeView: View {
     @State private var freeing = false
     @State private var mobileData: Int64?
     @State private var jobs = ServerJobs.shared
-    @State private var askingWhere = false
+    @State private var developing: ToDevelop?
     @Environment(\.dismiss) private var dismiss
 
     /// As it is now: the model reads the take again after each change.
@@ -614,15 +683,18 @@ struct TakeView: View {
                 Section("Developed") {
                     if take.films.isEmpty {
                         if MosaicDevelop.needsDeveloping(take.folder) {
-                            if develop.running {
+                            if model.isDeveloping(take) {
                                 Text(develop.line).font(.footnote.monospacedDigit())
-                                ProgressView(value: develop.fraction)
+                                ProgressView(value: develop.currentFraction)
+                            } else if model.waits(take) {
+                                Text("Waiting for the take before it.").font(.footnote).foregroundStyle(Color.fg2)
                             } else {
                                 if let why = take.developFailed {
                                     Text("The last develop failed: \(why)").font(.footnote).foregroundStyle(Color.danger)
                                         .identified("take.develop.failed")
                                 }
-                                Button(take.developFailed == nil ? "Develop this take" : "Develop again") { developWhereChosen(take) }
+                                Button(take.developFailed == nil ? "Develop this take" : "Develop again") { developing = ToDevelop(takes: [take]) }
+                                    .buttonStyle(ControlButtonStyle(tone: .primary, chip: true, row: true))
                                     .identified("take.develop")
                             }
                         } else {
@@ -640,7 +712,7 @@ struct TakeView: View {
                 } header: {
                     Text("Files")
                 } footer: {
-                    Text("What goes to your server: the mosaic, its description and what was recorded beside it. A developed movie stays on the phone.")
+                    Text("Your server gets the mosaic and what was recorded with it, not the developed movie.")
                 }
                 Section {
                     if case .ready(let c) = server.state, c.takesFootage, !model.sending, model.standing(take) != "Phone and server", model.standing(take) != "Server" {
@@ -649,6 +721,7 @@ struct TakeView: View {
                             if Conditions.shared.onWiFi { Task { await model.send([take]) } } else { mobileData = model.toSend([take]) }
                         }
                         .disabled(noRoom != nil)
+                        .buttonStyle(ControlButtonStyle(chip: true, row: true))
                         .identified("take.send")
                         if let noRoom {
                             Text(noRoom).font(.footnote).foregroundStyle(Color.warning)
@@ -657,6 +730,7 @@ struct TakeView: View {
                     }
                     if model.canFree(take) {
                         Button("Free up space") { freeing = true }
+                            .buttonStyle(ControlButtonStyle(chip: true, row: true))
                             .identified("take.free")
                     }
                     Button("Delete from this iPhone", role: .destructive) { deleting = take }
@@ -664,7 +738,7 @@ struct TakeView: View {
                         .identified("take.delete")
                 } footer: {
                     Text(model.canFree(take)
-                         ? "Free up space: your server has this take, checked file by file; the phone’s copies of what it has go, the take and what was developed stay."
+                         ? "Free up space removes the files your server has; what was developed stays."
                          : "Free up space comes once your server has the take, checked file by file.")
                 }
             }
@@ -672,7 +746,7 @@ struct TakeView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color.ground)
-        .navigationTitle(take.title)
+        .navigationTitle(VideoLibrary.name(run: take.run, take: take.title))
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.readMarks() }
         .confirmationDialog("Free up space on this iPhone?", isPresented: $freeing, titleVisibility: .visible) {
@@ -682,12 +756,7 @@ struct TakeView: View {
         }
         .deleteDialog($deleting) { dismiss() }
         .mobileDataDialog($mobileData) { Task { await model.send([take]) } }
-        .confirmationDialog("Develop this take where?", isPresented: $askingWhere, titleVisibility: .visible) {
-            Button("On this iPhone") { model.develop(current) }
-            Button("On your server") { Task { await developOnServer(current, force: false) } }
-        } message: {
-            Text("Settings → Camera remembers a choice.")
-        }
+        .developSheet($developing)
         .notices(model)
     }
 
@@ -707,15 +776,9 @@ struct TakeView: View {
         .identified("take.film.\(film.lastPathComponent)")
     }
 
-    /// Whether your server can develop this take now: it develops takes, and has every file of this one.
-    private func serverCanDevelop(_ take: TakesModel.Take) -> Bool {
-        if case .ready(let c) = server.state { return c.developsTakes && model.onServer(take) }
-        return false
-    }
-
     /// Develop on your server (docs/SERVER-OFFLOAD.md): the job's progress, then its film beside the mosaic.
     @ViewBuilder private func serverDevelop(_ take: TakesModel.Take) -> some View {
-        if serverCanDevelop(take) {
+        if model.serverCanDevelop(take) {
             let job = jobs.job(for: .develop(take: take.id))
             if let job, job.isActive {
                 Text(job.line).font(.footnote.monospacedDigit()).identified("take.server.line")
@@ -725,27 +788,11 @@ struct TakeView: View {
                     Text(job.line).font(.footnote).foregroundStyle(Color.danger).identified("take.server.failed")
                 }
                 Button(take.serverFilms.isEmpty ? "Develop on your server" : "Develop on your server again") {
-                    Task { await developOnServer(take, force: !take.serverFilms.isEmpty) }
+                    Task { await model.developOnServer(take, force: !take.serverFilms.isEmpty) }
                 }
+                .buttonStyle(ControlButtonStyle(chip: true, row: true))
                 .identified("take.server.develop")
             }
-        }
-    }
-
-    private func developOnServer(_ take: TakesModel.Take, force: Bool) async {
-        let size: DevelopSizeOnServer = CameraSettings.store.record.develop.size == .half ? .half : .full
-        if let why = await jobs.develop(take: take, size: size, force: force) { model.notice = why }
-    }
-
-    /// Develop this take where Settings → Camera says: here; on your server, or here when it hasn't the take; or asked.
-    private func developWhereChosen(_ take: TakesModel.Take) {
-        switch AppSettings.shared.developWhere {
-        case .phone: model.develop(take)
-        case .server:
-            if serverCanDevelop(take) { Task { await developOnServer(take, force: false) } }
-            else { model.develop(take); model.notice = "Your server hasn’t this take yet: developed on this iPhone." }
-        case .ask:
-            if serverCanDevelop(take) { askingWhere = true } else { model.develop(take) }
         }
     }
 
@@ -778,8 +825,8 @@ private struct FilmView: View {
     }
 }
 
-private extension View {
-    func deleteDialog(_ deleting: Binding<TakesModel.Take?>, then: @escaping () -> Void = {}) -> some View {
+extension View {
+    fileprivate func deleteDialog(_ deleting: Binding<TakesModel.Take?>, then: @escaping () -> Void = {}) -> some View {
         confirmationDialog(deleting.wrappedValue.map { "Delete \($0.name) from this iPhone?" } ?? "",
                            isPresented: Binding(get: { deleting.wrappedValue != nil }, set: { if !$0 { deleting.wrappedValue = nil } }),
                            titleVisibility: .visible) {
@@ -792,7 +839,7 @@ private extension View {
         }
     }
 
-    func mobileDataDialog(_ bytes: Binding<Int64?>, send: @escaping () -> Void) -> some View {
+    fileprivate func mobileDataDialog(_ bytes: Binding<Int64?>, send: @escaping () -> Void) -> some View {
         confirmationDialog("This iPhone isn’t on Wi-Fi", isPresented: Binding(get: { bytes.wrappedValue != nil }, set: { if !$0 { bytes.wrappedValue = nil } }),
                            titleVisibility: .visible) {
             Button("Send anyway") { send() }

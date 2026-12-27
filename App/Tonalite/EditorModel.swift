@@ -1206,6 +1206,37 @@ final class EditorModel {
         commit()
     }
 
+    // MARK: The white balance eyedropper (the web's `pickWhite`; Develop's WhitePick)
+
+    /// The eyedropper is waiting for a tap on something grey in the photo.
+    var pickingWhite = false { didSet { whiteTrouble = nil } }
+    /// Why the last tap set nothing: said where the hint is, the eyedropper still waiting for a better spot.
+    private(set) var whiteTrouble: String?
+    /// Where the photo's sensor clipped, at the decoded picture's size (`DecodedImage.clipped`).
+    @ObservationIgnored private var clippedPixels: ClipMask?
+
+    /// The photo's colour around `point` (0…1 of the picture as decoded) made grey by the temperature and the tint: one
+    /// change, one undo step, and the eyedropper is put away. `pixelsPerPoint`: the photo's pixels under a point of the screen.
+    func pickWhite(at point: CGPoint, pixelsPerPoint: Double) {
+        guard (0...1).contains(point.x), (0...1).contains(point.y), let renderer, let image = renderer.image else { return }
+        let (w, h) = (image.width, image.height)
+        let (x, y) = WhitePick.patch(at: SIMD2(point.x, point.y), width: w, height: h, pixelsPerPoint: pixelsPerPoint)
+        guard let patch = renderer.sourcePatch(x: x, y: y) else { return }
+        let mask = clippedPixels.flatMap { $0.width == w && $0.height == h ? $0 : nil }
+        let seen = patch.enumerated().filter { i, c in
+            if let mask, mask.contains(x: x.lowerBound + i % x.count, y: y.lowerBound + i / x.count) { return false }
+            return !isDeveloped || !WhitePick.isAtWhite(c)
+        }.map(\.element)
+        switch WhitePick.outcome(seen, negative: recipe.negative, asShot: renderer.asShot, camera: renderer.balance) {
+        case .white(let white):
+            pickingWhite = false
+            recipe.whiteBalance = white
+            commit()
+        case .clipped: whiteTrouble = "That spot is clipped. Tap a grey that isn’t."
+        case .dark: whiteTrouble = "Too dark there. Tap a grey with some light in it."
+        }
+    }
+
     // MARK: A film negative (the web's film module: `setNegative`, `pickBase`)
 
     /// The film-base eyedropper is waiting for a tap on the photo.
@@ -1224,7 +1255,8 @@ final class EditorModel {
         }
         guard let pixels = renderer?.sourcePixels(edge: 256), let shot = renderer?.asShot else { return }
         let (negative, mean) = Negative.start(pixels.rgb)
-        let white = WhiteBalance(ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: shot))
+        // Picked by the model that renders it (`DevelopParameters.whiteBalance`): the camera's where it made the image.
+        let white = WhiteBalance(DevelopParameters.white(neutralising: mean, asShot: shot, camera: renderer?.balance))
         recipe.negative = negative
         recipe.whiteBalance = WhiteBalance(
             temperature: min(max(white.temperature.rounded(), 2000), 12000), tint: min(max(white.tint.rounded(), -150), 150))
@@ -1658,6 +1690,7 @@ final class EditorModel {
         loupeRenderer?.isRAW = isRAW
         loupeRenderer?.asShot = asShot
         loupeRenderer?.sensor = renderer?.sensor
+        loupeRenderer?.balance = renderer?.balance
         loupeRenderer?.recipe = recipe
         loupeSource = source
         refreshLoupe()
@@ -1739,9 +1772,8 @@ final class EditorModel {
 
     /// One of the Film type menu's options: one change, one undo step. Film negative starts a negative over the look
     /// as it is; the others take the negative off (its white balance back to as shot, as `setNegative`) and set the
-    /// look. The chosen option chosen again goes back to No film (a second tap turns it off).
+    /// look. The chosen option chosen again stays: No film is one of them.
     func setFilmType(_ type: FilmType) {
-        let type = type == filmType ? .none : type
         guard type != filmType else { return }
         if type == .negative { return setNegative(true) }
         pickingBase = false
@@ -1793,6 +1825,7 @@ final class EditorModel {
                 try decoder.decode(url, maxDimension: longEdge, toneMap: toneMap)
             }).value, !Task.isCancelled, url == sourceURL else { return }
             renderer?.image = decoded.texture
+            clippedPixels = decoded.clipped
             refreshLoupe()
         }
     }
@@ -2220,8 +2253,9 @@ final class EditorModel {
     private(set) var copy: PhotoEdit.VirtualCopy?
     /// The photo's copies, as its own edit lists them.
     private(set) var copies: [PhotoEdit.VirtualCopy] = []
-    /// Copies are kept on this iPhone: not for a photo on your server, whose edit is the server's.
-    var offersCopies: Bool { photoKey != nil && serverPhoto == nil && store != nil }
+    /// Copies are kept on this iPhone: not for a photo on your server, whose edit is the server's, nor for a film's grade,
+    /// which is one edit.
+    var offersCopies: Bool { photoKey != nil && serverPhoto == nil && grading == nil && store != nil }
 
     /// The photo's list of copies changed, in its own edit, whichever is open.
     private func changeCopies(_ change: (inout [PhotoEdit.VirtualCopy]) -> Void) {
@@ -2472,9 +2506,7 @@ final class EditorModel {
         }
     }
 
-    /// `recent` is false for a clip's frame opened for its grade (VideoLibrary's `gradeStill`): it is the video's, and
-    /// has no place among the photos of Recent (the owner, 2026-12-18).
-    func receive(_ url: URL, longEdge: Int, recent: Bool = true) {
+    func receive(_ url: URL, longEdge: Int) {
         guard decoder != nil, let directory = RecentStore.shared.sharedDirectory else { return }
         loading?.cancel()
         phase = .loading
@@ -2484,7 +2516,29 @@ final class EditorModel {
                     defer { SharedInbox.discard(url) }
                     return try ReceivedFiles.receive(url, into: directory)
                 }.value
-                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge, recent: recent)
+                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge)
+            } catch is CancellationError {
+            } catch {
+                phase = .failed("\(error)")
+            }
+        }
+    }
+
+    /// The history of the grade whose frame is open (GradeDesk.swift), or being opened; nil for a photo.
+    private(set) var grading: String?
+
+    /// A film's frame opened for its grade: the edit is the grade's own, whichever frame it is, and the frame has no place
+    /// among the photos of Recent (the owner, 2026-12-18).
+    func grade(_ frame: GradeFrame, longEdge: Int) {
+        guard decoder != nil else { return }
+        loading?.cancel()
+        phase = .loading
+        // Known at once: until this lets go of it, the desk keeps the frame and takes no settings (`GradeDesk.close`).
+        grading = frame.history
+        Self.current = self
+        loading = Task {
+            do {
+                try await openFile(frame.picture, key: frame.history, fileName: frame.name, longEdge: longEdge, recent: false, grading: frame.history)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")
@@ -2493,7 +2547,7 @@ final class EditorModel {
     }
 
     /// Opens a file kept in the app, and continues the edit kept under `key`.
-    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true) async throws {
+    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true, grading: String? = nil) async throws {
         guard let decoder else { return }
         let toneMap = toneMapToOpen(key: key, photos: EditRecipe())
         noteFirstOpen(raw: ImageDecoder.isRAW(url))
@@ -2505,6 +2559,7 @@ final class EditorModel {
         try Task.checkCancellation()
         close()
         recentKey = recent ? key : nil
+        self.grading = grading
         show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap,
              crop: FileCrop.asked(by: url, decoded: decoded.fullSize), around: around)
         if recent { RecentStore.shared.opened(key, fileName: fileName) }
@@ -2527,6 +2582,9 @@ final class EditorModel {
     ) {
         renderer?.asShot = decoded.asShot
         renderer?.sensor = decoded.camera
+        renderer?.balance = decoded.balance
+        clippedPixels = decoded.clipped
+        pickingWhite = false
         knowsPhotosites = decoded.isRAW && decoded.camera != nil
         renderer?.isRAW = decoded.isRAW
         viewport = .fit
@@ -3328,6 +3386,7 @@ final class EditorModel {
 
     private func close() {
         saveNow()
+        grading = nil
         // The RAW decode's picture at full size, kept for this photo's loupe: some hundreds of megabytes.
         ImageDecoder.forgetRawPicture()
         serverRender = nil

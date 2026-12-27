@@ -120,7 +120,7 @@ struct ContentView: View {
                         choose: { choosing = true },
                         open: { navigation.backToCamera = false; model.openRecent($0, longEdge: longEdge, list: RecentStore.shared.entries.map(\.key)) },
                         openFile: { navigation.backToCamera = false; model.forgetList(); model.receive($0, longEdge: longEdge) },
-                        grade: { navigation.backToCamera = false; model.forgetList(); model.receive($0, longEdge: longEdge, recent: false) },
+                        grade: { navigation.backToCamera = false; model.forgetList(); model.grade($0, longEdge: longEdge) },
                         openServer: { navigation.backToCamera = false; model.forgetList(); model.openServer(key: $0, fileName: $1, longEdge: longEdge) })
                 } else {
                     editor(geometry)
@@ -359,6 +359,7 @@ struct ContentView: View {
             if editing && !clean && model.split { SplitLine(model: model) }
             if editing && !clean && model.holding { holdingLabel }
             if editing && !clean { zoomReadout }
+            if editing && !clean && model.pickingWhite { WhitePickHint(model: model) }
             // An edit needing what the phone lacks isn't shown: what is missing, and how to go on.
             if editing && !model.incomplete.isEmpty { IncompleteEdit(model: model) }
         }
@@ -379,7 +380,7 @@ struct ContentView: View {
                 Text(model.cameraFrom == .appleDefault ? "Camera (Apple's rendering)" : "Camera")
                     .font(.caption).foregroundStyle(Color.fg)
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Color.ground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .background(Color.ground, in: RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
                     .padding(8)
                     .allowsHitTesting(false)
             }
@@ -392,7 +393,7 @@ struct ContentView: View {
         Text(model.comparedName)
             .font(.caption).foregroundStyle(Color.fg)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color.ground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .background(Color.ground, in: RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .padding(.bottom, 12)
             .allowsHitTesting(false)
@@ -457,7 +458,7 @@ struct ContentView: View {
                         .foregroundStyle(Color.fg)
                         .padding(.horizontal, 10)
                         .frame(height: 26)
-                        .background(Color.ground, in: Capsule())
+                        .background(Color.ground, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                         .padding(12)
                         .allowsHitTesting(false)
@@ -542,12 +543,12 @@ struct SplitLine: View {
                 HStack(spacing: 0) {
                     Text(model.comparedName).fixedSize()
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.ground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(Color.ground, in: RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
                         .frame(width: 160, alignment: .trailing)
                         .padding(.trailing, 6)
                     Text("Edit").fixedSize()
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.ground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(Color.ground, in: RoundedRectangle(cornerRadius: Metrics.badgeRadius, style: .continuous))
                         .frame(width: 160, alignment: .leading)
                         .padding(.leading, 6)
                 }
@@ -631,7 +632,14 @@ struct ToolSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             if !side { handle }
             VStack(alignment: .leading, spacing: 4) {
-                Text(tool.group.label).font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+                HStack(spacing: 12) {
+                    Text(tool.group.label).font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+                    if AppSettings.shared.hand == .right { Spacer(minLength: 0) }
+                    if tool == .whiteBalance {
+                        // Taller than the line it is on, and taking no more of it: the tabs stay where they are.
+                        WhitePickButton(model: model).padding(.vertical, -8)
+                    }
+                }
                 if tool.group.tools.count > 1 { tabs }
             }
             .padding(.horizontal, 16)

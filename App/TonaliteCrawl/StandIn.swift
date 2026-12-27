@@ -5,6 +5,7 @@
 // library. The stress test (Stress.swift) launches the same way; the tests that walk the screens the walk doesn't reach
 // (ScreensCrawl.swift) and the regression tests (Regress.swift) use this.
 
+import AVFoundation
 import XCTest
 
 @MainActor
@@ -16,10 +17,22 @@ struct StandIn {
     static var settingsKept: String { NSTemporaryDirectory() + "tonalite-stress-settings.plist" }
 
     /// The app launched on a new library named `name`, with `arguments` after the stand-in's own; `recent` photos in
-    /// Photos' Recent, and a `panorama` after them.
+    /// Photos' Recent, and a `panorama` after them; `takes` to develop in Videos, each `longer` times
+    /// as long as the one it is a copy of (whose two seconds are developed before a test can look).
     init(_ test: XCTestCase, _ name: String, arguments: [String] = [], recent: Int = 0, timeline: Bool = true, crowded: Bool = false,
-         panorama: Bool = false) throws {
+         panorama: Bool = false, takes: [(from: URL, path: String)] = [], longer: Int = 1) throws {
         let library = try StressLibrary.make(name, timeline: timeline, recent: recent, crowded: crowded, panorama: panorama)
+        // Takes as though recorded: each a copy of `from` at its path (its run, then its own folder), the last recorded last.
+        for take in takes {
+            let folder = library.appendingPathComponent("Takes/" + take.path, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: take.from, to: folder)
+            if longer > 1 { try Self.lengthen(folder, times: longer) }
+            let now = Date()
+            for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                try FileManager.default.setAttributes([.creationDate: now, .modificationDate: now], ofItemAtPath: file.path)
+            }
+        }
         self.library = library
         let app = app
         test.addTeardownBlock { @MainActor in
@@ -30,6 +43,48 @@ struct StandIn {
         }
         app.launchArguments = ["-TonaliteLibrary", library.path, "-TonaliteSettingsKept", Self.settingsKept] + arguments
         app.launch()
+    }
+
+    /// The take in `folder` played `times` over: its mosaic's movie, nothing encoded again, and its frames' lines.
+    private static func lengthen(_ folder: URL, times: Int) throws {
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        guard let movie = files.first(where: { $0.pathExtension == "mosaic" }) else { throw CocoaError(.fileNoSuchFile) }
+        // AVFoundation knows a movie by its name.
+        let once = folder.appendingPathComponent("once.mov"), whole = folder.appendingPathComponent("whole.mov")
+        try FileManager.default.moveItem(at: movie, to: once)
+        let composition = AVMutableComposition(), done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var failure: Error?
+        nonisolated(unsafe) var length = 0.0
+        nonisolated(unsafe) let into = composition
+        Task.detached {
+            defer { done.signal() }
+            do {
+                let asset = AVURLAsset(url: once)
+                let duration = try await asset.load(.duration)
+                length = duration.seconds
+                for n in 0..<times {
+                    try await into.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: asset, at: CMTimeMultiply(duration, multiplier: Int32(n)))
+                }
+                guard let export = AVAssetExportSession(asset: into, presetName: AVAssetExportPresetPassthrough) else { throw CocoaError(.fileWriteUnknown) }
+                try await export.export(to: whole, as: .mov)
+            } catch { failure = error }
+        }
+        done.wait()
+        if let failure { throw failure }
+        try FileManager.default.removeItem(at: once)
+        try FileManager.default.moveItem(at: whole, to: movie)
+        let log = folder.appendingPathComponent("mosaic-frames.jsonl")
+        let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").compactMap {
+            try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+        let all = try (0..<times).flatMap { n in
+            try lines.map { line -> String in
+                var line = line
+                line["t"] = (line["t"] as? Double ?? 0) + Double(n) * length
+                return String(decoding: try JSONSerialization.data(withJSONObject: line), as: UTF8.self)
+            }
+        }
+        try (all.joined(separator: "\n") + "\n").write(to: log, atomically: true, encoding: .utf8)
     }
 
     /// The app launched once more to put its settings back, then stopped.

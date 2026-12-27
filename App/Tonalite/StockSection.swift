@@ -36,7 +36,7 @@ struct StockSection: View {
         .accessibilityLabel("Stock")
         .padding(.vertical, 4)
         if let named, chosen == nil {
-            Text("This edit names the stock “\(named)”, which this iPhone doesn’t have: the photo isn’t shown until its file is imported, or the edit goes on without it.")
+            Text("“\(named)” isn’t on this iPhone: import its file, or edit without it.")
                 .font(.footnote).foregroundStyle(Color.warning).fixedSize(horizontal: false, vertical: true)
         } else if let chosen {
             let sheet = chosen.sheet
@@ -51,7 +51,7 @@ struct StockSection: View {
                     .identified("stock.remove")
             }
         } else {
-            Caption(text: "A stock is read from its maker’s datasheet into a stock file and imported here; Tonalité ships none.")
+            Caption(text: "Film’s response in general. Import a stock for one film.", term: "characteristic-curve", about: "a film’s response")
         }
         Button("How to make one") { helping = true }
             .controlButton(.quiet)
