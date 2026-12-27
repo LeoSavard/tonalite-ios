@@ -48,6 +48,8 @@ public final class DevelopQueue: ObservableObject {
     public var log: (String) -> Void = { _ in }
     /// Told, on the main thread, when a develop starts and when it ends.
     public var onRunning: (Bool) -> Void = { _ in }
+    /// Told, on the main thread, each take developed, or failed, while others may follow it.
+    public var onTake: (URL) -> Void = { _ in }
 
     private let work = DispatchQueue(label: "develop.work")
     private let lock = NSLock()
@@ -363,7 +365,7 @@ public final class DevelopQueue: ObservableObject {
                 }
                 try? Json.write(stats, to: take.appendingPathComponent(MosaicDevelop.statsName))
                 if let path { editJob { $0.takes.removeAll { $0 == path }; $0.starts[path] = nil; $0.each?[path] = nil } }
-                DispatchQueue.main.async { self.asked.removeAll { $0 == take } }
+                DispatchQueue.main.async { self.asked.removeAll { $0 == take }; self.onTake(take) }
                 say(String(format: "%@ developed: %d frames in %.0f s (%.1f fps), %d in the background; memory at most %d MB, %d MB left at least, %d MB after",
                            name, stats["frames"] as? Int ?? 0, Date().timeIntervalSince(t0), stats["framesPerSecond"] as? Double ?? 0, framesInBackground,
                            peakFootprint, leastLeft, Phone.footprintMB))
@@ -398,7 +400,7 @@ public final class DevelopQueue: ObservableObject {
                 try? Json.write(["error": "\(error)", "seconds": Date().timeIntervalSince(t0), "phone": Phone.state()],
                                 to: take.appendingPathComponent("develop-failed.json"))
                 if let path { editJob { $0.takes.removeAll { $0 == path } } }
-                DispatchQueue.main.async { self.asked.removeAll { $0 == take } }
+                DispatchQueue.main.async { self.asked.removeAll { $0 == take }; self.onTake(take) }
                 ok = false
             }
         }
