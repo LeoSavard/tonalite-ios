@@ -185,6 +185,18 @@ public final class CameraModel: ObservableObject {
     @Published public var controls = CameraControls()
     /// The frame rate the camera records at.
     @Published public var fps = 30
+    /// The lens the camera was opened with.
+    @Published public var lens = CaptureCamera.main
+    /// Whether the camera may be opened again with other settings: between takes, and when it did not start, so that
+    /// a lens or a rate it refused can be changed without leaving the screen (the owner, 2026-12-27).
+    public var canOpenAgain: Bool {
+        switch state {
+        case .standby, .failed: return true
+        default: return false
+        }
+    }
+    /// Where the takes are kept: the folder this camera's is in.
+    public var takesFolder: URL? { dir?.deletingLastPathComponent() }
     /// Told when the screen changes the controls (to keep them in the settings), unless a plan runs the screen.
     public var onControls: ((CameraControls) -> Void)?
     public var onWaveforms: ((Bool) -> Void)?
@@ -225,7 +237,7 @@ public final class CameraModel: ObservableObject {
         self.lab = lab
         previewMode = settings.shownPreview
         waveformsOn = settings.waveforms
-        (controls, fps) = (settings.controls, settings.fps)
+        (controls, fps, lens) = (settings.controls, settings.fps, settings.camera)
         // Called on the main thread, as the camera's screen opens.
         MainActor.assumeIsolated { ScreenAwake.set("video camera", true) }
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -290,7 +302,12 @@ public final class CameraModel: ObservableObject {
                 lab.say("camera FAILED: \(error)")
                 // In plain words; what iOS said is in the log.
                 let why = (error as NSError).localizedDescription
-                DispatchQueue.main.async { self.state = .failed(why.contains("frames a second") ? why : "The camera didn't start. Leave it and open it again.") }
+                let lens = settings.camera
+                DispatchQueue.main.async {
+                    self.state = .failed(why.contains("frames a second") ? why
+                        : lens == .main ? "The camera didn't start. Leave it and open it again."
+                        : "The \(lens.label) camera didn't start. Choose another lens under Take, or leave and open it again.")
+                }
             }
         }
     }
@@ -527,7 +544,7 @@ public final class CameraModel: ObservableObject {
 
     /// Opens the camera again with `settings` (a new frame rate, say), between takes.
     public func restart(lab: CameraHost, settings: RecordSettings) {
-        guard state == .standby else { return }
+        guard canOpenAgain else { return }
         close { [self] in
             closing = false
             cameraLayer = nil
@@ -751,7 +768,10 @@ public struct CameraView: View {
     @State private var open: ControlPanel?
     /// The take just recorded, said for a few seconds in Standby's place, with the step that is left (the owner, 2026-12-26:
     /// "it's not obvious that the process takes two steps").
-    @State private var recorded: Int?
+    @State private var recorded: String?
+    @State private var recordedCount = 0
+    /// The phone is being turned: the layout is out of sight until the screen has its new shape (Turning.swift).
+    @State private var turning = false
     @State private var recording = false
     /// The recorder's own figures (the GPU, frames, the meter) under the controls, for tests; off for shooting.
     @AppStorage("camera.details") private var details = false
@@ -798,8 +818,13 @@ public struct CameraView: View {
                 }
                 .padding(.leading, edges.leading).padding(.trailing, edges.trailing)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                closeOrStop.padding(.leading, CameraEdges.backLeading).padding(.top, CameraEdges.backTop)
+                .opacity(turning ? 0 : 1)
+                closeOrStop.padding(.leading, CameraEdges.backLeading).padding(.top, CameraEdges.backTop).opacity(turning ? 0 : 1)
             }
+            .background(TurnWatcher { now in
+                // Gone at once, back in a fifth of a second.
+                withAnimation(now ? nil : .easeOut(duration: 0.2)) { turning = now }
+            })
             .frame(width: full.width, height: full.height)
             .ignoresSafeArea()
         }
@@ -821,11 +846,16 @@ public struct CameraView: View {
         .onChange(of: model.state) {
             if model.state == .recording { (recording, recorded) = (true, nil) }
             if script == nil, model.state == .standby, recording, recordSettings.capture == .mosaic {
-                let take = max(model.status.take, 1)
-                (recording, recorded) = (false, take)
+                // Not the take's number: it counts from one each time the camera opens, and said "Take 1" at the
+                // twentieth (the owner, 2026-12-27). How many wait in Videos instead, once they are counted.
+                recordedCount += 1
+                let (this, folder) = (recordedCount, model.takesFolder)
+                (recording, recorded) = (false, "Recorded · develop it in Videos")
                 Task {
+                    let waiting = await Task.detached { folder.map { MosaicDevelop.undeveloped(in: $0).count } ?? 0 }.value
+                    if recordedCount == this, recorded != nil, waiting > 1 { recorded = "Recorded · \(waiting) takes to develop in Videos" }
                     try? await Task.sleep(for: .seconds(7))
-                    if recorded == take { recorded = nil }
+                    if recordedCount == this { recorded = nil }
                 }
             }
             if let script, scripted != script.id, model.state == .standby {
@@ -1184,7 +1214,7 @@ public struct CameraView: View {
         switch model.state {
         case .recording: return "\(takeTime) · take \(s.take)"
         case .busy: return "…"
-        default: return recorded.map { "Take \($0) recorded · develop it in Videos" } ?? "Standby"
+        default: return recorded ?? "Standby"
         }
     }
 
@@ -1213,6 +1243,9 @@ public struct CameraView: View {
         } else {
             CameraControlPanel(model: model, panel: p, canChangeRate: script == nil, onRate: { fps in
                 settings.record.fps = fps
+                model.restart(lab: lab, settings: settings.record)
+            }, onLens: { lens in
+                settings.record.camera = lens
                 model.restart(lab: lab, settings: settings.record)
             }, close: closePanel)
         }

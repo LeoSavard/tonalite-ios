@@ -291,6 +291,16 @@ final class CameraScreensCrawl: XCTestCase {
         staysPut(app, "video mode, monitoring sideways")
         XCUIDevice.shared.orientation = .portrait
         RunLoop.current.run(until: Date().addingTimeInterval(2))
+        // Turned and back, the screen is in sight again (Capture's Turning.swift).
+        XCTAssertTrue(app.buttons["Record"].isHittable, "turned back, the record button is not to be reached")
+        // The lens is chosen on the camera's own screen, under Take; and the settings open whether or not the camera
+        // started (the owner, 2026-12-27: a lens that failed could not be changed back).
+        let take = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Take,")).firstMatch
+        take.tap()
+        XCTAssertTrue(app.buttons["main"].firstMatch.waitForExistence(timeout: 3), "Take has no lens to choose")
+        keep(app, "video mode, Take")
+        take.tap()
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.isEnabled, "the camera's settings cannot be opened")
         photo.tap()
         XCTAssertTrue(shutter.waitForExistence(timeout: 15), "photo mode did not come")
         app.buttons["photo.panorama"].tap()

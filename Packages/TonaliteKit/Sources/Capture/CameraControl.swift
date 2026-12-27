@@ -295,13 +295,13 @@ public final class CameraControl {
             cam.setExposureModeCustom(duration: duration(CMTimeGetSeconds(cam.exposureDuration), capped: true), iso: i, completionHandler: nil)
             note["exposure"] = ["shutter": "from the meter", "iso": Double(i)]
         }
-        // Either held by hand: a step five times a second, which meters the other if it is the camera's, and holds
+        // Either held by hand: a step thirty times a second, which meters the other if it is the camera's, and holds
         // what is held by hand there. On the phone (2026-12-12) a shutter and an ISO set as the session opened were
         // the camera's own a second later, the mode still custom: set once, they do not stay.
         let byHand = shutter != nil || fixedISO != nil
         if byHand, meter == nil {
             let t = DispatchSource.makeTimerSource(queue: queue)
-            t.schedule(deadline: .now() + 0.2, repeating: 0.2)
+            t.schedule(deadline: .now() + 0.2, repeating: Self.stepEvery)
             t.setEventHandler { [weak self] in self?.step() }
             t.resume()
             meter = t
@@ -339,9 +339,16 @@ public final class CameraControl {
         log("controls", note)
     }
 
-    /// One step five times a second, while the shutter or the ISO is held by hand: the one held by hand set again if
-    /// the camera has moved from it; the other, if it is the camera's, moved towards the meter's target by at most a
-    /// stop, a little short of it so that it settles rather than hunts.
+    /// The time between steps: about a frame's. Five a second, each of up to a stop, were seen as steps in the picture
+    /// as the light changed (the owner, filming outdoors, 2026-12-27).
+    private static let stepEvery = 1.0 / 30
+    /// The part of what the meter asks for that a step gives, and the most a step moves, in stops: the exposure
+    /// follows the light within a third of a second or so, three stops a second at most, no step large enough to see.
+    private static let (stepGain, stepMost) = (0.12, 0.1)
+
+    /// One step thirty times a second, while the shutter or the ISO is held by hand: the one held by hand set again
+    /// if the camera has moved from it; the other, if it is the camera's, moved a small part of the way to the meter's
+    /// target, so that it glides there rather than steps, and settles rather than hunts.
     private func step() {
         let (c, held) = lock.withLock { (controls, exposureHeld) }
         guard !held, !away else { return }
@@ -352,14 +359,15 @@ public final class CameraControl {
         var wantDuration = shutter ?? nowDuration
         var wantISO = fixedISO ?? nowISO
         let offset = Double(cam.exposureTargetOffset)
-        if offset.isFinite, abs(offset) > 0.12 {
-            let factor = pow(2, max(-1, min(1, -offset * 0.6)))
+        if offset.isFinite, abs(offset) > 0.03 {
+            let factor = pow(2, max(-Self.stepMost, min(Self.stepMost, -offset * Self.stepGain)))
             if shutter != nil, fixedISO == nil { wantISO = iso(nowISO * Float(factor)) }
             if shutter == nil, fixedISO != nil { wantDuration = duration(CMTimeGetSeconds(nowDuration) * factor, capped: true) }
         }
-        let moved = { (now: Double, want: Double) in abs(now - want) > want * 0.02 }
-        let durationOff = moved(CMTimeGetSeconds(nowDuration), CMTimeGetSeconds(wantDuration))
-        let isoOff = moved(Double(nowISO), Double(wantISO))
+        // The one held by hand is off when the camera has left it by 2 %; the metered one follows any step asked.
+        let moved = { (now: Double, want: Double, by: Double) in abs(now - want) > want * by }
+        let durationOff = moved(CMTimeGetSeconds(nowDuration), CMTimeGetSeconds(wantDuration), shutter != nil ? 0.02 : 0.001)
+        let isoOff = moved(Double(nowISO), Double(wantISO), fixedISO != nil ? 0.02 : 0.001)
         let modeOff = cam.exposureMode != .custom
         guard durationOff || isoOff || modeOff else { return }
         guard (try? cam.lockForConfiguration()) != nil else { return }
