@@ -1825,8 +1825,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             // Second trial, 2026-12-27 (`-photo.flash.cap NO` leaves the frames alone): held again, and the photo asked
             // for only once the white has stopped moving (below). Without it iOS's lights took 2.04 to 2.17 s in six
             // photos, whether the focus was held or not: their time goes by the frames.
-            if UserDefaults.standard.object(forKey: "photo.flash.cap") == nil || UserDefaults.standard.bool(forKey: "photo.flash.cap"),
-               camera.activeVideoMaxFrameDuration > cap,
+            // That trial (six photos, 11:49): the white moved again (the owner: "a little too cold"; AsShotNeutral from
+            // 0.45, 1, 0.52 to 0.59, 1, 0.39) and iOS's lights took 1.9 to 2.5 s, no shorter. So only when asked for.
+            if UserDefaults.standard.bool(forKey: "photo.flash.cap"), camera.activeVideoMaxFrameDuration > cap,
                camera.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameDuration <= cap && cap <= $0.maxFrameDuration }) {
                 if camera.activeVideoMinFrameDuration > cap { camera.activeVideoMinFrameDuration = cap }
                 camera.activeVideoMaxFrameDuration = cap
