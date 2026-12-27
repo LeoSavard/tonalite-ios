@@ -44,6 +44,15 @@ public enum FootagePath {
         dayFormatter(timeZone).string(from: date)
     }
 
+    /// The day a name begins with, `yyyyMMdd…`, as `yyyy-mm-dd`.
+    public static func day(stamp: some StringProtocol) -> String? {
+        let digits = Array(stamp.prefix(8))
+        guard digits.count == 8, digits.allSatisfy(\.isASCII), digits.allSatisfy(\.isNumber) else { return nil }
+        let s = String(digits)
+        let day = "\(s.prefix(4))-\(s.dropFirst(4).prefix(2))-\(s.suffix(2))"
+        return isDay(day) ? day : nil
+    }
+
     /// A name made acceptable: any other character becomes `-`, and a leading dot goes.
     public static func cleaned(_ s: String) -> String {
         var out = String(String.UnicodeScalarView(s.unicodeScalars.map { u in
@@ -126,13 +135,7 @@ public struct FootageTake: Codable, Equatable, Sendable {
     }
 
     /// `yyyy-mm-dd` from a mosaic named `yyyyMMdd-HHmmss.mosaic`.
-    static func day(movieName: String) -> String? {
-        let digits = Array(movieName.prefix(8))
-        guard digits.count == 8, digits.allSatisfy(\.isASCII), digits.allSatisfy(\.isNumber) else { return nil }
-        let s = String(digits)
-        let day = "\(s.prefix(4))-\(s.dropFirst(4).prefix(2))-\(s.suffix(2))"
-        return FootagePath.isDay(day) ? day : nil
-    }
+    static func day(movieName: String) -> String? { FootagePath.day(stamp: movieName) }
 }
 
 // MARK: - The requests
@@ -324,8 +327,11 @@ extension ServerClient {
         let piece = max(1 << 20, Int(standing.piece ?? 64 << 20))
         var resent = resent, restarts = 0
         while !standing.done {
-            try Task.checkCancellation()
             event(.at(offset: standing.offset))
+            // After `event`, which may be what cancels it: on Linux a request made from a cancelled task still goes out,
+            // and cancelling it as it is answered can crash Foundation there (`TaskRegistry`, "a behaviour for a task
+            // that in not in the registry": ten runs of the Linux tests, 23 to 27 December 2026).
+            try Task.checkCancellation()
             let data = try Self.read(url, at: standing.offset, count: piece)
             guard !data.isEmpty else { throw ServerError.refused(status: 0, message: "\(name) is shorter than when it was queued.") }
             do {

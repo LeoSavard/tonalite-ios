@@ -104,6 +104,12 @@ final class ImportedFootage {
         return FootagePath.day(of: v?.creationDate ?? v?.contentModificationDate ?? Date())
     }
 
+    /// The day the server files it by; nil where its file isn't here.
+    static func day(key: String) async -> String? {
+        guard let url = file(key) else { return nil }
+        return key.hasPrefix(VideoLibrary.picturesFolder + "/") ? pictureDay(of: url) : await day(of: url)
+    }
+
     // MARK: Sending
 
     /// Queues the videos at `keys` and sends what waits: at once when the person asked (on any network, as Takes'
@@ -114,15 +120,15 @@ final class ImportedFootage {
             return
         }
         for key in keys where Self.isImported(key) {
-            guard let url = Self.file(key), await queue.entry(key) == nil else { continue }
+            guard Self.file(key) != nil, await queue.entry(key) == nil, let day = await Self.day(key: key) else { continue }
             // A picture goes as an imported video does (the owner, 2026-12-16), under its own name.
             if key.hasPrefix(VideoLibrary.picturesFolder + "/") {
                 let stem = (key as NSString).lastPathComponent
                 let contentKey = (stem as NSString).deletingPathExtension
                 let name = VideoLibrary.shared.pictureNames[contentKey].map { $0 + "." + (stem as NSString).pathExtension } ?? stem
-                await queue.add(key: key, day: Self.pictureDay(of: url), name: name)
+                await queue.add(key: key, day: day, name: name)
             } else {
-                await queue.add(key: key, day: await Self.day(of: url))
+                await queue.add(key: key, day: day)
             }
         }
         await readMarks()

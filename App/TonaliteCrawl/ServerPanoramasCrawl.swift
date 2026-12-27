@@ -33,6 +33,7 @@ final class ServerPanoramasCrawl: XCTestCase {
         let server = StandInServer()
         server.panoramas = true
         server.finishedPanoramas = false
+        server.footageFolder = "Videos"
         // Long enough to see the merge under way before it is filed.
         server.mergeSeconds = 10
         let base = try server.start()
@@ -48,6 +49,9 @@ final class ServerPanoramasCrawl: XCTestCase {
         try need(send.waitForExistence(timeout: 20), "the panorama in this phone's Shots isn't listed under On this phone")
         XCTAssertTrue(s.app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 frames'")).firstMatch.exists,
                       "the panorama's two frames aren't counted")
+        // Where it would go, by the day in its name (the server's S-72).
+        let goes = s.element("storage.photos")
+        XCTAssertTrue(goes.waitForExistence(timeout: 10) && goes.label.contains("Editing › 2026/2026-12-20/"), "the page doesn't say where a panorama goes")
         XCTAssertTrue(s.element("panorama.\(id).merge").exists, "a panorama not merged here isn't offered to be")
         s.keep(self, "Panoramas: one on this phone")
         send.tap()
