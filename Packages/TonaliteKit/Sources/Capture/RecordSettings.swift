@@ -93,6 +93,20 @@ public enum CaptureCamera: String, CaseIterable, Codable, Identifiable, Sendable
         case .ultraWide: return "ultra-wide"
         }
     }
+
+    /// In a few letters, beside the rate on the camera's Take button.
+    public var short: String {
+        switch self {
+        case .main: return "main"
+        case .telephoto: return "tele"
+        case .ultraWide: return "ultra"
+        }
+    }
+
+    /// As the camera screen lists them: the main one first, the lenses this phone has.
+    public static var shown: [CaptureCamera] {
+        allCases.filter { $0 == .main || AVCaptureDevice.default($0.deviceType, for: .video, position: .back) != nil }
+    }
 }
 
 /// Depth recorded beside a take (NLECapture's Depth.swift).
