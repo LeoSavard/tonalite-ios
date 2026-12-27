@@ -66,9 +66,11 @@ public struct LinearPicture: Sendable, Equatable {
         return reduced(to: tw, th, storage)
     }
 
-    /// The size `reduced` gives a picture of `width` × `height`.
+    /// The size `reduced` gives a picture of `width` × `height`: the server's `downsample`, in double precision as
+    /// there (`long_edge as f64 / sw.max(sh) as f64`, `.min(1.0)`; `(sw as f64 * scale).round() as u32`, `.max(1)`;
+    /// Rust's `round` is half away from zero, as `rounded()` is).
     public static func reducedSize(width: Int, height: Int, longEdge: Int) -> (width: Int, height: Int) {
-        let scale = min(Double(longEdge) / Double(max(width, height)), 1)
+        let scale = min(Double(longEdge) / Double(max(width, height)), 1.0)
         return (max(Int((Double(width) * scale).rounded()), 1), max(Int((Double(height) * scale).rounded()), 1))
     }
 
@@ -146,28 +148,40 @@ public struct LinearPicture: Sendable, Equatable {
         return LinearPicture(width: nw, height: nh, data: out)
     }
 
-    /// `ingest/resample.wgsl`: a bilinear read at each output pixel's centre, the edge clamped (WebGPU's sampling
-    /// rule). A GPU weights the four texels in fixed point: in steps of 1/256 on the Mac that makes the reference
-    /// vectors (measured 2026-12-20 through wgpu on an Intel MacBook Pro, AMD Radeon Pro 5500M: with the weights
-    /// rounded so, 4,316 of a proxy's 4,320 values are the GPU's to the bit; exact weights, 3,125), which is the least
-    /// Vulkan and Metal promise and what most GPUs do.
+    /// `ingest/resample.wgsl` (tonality-editor, branch `resample-explicit`, INGEST_GENERATION 9; its docs/PEER.md,
+    /// S-71): a bilinear read at each output pixel's centre, the edge clamped, written out in plain arithmetic as the
+    /// shader now is, so that every GPU and this CPU compute the same values (read through a hardware sampler, whose
+    /// weights are fixed point of the vendor's choosing, the same proxy came out different on each GPU). Output pixel
+    /// `i` of `out` is centred at source position ((2i + 1)·in − out) / (2·out) in each direction: the texel at its
+    /// floor and the next, each clamped into the picture, blended by the fraction as `a + (b − a)·t`, single
+    /// precision throughout; the floor and the fraction are found in integers, never from a float. The same expression
+    /// in the same order as the shader and the server's twin on the CPU, `RgbaF32::resampled` (crates/engine/src/lib.rs).
+    /// Never enlarges, as the server's asserts: `in ≥ out`, so `num` is never negative (were it, Swift's `/` truncates
+    /// toward zero as WGSL's signed division does). The half-float store that follows is the caller's (`stored`).
     func resampled(width tw: Int, height th: Int) -> LinearPicture {
-        @inline(__always) func q(_ w: Float) -> Float { (w * 256).rounded() / 256 }
+        precondition(tw > 0 && th > 0 && tw <= width && th <= height, "the resample never enlarges")
+        // Each output coordinate's two source texels and its fraction, once per column and once per row.
+        func places(_ out: Int, _ size: Int) -> [(Int, Int, Float)] {
+            let twoOut = 2 * out
+            return (0..<out).map { i in
+                let num = (2 * i + 1) * size - out
+                let base = num / twoOut
+                let t = Float(num - base * twoOut) / Float(twoOut)
+                return (min(max(base, 0), size - 1), min(max(base + 1, 0), size - 1), t)
+            }
+        }
+        let xs = places(tw, width), ys = places(th, height)
         var out = [Float](repeating: 0, count: tw * th * 4)
         data.withUnsafeBufferPointer { src in
             out.withUnsafeMutableBufferPointer { dst in
-                for y in 0..<th {
-                    let v = (Float(y) + 0.5) / Float(th) * Float(height) - 0.5
-                    let fy = v.rounded(.down), wy = q(v - fy)
-                    let y0 = min(max(Int(fy), 0), height - 1), y1 = min(max(Int(fy) + 1, 0), height - 1)
-                    for x in 0..<tw {
-                        let u = (Float(x) + 0.5) / Float(tw) * Float(width) - 0.5
-                        let fx = u.rounded(.down), wx = q(u - fx)
-                        let x0 = min(max(Int(fx), 0), width - 1), x1 = min(max(Int(fx) + 1, 0), width - 1)
+                for (y, (y0, y1, ty)) in ys.enumerated() {
+                    for (x, (x0, x1, tx)) in xs.enumerated() {
                         for c in 0..<4 {
-                            let top = src[(y0 * width + x0) * 4 + c] * (1 - wx) + src[(y0 * width + x1) * 4 + c] * wx
-                            let bottom = src[(y1 * width + x0) * 4 + c] * (1 - wx) + src[(y1 * width + x1) * 4 + c] * wx
-                            dst[(y * tw + x) * 4 + c] = top * (1 - wy) + bottom * wy
+                            let c00 = src[(y0 * width + x0) * 4 + c], c10 = src[(y0 * width + x1) * 4 + c]
+                            let c01 = src[(y1 * width + x0) * 4 + c], c11 = src[(y1 * width + x1) * 4 + c]
+                            let top = c00 + (c10 - c00) * tx
+                            let bottom = c01 + (c11 - c01) * tx
+                            dst[(y * tw + x) * 4 + c] = top + (bottom - top) * ty
                         }
                     }
                 }
@@ -219,13 +233,24 @@ public enum Half {
     /// How a GPU turns a value into the half float its texture holds. WebGPU and Metal leave the choice to the
     /// GPU: the reference vectors' Mac cuts the value off toward zero (measured 2026-12-20 on an Intel MacBook Pro,
     /// AMD Radeon Pro 5500M, through wgpu and through Metal: every value of the server's ingest came out at or one
-    /// step under the nearest), others round to the nearest. One step is 1/1024 of the value at most. What the
-    /// phone's GPU and the server's own do is not measured yet (docs/TESTING.md, "The RAW decode").
+    /// step under the nearest), and so do the server's own NVIDIA under Vulkan and its software renderer (the
+    /// server's PEER.md, S-38, 2026-12-22); others may round to the nearest. One step is 1/1024 of the value at
+    /// most. A reference vector made since 2026-12-26 says which its GPU did (`halfRounding`, measured by
+    /// dev/reference's probe; docs/TESTING.md, "The RAW decode"); the phone's own GPU is not measured yet.
     public enum Storage: Sendable {
         case nearest
         case towardZero
-        /// What the Mac that makes the reference vectors does.
+        /// What the Mac that makes the reference vectors does, and what a vector that doesn't say is taken as.
         public static let reference = Storage.towardZero
+
+        /// A vector's `halfRounding`: "towardZero" or "nearest"; anything else is nil.
+        public static func named(_ name: String) -> Storage? {
+            switch name {
+            case "towardZero": return .towardZero
+            case "nearest": return .nearest
+            default: return nil
+            }
+        }
     }
 
     /// The half float's bits for `value`: the nearest (ties to even; beyond its range, infinity), or the next toward

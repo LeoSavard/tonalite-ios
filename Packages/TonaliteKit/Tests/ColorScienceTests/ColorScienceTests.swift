@@ -19,6 +19,19 @@ struct ColorSpaceTests {
         ], within: 1e-6))
     }
 
+    /// The server types XYZ → Rec. 2020 as ten-digit constants (tonality-editor, crates/color/src/mat.rs,
+    /// `XYZ_TO_REC2020`); the phone derives it from the primaries (`fromXYZ`). The two are one matrix: the derived one
+    /// is within half a unit of the last digit of every constant, so anything typed from the server's digits and
+    /// anything derived here agree, and `RawDeveloper` reads the derived one (its HLG output's matrix).
+    @Test("XYZ to Rec. 2020, derived, is the server's XYZ_TO_REC2020 to its ten digits")
+    func xyzToRec2020IsTheServers() {
+        #expect(close(RGBColorSpace.rec2020.fromXYZ, [
+            SIMD3(1.716651188, -0.3556707838, -0.2533662814),
+            SIMD3(-0.6666843518, 1.6164812366, 0.0157685458),
+            SIMD3(0.0176398574, -0.0427706133, 0.9421031212),
+        ], within: 1e-9))
+    }
+
     @Test("sRGB to XYZ matches IEC 61966-2-1's matrix")
     func sRGB() {
         #expect(close(RGBColorSpace.sRGB.toXYZ, [
@@ -144,6 +157,26 @@ struct TransferFunctionTests {
     func published() {
         #expect(abs(SRGB.decode(0.5) - 0.214041) < 1e-6)
         #expect(SRGB.decode(1) == 1)
+    }
+
+    @Test("the clamped pair is the plain pair on 0…1 and holds the ends outside it, as the server's WGSL does", arguments: [
+        0.0, 0.0031308, 0.002, 0.04045, 0.05, 0.18, 0.5, 1.0,
+    ])
+    func clampedInRange(v: Double) {
+        #expect(SRGB.encodeClamped(v) == SRGB.encode(v))
+        #expect(SRGB.decodeClamped(v) == SRGB.decode(v))
+    }
+
+    @Test("the clamped pair outside 0…1")
+    func clampedOutside() {
+        // White encodes as 1.055 × 1 − 0.055, the server's formula, which in double precision is 1 − 2⁻⁵³.
+        #expect(abs(SRGB.encodeClamped(1.5) - 1) < 1e-15 && SRGB.decodeClamped(1.5) == 1)
+        #expect(SRGB.encodeClamped(-0.2) == 0 && SRGB.decodeClamped(-0.2) == 0)
+        #expect(abs(SRGB.encodeClamped(.infinity) - 1) < 1e-15 && SRGB.encodeClamped(-.infinity) == 0)
+        // The plain pair, as dcp.rs: mirrored, unbounded.
+        #expect(SRGB.encode(-0.2) == -SRGB.encode(0.2) && SRGB.encode(1.5) > 1)
+        let three = SRGB.encodeClamped(SIMD3(-1, 0.5, 2))
+        #expect(three.x == 0 && three.y == SRGB.encode(0.5) && abs(three.z - 1) < 1e-15)
     }
 
     @Test("8-bit quantisation rounds to the nearest of 256 levels and clamps")
