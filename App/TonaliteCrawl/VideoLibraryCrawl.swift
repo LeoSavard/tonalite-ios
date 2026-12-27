@@ -12,11 +12,11 @@ final class VideoLibraryCrawl: XCTestCase {
     private static let runs = ["run-20261220-101500-camera/take-01", "run-20261221-181000-camera/take-02"]
 
     @MainActor
-    private func open(_ name: String) throws -> StandIn {
+    private func open(_ name: String, longer: Int = 1) throws -> StandIn {
         guard let take = ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"], !take.isEmpty else {
             throw XCTSkip("no stand-in take (dev/crawl makes one: TONALITE_STAND_IN_TAKE)")
         }
-        let s = try StandIn(self, name, takes: Self.runs.map { (URL(fileURLWithPath: take), $0) })
+        let s = try StandIn(self, name, takes: Self.runs.map { (URL(fileURLWithPath: take), $0) }, longer: longer)
         XCTAssertTrue(s.openVideos(), "Videos didn't open")
         return s
     }
@@ -44,7 +44,7 @@ final class VideoLibraryCrawl: XCTestCase {
 
     @MainActor
     func testTakesAreInTheLibraryAndDevelopedThere() throws {
-        let s = try open("video-library")
+        let s = try open("video-library", longer: 12)
         let app = s.app
         // Recent first: the takes, the videos and the timeline together.
         // The stand-in timeline is saved again as the library opens (its picture is given its key), so it is as recent.
@@ -69,8 +69,17 @@ final class VideoLibraryCrawl: XCTestCase {
         develop.element(boundBy: 0).tap()
         XCTAssertTrue(s.element("videos.develop.pause").waitForExistence(timeout: 10), "the take isn't being developed on its tile")
         develop.matching(identifier: "videos.develop").firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Waiting"].firstMatch.waitForExistence(timeout: 5) || tiles(s, "videos.take.").count < 2, "the second take doesn't wait its turn")
+        XCTAssertTrue(app.staticTexts["Waiting"].firstMatch.waitForExistence(timeout: 5), "the second take doesn't wait its turn")
         s.keep(self, "One developed, one waiting")
+        // Paused, neither goes on, and each can be developed again: the first from where it was.
+        s.element("videos.develop.pause").tap()
+        XCTAssertTrue(s.element("videos.develop.pause").waitForNonExistence(timeout: 20), "Pause didn't stop the develop")
+        s.pause(2)
+        XCTAssertEqual(develop.matching(identifier: "videos.develop").count, 2, "Develop isn't back on both tiles after a pause")
+        s.keep(self, "Paused")
+        develop.matching(identifier: "videos.develop").element(boundBy: 0).tap()
+        XCTAssertTrue(s.element("videos.develop.pause").waitForExistence(timeout: 10), "the take doesn't go on after a pause")
+        develop.matching(identifier: "videos.develop").firstMatch.tap()
         let end = Date().addingTimeInterval(300)
         while tiles(s, "videos.take.").count > 0, Date() < end { s.pause(2) }
         XCTAssertEqual(tiles(s, "videos.take.").count, 0, "the takes weren't both developed in five minutes")

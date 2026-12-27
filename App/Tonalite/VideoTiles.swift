@@ -548,12 +548,13 @@ private struct TakeTile: View {
                     .identified("videos.develop.pause")
             } else if waits {
                 ProgressView(value: 0).tint(Color.fg)
-                Text("Waiting").font(.caption).foregroundStyle(Color.fg2)
+                // As tall as the tile beside it, with its button.
+                Text("Waiting").font(.caption).foregroundStyle(Color.fg2).frame(minHeight: Metrics.control)
             } else if let job = jobs.job(for: .develop(take: take.id)), job.isActive {
                 ProgressView(value: job.done).tint(Color.fg)
                 Text("On your server").font(.caption).foregroundStyle(Color.fg2)
             } else if take.toDevelop || model.serverCanDevelop(take) {
-                Text(take.developFailed == nil ? "Not developed yet" : "The last develop failed").font(.caption).foregroundStyle(Color.warning)
+                Text(take.developFailed == nil ? "To develop" : "The last develop failed").font(.caption).foregroundStyle(Color.warning)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button("Develop") { askingWhere = model.developWhereChosen(take) }
