@@ -1984,7 +1984,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         // Which exposure is whose: the camera's before the change of format, in the photo format as the photo was asked
         // for, and as iOS left it once the photo was in hand (the file says its own).
         said.append("the camera's exposure and white: \(f.exposedBefore) before, \(exposedAsked) as the photo was asked for, \(exposedAfter) after it"
-                    + (f.capped ? "; frames held to 1/30 s" : "; frames not held to 1/30 s"))
+                    + (f.capped ? "; frames held to 1/30 s" : "; frames not held to 1/30 s")
+                    + (f.lightOn ? "; the preview light was on" : "; the preview light was off"))
         // Where the time went (the owner, 2026-12-26: "reduce the time taken for each step").
         var steps = String(format: "the flash's steps: the camera in its photo format after %.0f ms, metering %.0f ms%@",
                            (f.swapped - f.began) * 1000, (metered - f.swapped) * 1000, settled ? "" : " (still adjusting)")
@@ -2147,7 +2148,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             + (f.camera.isAdjustingExposure ? " (still adjusting)" : " (steady)") + String(format: ", the format's ISO to %.0f", f.camera.activeFormat.maxISO)
         let taken = Result { try f.flash.take(angle: rotation?.videoRotationAngleForHorizonLevelCapture ?? 90) }
         let photographed = clock()
-        said.append("the camera's exposure and white: \(exposedAsked) as the photo was asked for, \(Self.exposure(f.camera)) after it")
+        said.append("the camera's exposure and white: \(exposedAsked) as the photo was asked for, \(Self.exposure(f.camera)) after it"
+                    + (lightOn ? "; the preview light was on" : "; the preview light was off"))
         var steps = String(format: "the flash's steps, fast flash: the camera in its photo format since %.1f s", asked - f.swapped)
         if case .success(let t) = taken {
             if let b = t.began, let e = t.exposed {
