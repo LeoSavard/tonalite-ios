@@ -249,6 +249,12 @@ from the camera, is the camera (`HomeNavigation.backToCamera`). The info glyph s
 iOS says as the camera opens is in the app's log and in `shot.json`. `CameraScreensCrawl` holds it to this; `-TonaliteVideoScreen` shows
 the video camera's real screen in the simulator, with no camera behind it.
 
+**Monitoring**, in video (the owner, 2026-12-26: "the ui swaps sides in monitoring, and the view also becomes smaller. I would like
+the ui to stay put, but hide the menu options and replace them with a waveform, the audio meter stays where it was as well"). The
+settings' grid keeps its place in the layout, unseen, and a waveform and what the camera reads (the rate, the shutter, the ISO, the
+white) are drawn in its very frame: the picture, the level, the record button and the rest cannot move. It has a waveform whatever
+Tools says, and a tap on it opens Tools. Until then it was a layout of its own, the picture smaller and the buttons across from it.
+
 **The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
 top, near at the foot with the nearest the lens goes. It leaves after 4 s; moved, the focus is by hand until Auto or another tap.
 In video another tap only moves where the camera exposes, as before, while the focus is by hand.

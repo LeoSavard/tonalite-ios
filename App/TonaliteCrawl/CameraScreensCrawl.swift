@@ -283,18 +283,12 @@ final class CameraScreensCrawl: XCTestCase {
         for id in ["camera.light", "camera.monitor", "camera.mode.photo"] {
             XCTAssertEqual(app.buttons[id].frame.midY, record.midY, accuracy: 1, "\(id) is not level with the record button")
         }
-        app.buttons["camera.monitor"].tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        keep(app, "video mode, monitoring")
-        app.buttons["camera.monitor"].tap()
+        staysPut(app, "video mode, monitoring")
         XCUIDevice.shared.orientation = .landscapeLeft
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         XCTAssertGreaterThan(app.buttons["Record"].frame.maxX, app.frame.width - 60, "an empty strip at the right")
         keep(app, "video mode, sideways")
-        app.buttons["camera.monitor"].tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        keep(app, "video mode, monitoring sideways")
-        app.buttons["camera.monitor"].tap()
+        staysPut(app, "video mode, monitoring sideways")
         XCUIDevice.shared.orientation = .portrait
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         photo.tap()
@@ -303,6 +297,30 @@ final class CameraScreensCrawl: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         keep(app, "a panorama")
         app.buttons["photo.panorama"].tap()
+    }
+
+    /// Monitoring on, then off: the settings' grid goes and a waveform is in its place, and nothing else moves by a point (the
+    /// owner, 2026-12-26: "the ui swaps sides in monitoring, and the view also becomes smaller. I would like the ui to stay
+    /// put").
+    @MainActor private func staysPut(_ app: XCUIApplication, _ name: String) {
+        let grid = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shutter,'")).firstMatch
+        let wave = app.descendants(matching: .any)["camera.monitor.waveform"].firstMatch
+        let still = [app.descendants(matching: .any)["camera.picture"].firstMatch, app.buttons["Record"], app.buttons["camera.light"],
+                     app.buttons["camera.monitor"], app.buttons["camera.mode.photo"], app.buttons["camera.close"]]
+        XCTAssertTrue(grid.exists, "\(name): no settings to begin with")
+        let first = grid.frame
+        let before = still.map(\.frame)
+        app.buttons["camera.monitor"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(app, name)
+        XCTAssertEqual(still.map(\.frame), before, "\(name): something moved")
+        XCTAssertFalse(grid.exists, "\(name): the settings are still there")
+        XCTAssertTrue(wave.exists, "\(name): no waveform")
+        XCTAssertEqual(wave.frame.minX, first.minX, accuracy: 1, "\(name): the waveform is not where the settings were: \(wave.frame)")
+        XCTAssertEqual(wave.frame.minY, first.minY, accuracy: 1, "\(name): the waveform is not where the settings were: \(wave.frame)")
+        app.buttons["camera.monitor"].tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(grid.exists && !wave.exists, "\(name): the settings did not come back")
     }
 
     @MainActor private func gone(_ e: XCUIElement) -> Bool {
