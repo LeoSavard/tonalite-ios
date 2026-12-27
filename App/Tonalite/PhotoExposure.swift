@@ -16,6 +16,12 @@ import SwiftUI
 enum HandExposure {
     static let shutters: [Double] = [1.0 / 1000, 1.0 / 500, 1.0 / 250, 1.0 / 125, 1.0 / 60, 1.0 / 30, 1.0 / 15, 1.0 / 8,
                                      1.0 / 4, 1.0 / 2, 1, 2, 4, 8, 15, 30]
+    /// Those a mode can take: past `longestFrame` a shutter is a long exposure, frames added up, which only a single photo
+    /// with one lens takes. Elsewhere they are not there (the owner, 2026-12-26: "I would prefer that the options that are
+    /// unavailable are just not shown").
+    static func shutters(longestFrame: Double, long: Bool) -> [Double] {
+        shutters.filter { long || $0 <= longestFrame * 1.01 }
+    }
     static let isos: [Float] = [25, 50, 100, 200, 400, 800, 1600, 3200, 6400, 12800]
 
     static func label(seconds s: Double) -> String {
@@ -34,6 +40,8 @@ struct ExposureControls: View {
     var series: Binding<Shot.Series?>?
     /// The longest one frame may be: longer shutters are long exposures (marked so).
     let longestFrame: Double
+    /// Whether what is taken may be a long exposure at all: the longer shutters are offered only then.
+    let takesLong: Bool
     let isoRange: ClosedRange<Float>
     /// The menu open, the screen's: a tap outside closes it.
     @Binding var open: Menu?
@@ -79,7 +87,7 @@ struct ExposureControls: View {
     @ViewBuilder private var menu: some View {
             switch open {
             case .shutter:
-                values(HandExposure.shutters, chosen: seconds, label: { s in
+                values(HandExposure.shutters(longestFrame: longestFrame, long: takesLong), chosen: seconds, label: { s in
                     HandExposure.label(seconds: s) + (s > longestFrame * 1.01 ? " ⧗" : "")
                 }, id: { "photo.shutterSpeed." + HandExposure.label(seconds: $0) }, auto: ("photo.shutterSpeed.auto", { seconds = nil; open = nil })) { s in
                     seconds = s

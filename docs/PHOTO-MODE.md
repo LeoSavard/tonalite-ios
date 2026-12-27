@@ -280,9 +280,11 @@ each is. The lit one tapped again is a single photo as before. Lit, the chip rea
 - Depth goes with a series (the owner, 2026-12-24; it put the series out before), and stays as it was when one is lit:
   "The depth of a series" below.
 - Not with a panorama: the chip is away then, and back as it was after.
-- Not with a long exposure (a shutter marked ⧗), which is neither: of the two, the one chosen last stands. HDR or
-  Burst lit over a long shutter puts the shutter back to auto; a long shutter chosen puts the chip back to Single.
-  An exposure by hand of one frame is kept: the bracket is taken about it, the burst at it.
+- Not with a long exposure (a shutter marked ⧗), which is neither. The shutters longer than a frame are offered to a
+  single photo with one lens alone: with HDR, Burst, a panorama or Three cameras they are not in the row (the owner,
+  2026-12-26: "it brings me back to the single shot mode. I would prefer that the options that are unavailable are just
+  not shown"; one chosen put the chip back to Single until then). Any of those lit over a long shutter puts the shutter
+  back to auto. An exposure by hand of one frame is kept: the bracket is taken about it, the burst at it.
 - Two chips, HDR and Burst, were tried first: beside Shutter and ISO they need 401 points of the 370 an iPhone 17 Pro
   has, and on a row of their own, with a line under the picture saying what the lit one is, the picture lost a ninth
   of its width and the crawl's audit found text clipped.
