@@ -727,14 +727,18 @@ struct PhotoModeView: View {
 
     /// A shutter longer than one frame may be: a long exposure, which is neither a bracket nor a burst.
     private var long: Bool { seconds.map { $0 > model.longestFrame * 1.01 } == true }
+    /// Only a single photo with one lens may be one; a bracket, a burst, a panorama and Three cameras are not offered the
+    /// shutters (the owner, 2026-12-26: one chosen in Burst put the camera back to a single photo).
+    private var takesLong: Bool { !panoramaOn && series == nil && !threeCameras }
+    /// Known once the camera is open: until then `longestFrame` is a guess, and a shutter kept from before may look long.
+    private var longRefused: Bool { model.state != .starting && long && !takesLong }
 
     /// What the shutter takes in a photo's place: a bracket (HDR lit) or a burst. Not with a panorama: the choice is
     /// kept meanwhile, and is as it was after.
     private var series: Shot.Series? { panoramaOn ? nil : Shot.Series(rawValue: seriesChoice) }
 
-    /// The choice as the exposure row sets it. A long exposure is neither: of the two, the one chosen last stands,
-    /// so lighting a series puts a long shutter back to the camera's own (and a long shutter chosen puts the series
-    /// out: `body`'s `onChange(of: long)`).
+    /// The choice as the exposure row sets it. Lit over a long shutter, the series puts it back to the camera's own, as any
+    /// mode that takes none does (`body`'s `onChange(of: longRefused)`).
     private var seriesChosen: Binding<Shot.Series?> {
         Binding(get: { Shot.Series(rawValue: seriesChoice) }, set: { new in
             if new != nil, long { session.seconds = nil }
@@ -828,7 +832,9 @@ struct PhotoModeView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { turns += 1 }
         }
-        .onChange(of: long) { if long { seriesChoice = "" } }
+        // A long shutter kept from a single photo, or longer than this lens's frames may be: the mode stays, and the shutter is
+        // the camera's own again.
+        .onChange(of: longRefused, initial: true) { _, on in if on { session.seconds = nil } }
         // Auto: the model says when a direction is due (`due` goes up); the screen does not follow the phone's motion.
         .onChange(of: model.panorama.due) {
             if panoramaOn, auto, model.state == .ready, model.panorama.shouldTakeByItself {
@@ -895,7 +901,7 @@ struct PhotoModeView: View {
     }
 
     private func exposure(_ part: ExposureControls.Part) -> some View {
-        ExposureControls(seconds: $session.seconds, iso: $session.iso, series: threeCameras ? nil : seriesChosen, longestFrame: model.longestFrame,
+        ExposureControls(seconds: $session.seconds, iso: $session.iso, series: threeCameras ? nil : seriesChosen, longestFrame: model.longestFrame, takesLong: takesLong,
                          isoRange: model.isoRange, open: $exposureMenu, scope: $session.scope, part: part)
             .disabled(model.state == .exposing || model.state == .taking)
     }
@@ -943,7 +949,7 @@ struct PhotoModeView: View {
     @ViewBuilder private var overTop: some View {
         VStack(alignment: .leading, spacing: 8) {
             if exposureMenu != nil {
-                ExposureControls(seconds: $session.seconds, iso: $session.iso, series: threeCameras ? nil : seriesChosen, longestFrame: model.longestFrame,
+                ExposureControls(seconds: $session.seconds, iso: $session.iso, series: threeCameras ? nil : seriesChosen, longestFrame: model.longestFrame, takesLong: takesLong,
                                  isoRange: model.isoRange, open: $exposureMenu, scope: $session.scope, part: .menu)
                     .padding(10)
                     .background(Color.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
@@ -1303,7 +1309,7 @@ struct PhotoModeView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .identified("panorama.varies")
             }
-            ExposureControls(seconds: $session.seconds, iso: $session.iso, series: nil, longestFrame: model.longestFrame, isoRange: model.isoRange,
+            ExposureControls(seconds: $session.seconds, iso: $session.iso, series: nil, longestFrame: model.longestFrame, takesLong: takesLong, isoRange: model.isoRange,
                              open: $exposureMenu, scope: $session.scope)
                 .disabled(model.state == .exposing || model.state == .taking)
             if let plan = panoramaPlan {

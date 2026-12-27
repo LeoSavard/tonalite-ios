@@ -442,8 +442,8 @@ final class Crawler {
         seriesBesideALongExposure()
     }
 
-    /// A long exposure is neither a bracket nor a burst: of the two, the one chosen last stands. HDR lit and then a
-    /// shutter of 30 s is a single photo exposed long; Burst lit over that shutter is a burst at the camera's own.
+    /// A long exposure is neither a bracket nor a burst: HDR is not offered a shutter of 30 s, a single photo is; Burst lit
+    /// over that shutter is a burst at the camera's own.
     func seriesBesideALongExposure() {
         let at = "Camera, a series and a long exposure"
         step(at) {
@@ -457,11 +457,20 @@ final class Crawler {
                 singleAgain(at)
                 tapIfThere(app.buttons["camera.close"])
             }
-            // HDR lit, then a shutter of 30 s (the row's last value, whole once the row is at its end): a single
-            // photo, exposed long.
+            // HDR lit: the shutters it can't take are not there, and one it can leaves it lit (the owner, 2026-12-26: "it brings
+            // me back to the single shot mode").
             guard tap("photo.series", at: at), tap("photo.hdr", at: at), waitUntil(3, { chip.isSelected && !app.buttons["photo.hdr"].exists }),
                   tap("photo.shutterSpeed", at: at) else { return }
             let long = app.buttons["photo.shutterSpeed.30 s"]
+            guard app.buttons["photo.shutterSpeed.1/250"].waitForExistence(timeout: 3) else { return problem(at, "missing", "the Shutter menu has no 1/250") }
+            if long.exists { problem(at, "long", "HDR lit, the Shutter menu offers 30 s") }
+            tap("photo.shutterSpeed.1/250", at: at)
+            if !waitUntil(3, { chip.label == "Mode HDR" && shutter.label == "Shutter 1/250" }) {
+                problem(at, "shutter", "HDR lit, then a shutter of 1/250: the chip is “\(chip.label)”, beside “\(shutter.label)”")
+            }
+            // A single photo again, and a shutter of 30 s (the row's last value, whole once the row is at its end): exposed long.
+            guard tap("photo.series", at: at), tap("photo.single", at: at), waitUntil(3, { !app.buttons["photo.single"].exists }),
+                  tap("photo.shutterSpeed", at: at) else { return }
             guard long.waitForExistence(timeout: 3) else { return problem(at, "missing", "the Shutter menu has no 30 s") }
             let row = app.scrollViews.containing(.button, identifier: "photo.shutterSpeed.30 s").firstMatch
             // Its middle well within the row: of a value half out of it, a sliver is hittable and the tap lands
@@ -476,7 +485,7 @@ final class Crawler {
             guard within() else { return problem(at, "missing", "the Shutter menu's 30 s cannot be reached: at \(long.frame) in \(row.frame)") }
             press(long)
             if !waitUntil(3, { !chip.isSelected && chip.label == "Mode Single" && shutter.label == "Shutter 30 s" }) {
-                problem(at, "long", "HDR lit, then a shutter of 30 s: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit"), beside “\(shutter.label)”")
+                problem(at, "long", "a single photo, then a shutter of 30 s: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit"), beside “\(shutter.label)”")
             }
             // Burst lit over the long shutter: the shutter is the camera's own again.
             guard tap("photo.series", at: at), tap("photo.burst", at: at) else { return }
