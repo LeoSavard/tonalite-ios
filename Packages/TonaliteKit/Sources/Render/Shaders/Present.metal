@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Shows a linear Rec. 2020 image on the screen: scaled to fit, through the crop's map (Tonalité's view.wgsl: one
-// projective map from the output, 0…1, to the developed picture's uv; the identity without a crop), multiplied by a
-// gain, converted to the display's linear space. Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
+// Shows a picture on the screen: scaled to fit, through the crop's map (Tonalité's view.wgsl: one projective map
+// from the output, 0…1, to the developed picture's uv; the identity without a crop), multiplied by a gain, through
+// `toDisplay`: the identity for the develop's output, which is in the screen's linear space already (the develop ends
+// there), Rec. 2020 → the screen's for an undeveloped picture, the camera's rendering (PresentKernel's
+// `PresentSource`). Values above 1 stay above 1: on an HDR screen (extended dynamic range) they are brighter than SDR
 // white, up to the screen's headroom. With clipping shown (Tonalité's view.wgsl), a pixel at the screen's white is
 // red and one at black blue. Only the columns in `span` are written: the split draws the compared version left of its
 // line and the edit right of it, in two passes. With a mask shown (Tonalité's view.wgsl, the masks panel's Show), what
@@ -10,6 +12,11 @@
 // is at the threshold or above is drawn in the peaking colour, after the clipping marks, so clipping wins. A panorama
 // looked at from inside, or cropped there, goes through its pane after the crop's map (Pane.swift). Reference:
 // Evidence "present.*".
+
+// Relaxed maths (docs/PARITY.md, "Numerics"): NaN and infinity kept, as the server's Vulkan render keeps them; not
+// safe, which cost 1.8–2.8× on the develop for no measured gain. SwiftPM compiles these shaders with the compiler's
+// default (fast), and the app project's MTL_MATH_MODE does not reach a package: the pragma takes precedence over both.
+#pragma METAL fp math_mode(relaxed)
 
 #include <metal_stdlib>
 using namespace metal;

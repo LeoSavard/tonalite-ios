@@ -563,21 +563,20 @@ final class ScreensCrawl: XCTestCase {
         let s = try StandIn(self, "screens-clip")
         let app = s.app
         XCTAssertTrue(s.openVideos(), "Videos didn't open")
-        // Add video on the Videos page: Photos' picker and Files', each opened and cancelled.
-        let add = app.buttons["video.addVideo"].firstMatch
-        XCTAssertTrue(s.reach(add), "no Add video on the Videos page")
-        add.tap()
-        XCTAssertTrue(s.tap("video.add.photos"), "Add video has no From Photos")
+        // The two ways in: Photos' picker and Files', each opened and cancelled.
+        XCTAssertTrue(s.tap("video.add.photos"), "no From Photos on the Videos page")
         XCTAssertTrue(s.cancelPicker(), "Photos' picker didn't open, or couldn't be cancelled")
-        add.tap()
-        XCTAssertTrue(s.tap("video.add.files"), "Add video has no From Files")
+        XCTAssertTrue(s.tap("video.add.files"), "no From Files on the Videos page")
         XCTAssertTrue(s.cancelPicker(), "Files' picker didn't open, or couldn't be cancelled")
 
         // A clip's own page: its sound off and on, its menu, the video deleted after a question.
-        let clips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'videos.clip.'"))
         let clip = app.buttons["videos.clip.0"].firstMatch
         XCTAssertTrue(s.reach(clip), "the stand-in library's clips are not listed")
-        XCTAssertEqual(clips.count, 3, "the stand-in library's clips")
+        // The grid is lazy: the clips in the tree are those near the screen, so their count is the library's own files.
+        func videos() -> Int {
+            ((try? FileManager.default.contentsOfDirectory(atPath: s.library.appendingPathComponent("Videos").path)) ?? []).filter { !$0.hasPrefix(".") }.count
+        }
+        XCTAssertEqual(videos(), 3, "the stand-in library's clips")
         clip.tap()
         let mute = s.element("clip.mute")
         XCTAssertTrue(mute.waitForExistence(timeout: 15), "the clip's page didn't open")
@@ -593,7 +592,7 @@ final class ScreensCrawl: XCTestCase {
         confirm.tap()
         XCTAssertTrue(s.element("videos.newTimeline").waitForExistence(timeout: 10), "the Videos page isn't back after the video was deleted")
         s.pause(1)
-        XCTAssertEqual(clips.count, 2, "the clips after one was deleted")
+        XCTAssertEqual(videos(), 2, "the clips after one was deleted")
 
         // The timeline that used it (the video is taken out of it) opens still, and the page holds.
         app.swipeDown()

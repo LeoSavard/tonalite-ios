@@ -39,7 +39,7 @@ struct ServerStockImport: View {
                     Section {
                         ForEach(stocks) { s in row(s) }
                     } footer: {
-                        Text("Downloaded into this iPhone, as a file imported from Files would be. Those already here aren’t listed.")
+                        Text("Choosing one downloads it to this iPhone. Those already here aren’t listed.")
                     }
                 }
                 if !error.isEmpty {
@@ -49,7 +49,7 @@ struct ServerStockImport: View {
             .navigationTitle("From the server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.tint(Color.fg) }
             }
             .task { await list() }
         }

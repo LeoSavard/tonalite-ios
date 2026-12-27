@@ -12,7 +12,10 @@
 //   see NOTICE for its text.
 //
 // Single precision throughout, in the shaders' own order of operations, each pass over the whole frame as the
-// server's GPU runs it. Reads past an edge are clamped to it, as the shaders clamp them.
+// server's GPU runs it. Reads past an edge are clamped to it, as the shaders clamp them. Every formula is spelled as
+// the WGSL spells it (the owner, 2026-12-26: one canonical form on both sides): `mix` as WGSL defines its builtin,
+// `dot` where the shader has `dot`, a vector's largest channel as `max(c.r, max(c.g, c.b))`, a comparison of every
+// channel as `all(c < white)`; Swift has no `clamp`, so `clamp(x, 0, 1)` is `min(max(x, 0), 1)` throughout.
 
 import Foundation
 
@@ -21,15 +24,18 @@ enum IngestPasses {
     typealias V4 = SIMD4<Float>
 
     /// Highlight reconstruction never draws a value more than this many times the clip level (common.wgsl).
-    static let headroom: Float = 16
+    static let headroom = IngestConstants.hiliteHeadroom
 
     @inline(__always) static func clampIndex(_ v: Int, _ n: Int) -> Int { v < 0 ? 0 : (v >= n ? n - 1 : v) }
     @inline(__always) static func smoothstep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
         let t = min(max((x - e0) / (e1 - e0), 0), 1)
         return t * t * (3 - 2 * t)
     }
-    @inline(__always) static func mix(_ a: Float, _ b: Float, _ t: Float) -> Float { a * (1 - t) + b * t }
-    @inline(__always) static func mix(_ a: V3, _ b: V3, _ t: Float) -> V3 { a * (1 - t) + b * t }
+    /// WGSL's `mix`, as its specification writes it: `a + (b - a) * t`.
+    @inline(__always) static func mix(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t }
+    @inline(__always) static func mix(_ a: V3, _ b: V3, _ t: Float) -> V3 { a + (b - a) * t }
+    /// WGSL's `dot` on three channels (the `simd` module's is not on Linux).
+    @inline(__always) static func dot(_ a: V3, _ b: V3) -> Float { a.x * b.x + a.y * b.y + a.z * b.z }
 
     /// A picture of one value a pixel, read with its edge clamped.
     struct Plane {
@@ -93,7 +99,9 @@ enum IngestPasses {
                         let a = n[y * w + clampIndex(x + 2, w)], b = n[y * w + clampIndex(x - 2, w)]
                         let c = n[clampIndex(y + 2, h) * w + x], d = n[clampIndex(y - 2, h) * w + x]
                         let m = max(max(a, b), max(c, d))
-                        if v > 4 * m, v > 0.05, v < p.clip { o[y * w + x] = 0.25 * (a + b + c + d) }
+                        if v > IngestConstants.hotPixelRatio * m, v > IngestConstants.hotPixelFloor, v < p.clip {
+                            o[y * w + x] = 0.25 * (a + b + c + d)
+                        }
                     }
                 }
             }
@@ -112,29 +120,31 @@ enum IngestPasses {
     /// The white balance the fill reads, a file that declares none taken as neutral.
     @inline(__always) static func hiliteWB(_ p: Ingest.Parameters) -> V3 {
         let wb = V3(p.wb[0], p.wb[1], p.wb[2])
-        return (wb * wb).sum() > 1e-3 ? wb : V3(repeating: 1)
+        if !(dot(wb, wb) > 1e-3) { return V3(repeating: 1) }
+        return wb
     }
 
     /// The surface and source light (a, b) that best fit a·u + b to `t` over the channels weighted in `k`.
     @inline(__always) static func hiliteSolve(_ u: V3, _ t: V3, _ k: V3) -> (a: Float, b: Float) {
         let kn = k / (k.x + k.y + k.z)
-        let mu = (kn * u).sum(), mt = (kn * t).sum()
+        let mu = dot(kn, u)
+        let mt = dot(kn, t)
         let du = u - V3(repeating: mu), dt = t - V3(repeating: mt)
         let e = 0.05 * mu
         let a0 = min(mt / max(mu, 1e-9), 1)
-        let a = min(max(((kn * du * dt).sum() + e * e * a0) / ((kn * du * du).sum() + e * e), 0), 1)
+        let a = min(max((dot(kn * du, dt) + e * e * a0) / (dot(kn * du, du) + e * e), 0), 1)
         let b = mt - a * mu
-        if b < 0 { return (min((kn * u * t).sum() / max((kn * u * u).sum(), 1e-9), 1), 0) }
+        if b < 0 { return (min(dot(kn * u, t) / max(dot(kn * u, u), 1e-9), 1), 0) }
         return (a, b)
     }
 
     /// What a pixel's clipped samples held, from the estimate `u` and what the pixel did record (`hilite_fill`).
     @inline(__always) static func hiliteFill(_ u: V3, sum: V3, n: V3, top: V3, wb: V3, clip: Float) -> V3 {
         let uw = u * wb
-        let umax = uw.max()
+        let umax = max(uw.x, max(uw.y, uw.z))
         if !(umax > 1e-6) { return .zero }
-        let got = n .> 0
-        let v = sum / n.replacing(with: 1, where: n .< 1)
+        let got = n .> V3(repeating: 0)
+        let v = sum / pointwiseMax(n, V3(repeating: 1))
         var k = V3.zero.replacing(with: 1, where: got)
         let t = top.replacing(with: v, where: got) * wb
         var est = uw
@@ -148,6 +158,7 @@ enum IngestPasses {
         if short.y > short[c] { c = 1 }
         if short.z > short[c] { c = 2 }
         if anyGot, short[c] > 0 {
+            // The shader selects component `c` (a store by a computed index misled a driver); the value is the same.
             k[c] = 1
             let ab = hiliteSolve(uw, t, k)
             est = ab.a * uw + V3(repeating: ab.b)
@@ -156,7 +167,7 @@ enum IngestPasses {
             est = pointwiseMax(est, t)
         } else {
             short = t - est
-            est += V3(repeating: max(short.max(), 0))
+            est += V3(repeating: max(max(short.x, max(short.y, short.z)), 0))
         }
         return pointwiseMin(est / wb, V3(repeating: headroom * clip))
     }
@@ -207,7 +218,7 @@ enum IngestPasses {
 
     // MARK: hilite_reduce.wgsl
 
-    static let gauss: [Float] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0]
+    static let gauss = IngestConstants.hilitePyramidWeights
 
     /// A clipping-aware Gauss reduce: one pyramid level down, clipped pixels left out, colours near white
     /// desaturated; alpha is the weighted share of the taps that were measured.
@@ -216,7 +227,7 @@ enum IngestPasses {
         var white = p.clip
         if !(white > 0) { white = 1 }
         let wb = hiliteWB(p)
-        let ds = p.desat * p.desat
+        let lumaEdges = IngestConstants.reduceLumaEdges, saturationEdges = IngestConstants.reduceSaturationEdges
         var out = Plane4(cw, ch)
         src.v.withUnsafeBufferPointer { s in
             for oy in 0..<ch {
@@ -229,12 +240,14 @@ enum IngestPasses {
                             var rgb = V3(tap.x, tap.y, tap.z)
                             let u = gauss[ii + 2] * gauss[jj + 2] * tap.w
                             let rgbw = rgb * wb
-                            let cmax = rgbw.max(), cmin = rgbw.min()
+                            let cmax = max(rgbw.x, max(rgbw.y, rgbw.z))
+                            let cmin = min(rgbw.x, min(rgbw.y, rgbw.z))
                             let sat = (cmax - cmin) / max(1e-3, cmax)
-                            if u > 0, rgb.x < white, rgb.y < white, rgb.z < white {
-                                let s = smoothstep(0.2, 1.0, rgb.max() / white)
-                                var t = smoothstep(0.15, 0.9, sat)
-                                t = min(max(5 * ds * ds * s * t, 0), 1)
+                            if u > 0, all(rgb .< V3(repeating: white)) {
+                                let s = smoothstep(lumaEdges.0, lumaEdges.1, max(rgb.x, max(rgb.y, rgb.z)) / white)
+                                var t = smoothstep(saturationEdges.0, saturationEdges.1, sat)
+                                let ds = p.desat * p.desat
+                                t = min(max(IngestConstants.reduceGain * ds * ds * s * t, 0), 1)
                                 rgb = mix(rgb, V3(repeating: cmax + cmin) / wb * 0.5, t)
                                 col += rgb * u
                                 wgt += u
@@ -281,7 +294,7 @@ enum IngestPasses {
                     if !(c.w > 0) {
                         // Nothing measured anywhere near, at any scale: the light source's own colour.
                         let source = V3(repeating: 1) / wb
-                        upsm = source / source.max()
+                        upsm = source / max(source.x, max(source.y, source.z))
                     } else {
                         upsm = V3(c.x, c.y, c.z) / c.w
                     }
@@ -296,7 +309,7 @@ enum IngestPasses {
                         let est = hiliteFill(upsm, sum: f * m, n: m, top: f, wb: wb, clip: p.clip)
                         o = f.replacing(with: pointwiseMax(est, f), where: clipped)
                     } else {
-                        o = mix(upsm, f, min(max(4 * fine4.w, 0), 1))
+                        o = mix(upsm, f, min(max(IngestConstants.assembleAlphaGain * fine4.w, 0), 1))
                     }
                     out.v[oy * fw + ox] = V4(o, 1)
                 }
@@ -311,7 +324,7 @@ enum IngestPasses {
     static func doub(_ norm: Plane, _ coarse: Plane4, _ p: Ingest.Parameters) -> Plane {
         let (w, h) = (norm.width, norm.height)
         let (hw, hh) = (coarse.width, coarse.height)
-        let white = p.clip, softw = 0.97 * white
+        let white = p.clip, softw = IngestConstants.softWhite * white
         let wbBase = hiliteWB(p)
         var out = Plane(w, h)
         norm.v.withUnsafeBufferPointer { n in
@@ -336,7 +349,7 @@ enum IngestPasses {
                                 top[k] = max(top[k], c[i])
                                 if c[i] < softw { sum[k] += c[i]; count[k] += 1 }
                             }
-                            if top.max() > softw {
+                            if max(top[0], max(top[1], top[2])) > softw {
                                 let est = hiliteFill(upsm, sum: sum, n: count, top: top, wb: wb, clip: white)
                                 for i in 0..<9 { c[i] = mix(c[i], max(est[channel[i]], c[i]), smoothstep(softw, white, c[i])) }
                             }
@@ -345,7 +358,9 @@ enum IngestPasses {
                             put(ox + 2, oy, c[6]); put(ox + 2, oy + 1, c[7]); put(ox + 2, oy + 2, c[8])
                         } else {
                             let (ox, oy) = (2 * bx, 2 * by)
-                            // As vkdt gathers them: red at (0, 0), greens at (1, 0) and (0, 1), blue at (1, 1).
+                            // As vkdt gathers them: red at (0, 0), greens at (1, 0) and (0, 1), blue at (1, 1). The shader
+                            // holds the four as one vec4 (x g2, y blue, z g1, w red) and does each step on all four at once;
+                            // here each is its own scalar, the same operations in the same order (checked 2026-12-26).
                             var red = at(ox, oy), g1 = at(ox + 1, oy), g2 = at(ox, oy + 1), blue = at(ox + 1, oy + 1)
                             if max(max(g2, blue), max(g1, red)) > softw {
                                 let mr: Float = red < softw ? 1 : 0, m1: Float = g1 < softw ? 1 : 0
@@ -411,6 +426,7 @@ enum IngestPasses {
         let (w, h) = (cfaPlane.width, cfaPlane.height)
         var vh = Plane(w, h), pq = Plane(w, h), lp = Plane(w, h)
         let lw: [Float] = [0.5, 1.0, 0.5]
+        let eps = IngestConstants.rcdEpsilon
         cfaPlane.v.withUnsafeBufferPointer { s in
             for y in 0..<h {
                 for x in 0..<w {
@@ -422,9 +438,9 @@ enum IngestPasses {
                     }
                     v *= v
                     hsum *= hsum
-                    vh.v[y * w + x] = v / (1e-5 + v + hsum)
+                    vh.v[y * w + x] = v / (eps + v + hsum)
                     guard (x + y) & 1 == 0 else { continue }
-                    var pd: Float = 1e-5, qd: Float = 1e-5
+                    var pd = eps, qd = eps
                     for i in -1...1 {
                         pd += cfa(-3 + i, -3 + i) - cfa(1 + i, -1 + i) - cfa(1 + i, 1 + i) + cfa(3 + i, 3 + i)
                             - 3 * (cfa(-2 + i, -2 + i) + cfa(2 + i, 2 + i)) + 6 * cfa(i, i)
@@ -436,7 +452,7 @@ enum IngestPasses {
                     pq.v[y * w + x] = pd / (pd + qd)
                     var low: Float = 0
                     for j in -1...1 { for i in -1...1 { low += lw[j + 1] * lw[i + 1] * cfa(i, j) } }
-                    lp.v[y * w + x] = max(1e-6, low)
+                    lp.v[y * w + x] = max(IngestConstants.rcdLowPassEpsilon, low)
                 }
             }
         }
@@ -449,7 +465,7 @@ enum IngestPasses {
     static func rcdGreen(_ cfaPlane: Plane, _ vhPlane: Plane, _ lpPlane: Plane, _ p: Ingest.Parameters) -> Plane {
         let (w, h) = (cfaPlane.width, cfaPlane.height)
         let wbG = p.wb[1]
-        let eps: Float = 1e-5
+        let eps = IngestConstants.rcdEpsilon
         var out = Plane(w, h)
         for y in 0..<h {
             for x in 0..<w {
@@ -468,8 +484,8 @@ enum IngestPasses {
                 let sEst = cfa(0, 1) * 2 * lp(0, 0) / (eps + lp(0, 0) + lp(0, 2))
                 let wEst = cfa(-1, 0) * 2 * lp(0, 0) / (eps + lp(0, 0) + lp(-2, 0))
                 let eEst = cfa(1, 0) * 2 * lp(0, 0) / (eps + lp(0, 0) + lp(2, 0))
-                let vEst = min(max((sGrad * nEst + nGrad * sEst) / (nGrad + sGrad), 0), 65534)
-                let hEst = min(max((wGrad * eEst + eGrad * wEst) / (eGrad + wGrad), 0), 65534)
+                let vEst = min(max((sGrad * nEst + nGrad * sEst) / (nGrad + sGrad), 0), IngestConstants.rcdClamp.green)
+                let hEst = min(max((wGrad * eEst + eGrad * wEst) / (eGrad + wGrad), 0), IngestConstants.rcdClamp.green)
                 out.v[y * w + x] = mix(vEst, hEst, discr) * wbG
             }
         }
@@ -482,7 +498,7 @@ enum IngestPasses {
     static func rcdDiagonal(_ cfaPlane: Plane, _ pqPlane: Plane, _ gPlane: Plane, _ p: Ingest.Parameters) -> Plane4 {
         let (w, h) = (cfaPlane.width, cfaPlane.height)
         let (wbR, wbB) = (p.wb[0], p.wb[2])
-        let eps: Float = 1e-5
+        let eps = IngestConstants.rcdEpsilon
         var out = Plane4(w, h)
         for y in 0..<h {
             for x in 0..<w {
@@ -513,7 +529,7 @@ enum IngestPasses {
                 let seEst = sc(1, 1) - sg(1, 1)
                 let pEst = (nwGrad * seEst + seGrad * nwEst) / (nwGrad + seGrad)
                 let qEst = (neGrad * swEst + swGrad * neEst) / (neGrad + swGrad)
-                let other = min(max(sg(0, 0) + mix(pEst, qEst, discr), 0), 65535)
+                let other = min(max(sg(0, 0) + mix(pEst, qEst, discr), 0), IngestConstants.rcdClamp.redBlue)
                 out.v[y * w + x] = red ? V4(own, 0, other, 1) : V4(other, 0, own, 1)
             }
         }
@@ -526,7 +542,7 @@ enum IngestPasses {
     static func rcdFinal(_ vhPlane: Plane, _ gPlane: Plane, _ rbPlane: Plane4, _ norm: Plane, _ p: Ingest.Parameters) -> LinearPicture {
         let (w, h) = (gPlane.width, gPlane.height)
         let wb = V3(p.wb[0], p.wb[1], p.wb[2])
-        let eps: Float = 1e-5
+        let eps = IngestConstants.rcdEpsilon
         var out = [Float](repeating: 0, count: w * h * 4)
         for y in 0..<h {
             for x in 0..<w {
@@ -561,7 +577,7 @@ enum IngestPasses {
                         let eEst = sc(c, 1, 0) - sg(1, 0)
                         let vEst = (nGrad * sEst + sGrad * nEst) / (nGrad + sGrad)
                         let hEst = (eGrad * wEst + wGrad * eEst) / (eGrad + wGrad)
-                        let value = min(max(sg(0, 0) + mix(vEst, hEst, discr), 0), 65535)
+                        let value = min(max(sg(0, 0) + mix(vEst, hEst, discr), 0), IngestConstants.rcdClamp.redBlue)
                         if k == 0 { pair.0 = value } else { pair.1 = value }
                     }
                     rgb = V3(pair.0, sg(0, 0), pair.1)

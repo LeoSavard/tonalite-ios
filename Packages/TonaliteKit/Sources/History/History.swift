@@ -279,6 +279,12 @@ public struct VersionTree<Document: HistoryDocument>: Codable, Sendable, Equatab
         return (gone.count, gone.compactMap(\.label))
     }
 
+    /// Every version's document changed in place, no version added: for what a document leaned on and must now hold itself
+    /// (a timeline's grades, when their clip's changes: Cut's `keepGrades`).
+    public mutating func rewrite(_ change: (Document) -> Document) {
+        for i in nodes.indices { nodes[i].recipe = change(nodes[i].recipe) }
+    }
+
     public mutating func setLabel(_ id: String, _ label: String?) {
         let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
         update(id) { $0.label = trimmed?.isEmpty == false ? trimmed : nil }

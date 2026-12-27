@@ -33,7 +33,7 @@ extension ImageDecoder {
 
     /// The working image of a server proxy: `pixels`, `width × height` half-float RGBA, through `camera`'s as-shot
     /// white and matrix (and, for a RAW, the baseline exposure the server would apply). Alpha, the proxy's clipped
-    /// fraction, is dropped: the picture is opaque.
+    /// fraction, is dropped: the picture is opaque; where it is above 0 is `DecodedImage.clipped`.
     public func decode(
         proxyPixels pixels: Data, width: Int, height: Int, camera: CameraColor, developed: Bool, fullSize: CGSize,
         label: String
@@ -42,15 +42,22 @@ extension ImageDecoder {
         // Core Image reads a bitmap as premultiplied, and would divide the colour by the clipped fraction: the
         // alpha is set to 1 first.
         var opaque = pixels
-        opaque.withUnsafeMutableBytes { bytes in
-            let halves = bytes.bindMemory(to: UInt16.self)
-            for i in stride(from: 3, to: halves.count, by: 4) { halves[i] = 0x3C00 }
+        let clipped = ClipMask.make(width: width, height: height) { mark in
+            opaque.withUnsafeMutableBytes { bytes in
+                let halves = bytes.bindMemory(to: UInt16.self)
+                for i in stride(from: 3, to: halves.count, by: 4) {
+                    // Above 0: a sign bit alone is −0.
+                    if halves[i] & 0x7FFF != 0 { mark(i / 4) }
+                    halves[i] = 0x3C00
+                }
+            }
         }
         let converted = Self.working(opaque, width: width, height: height, camera: camera, developed: developed)
         let texture = try render(converted, label: label, managed: false)
         var decoded = DecodedImage(
             texture: texture, isRAW: !developed, fullSize: fullSize, asShot: camera.asShot, carriesToneMap: false)
         decoded.camera = developed ? nil : camera
+        decoded.clipped = clipped
         return decoded
     }
 }

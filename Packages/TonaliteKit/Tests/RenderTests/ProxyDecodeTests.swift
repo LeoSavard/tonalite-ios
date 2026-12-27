@@ -69,6 +69,10 @@ struct ProxyDecodeTests {
         let decoded = try decoder.decode(
             proxyPixels: pixels, width: 2, height: 2, camera: camera, developed: false, fullSize: CGSize(width: 8, height: 8),
             label: "test")
+        // What the alpha said is kept beside the picture: clipped everywhere but at the grey.
+        let clipped = try #require(decoded.clipped)
+        #expect(clipped.width == 2 && clipped.height == 2)
+        #expect(!clipped.contains(x: 0, y: 0) && clipped.contains(x: 1, y: 0) && clipped.contains(x: 0, y: 1) && clipped.contains(x: 1, y: 1))
         #expect(decoded.isRAW)
         #expect(decoded.texture.width == 2 && decoded.texture.height == 2)
         let out = try Self.read(gpu, decoded.texture)

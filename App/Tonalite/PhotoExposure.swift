@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Photo mode's exposure by hand (docs/PHOTO-MODE.md, "Exposure by hand"). No web counterpart. Two chips, Shutter and
-// ISO, each opening its row of values, as Final Cut Camera's two-tap menus do; a value tapped again is the camera's
-// own again, and so is Auto, the first of each row (the owner, 2026-12-24: "it's not as obvious in this context"). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
+// ISO, each opening its row of values, as Final Cut Camera's two-tap menus do; Auto, the first of
+// each row, is the camera's own (the owner, 2026-12-24: "it's not as obvious in this context"), and what is lit stays lit
+// when tapped (docs/UX-REVIEW.md, "Switches and choices"). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
 // shutter. A shutter longer than one frame may be is a long exposure: its frames are added while the picture shows the
 // sum growing brighter, and the shutter button stops it short. A chip at the row's far end, Mode, says what the shutter
 // takes: a single photo, HDR (a bracket) or a burst ("Brackets and bursts"). One of the three always is, so none is
@@ -15,6 +16,12 @@ import SwiftUI
 enum HandExposure {
     static let shutters: [Double] = [1.0 / 1000, 1.0 / 500, 1.0 / 250, 1.0 / 125, 1.0 / 60, 1.0 / 30, 1.0 / 15, 1.0 / 8,
                                      1.0 / 4, 1.0 / 2, 1, 2, 4, 8, 15, 30]
+    /// Those a mode can take: past `longestFrame` a shutter is a long exposure, frames added up, which only a single photo
+    /// with one lens takes. Elsewhere they are not there (the owner, 2026-12-26: "I would prefer that the options that are
+    /// unavailable are just not shown").
+    static func shutters(longestFrame: Double, long: Bool) -> [Double] {
+        shutters.filter { long || $0 <= longestFrame * 1.01 }
+    }
     static let isos: [Float] = [25, 50, 100, 200, 400, 800, 1600, 3200, 6400, 12800]
 
     static func label(seconds s: Double) -> String {
@@ -33,6 +40,8 @@ struct ExposureControls: View {
     var series: Binding<Shot.Series?>?
     /// The longest one frame may be: longer shutters are long exposures (marked so).
     let longestFrame: Double
+    /// Whether what is taken may be a long exposure at all: the longer shutters are offered only then.
+    let takesLong: Bool
     let isoRange: ClosedRange<Float>
     /// The menu open, the screen's: a tap outside closes it.
     @Binding var open: Menu?
@@ -78,20 +87,16 @@ struct ExposureControls: View {
     @ViewBuilder private var menu: some View {
             switch open {
             case .shutter:
-                values(HandExposure.shutters, chosen: seconds, label: { s in
+                values(HandExposure.shutters(longestFrame: longestFrame, long: takesLong), chosen: seconds, label: { s in
                     HandExposure.label(seconds: s) + (s > longestFrame * 1.01 ? " ⧗" : "")
                 }, id: { "photo.shutterSpeed." + HandExposure.label(seconds: $0) }, auto: ("photo.shutterSpeed.auto", { seconds = nil; open = nil })) { s in
-                    seconds = seconds == s ? nil : s
+                    seconds = s
                     open = nil
-                }
-                if let s = seconds, s > longestFrame * 1.01 {
-                    Text("A long exposure: frames of \(HandExposure.label(seconds: longestFrame)) added up to \(HandExposure.label(seconds: s)).")
-                        .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
                 }
             case .iso:
                 values(HandExposure.isos.filter { isoRange.contains($0) }, chosen: iso, label: HandExposure.label(iso:),
                        id: { "photo.iso." + HandExposure.label(iso: $0) }, auto: ("photo.iso.auto", { iso = nil; open = nil })) { i in
-                    iso = iso == i ? nil : i
+                    iso = i
                     open = nil
                 }
             case .series:
@@ -101,15 +106,12 @@ struct ExposureControls: View {
                         series.wrappedValue = kind
                         open = nil
                     }
-                    Text("Single: one photo. HDR: a few photos, some brighter and some darker, merged into one. "
-                         + "Burst: \(Bracketing.burstFrames) photos merged for less grain. One lens at a time.")
-                        .font(.caption).foregroundStyle(Color.muted).frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             case .scope:
-                // The lit one tapped again: neither, and nothing is read for them.
-                values(ScopeTool.allCases, chosen: scope, label: \.label, id: { "photo.scope." + $0.rawValue }) { t in
-                    scope = scope == t ? nil : t
+                // None first: nothing is read for them then.
+                values([nil] + ScopeTool.allCases.map(Optional.some), chosen: .some(scope), label: { $0?.label ?? "None" },
+                       id: { "photo.scope." + ($0?.rawValue ?? "none") }) { t in
+                    scope = t
                     open = nil
                 }
             case nil:

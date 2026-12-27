@@ -20,16 +20,14 @@ struct CameraProfileRow: View {
                 Wrap {
                     Text("Profile").font(.subheadline).foregroundStyle(Color.fg2)
                     chip("Camera matrix", on: !fromFile, id: "profile.matrix") { model.setCameraProfile(fromFile: false) }
-                    // The file's profile tapped again goes back to the camera matrix (a second tap turns it off).
-                    chip("\(name) (from the file)", on: fromFile, id: "profile.file") {
-                        model.setCameraProfile(fromFile: !fromFile)
-                    }
+                    chip("\(name) (from the file)", on: fromFile, id: "profile.file") { model.setCameraProfile(fromFile: true) }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Camera profile")
                 .padding(.vertical, 6)
             } else {
-                Caption(text: "This file carries the camera profile “\(name)”. It renders for a photo on your server only: this iPhone’s RAW decoder doesn’t give the camera’s own colours the profile is read over.")
+                Hint("The file’s camera profile, “\(name)”, renders for photos on your server only.",
+                     more: "This iPhone’s RAW decoder doesn’t give the camera’s own colours, which the profile is read over.")
                     .identified("profile.unavailable")
                     .padding(.vertical, 6)
             }

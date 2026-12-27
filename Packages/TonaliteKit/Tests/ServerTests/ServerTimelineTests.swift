@@ -40,6 +40,63 @@ private let keys = [
     #expect(top["name"] == .string("Walk") && top["fps_num"] == .number(60))
 }
 
+@Test func aLanesClipKeepsItsOwnGradeOnTheServerAndBack() throws {
+    var p = timeline()
+    p.addOverlay(.video, key: "Videos/IMG_1.mov", outS: 2, at: 1)
+    var bright = EditRecipe()
+    bright.exposure = 1
+    p.setGrade(bright, of: p.overlays[0].id)
+    // The clip as it came, said by an empty grade rather than none.
+    p.setGrade(EditRecipe(), of: p.items[1].id)
+    p.items[0].gradeFrom = nil
+    let sent = try ServerTimeline.project(p, keys: keys)
+    guard case .object(let top) = sent, case .array(let lanes)? = top["overlays"], case .object(let lane) = lanes[0],
+          case .array(let items)? = top["items"], case .object(let second) = items[1]
+    else { Issue.record("not the timeline's shape"); return }
+    #expect(lane["grade"] == .object(ServerEdit(bright).tree) && second["grade"] == .object(ServerEdit(EditRecipe()).tree))
+    let names = Dictionary(uniqueKeysWithValues: keys.map { ($0.value, $0.key) })
+    let back = try ServerTimeline.local(sent, id: p.id) { key, _ in names[key] ?? key }
+    #expect(back == p, "a grade changed on its way to the server and back")
+    // One saved before the ProRAW tone map had a say (process 12) does not turn it off: a film has none.
+    var old = top
+    old["overlays"] = .array([.object(lane.merging(["grade": .object(["processVersion": .number(12), "exposure": .object(["ev": .number(1)])])]) { $1 })])
+    let read = try ServerTimeline.local(.object(old), id: p.id) { key, _ in names[key] ?? key }.overlays[0].grade
+    #expect(read?.exposure == 1 && read?.cameraToneMap == true)
+}
+
+/// A grade made elsewhere, on a piece the phone moves or trims: it goes back as it came, its process version and the fields
+/// the phone has no place for with it; graded here, those stay under the change.
+@Test func aPiecesGradeGoesBackAsTheServerWroteIt() throws {
+    var p = timeline()
+    p.items[0].grade = nil
+    p.items[0].gradeFrom = nil
+    let theirs: JSONValue = .object(["processVersion": .number(12), "exposure": .object(["ev": .number(1)]), "cameraProfile": .object(["id": .string("x")])])
+    guard case .object(var top) = try ServerTimeline.project(p, keys: keys), case .array(var items)? = top["items"], case .object(var first) = items[0]
+    else { Issue.record("not the timeline's shape"); return }
+    first["grade"] = theirs
+    items[0] = .object(first)
+    top["items"] = .array(items)
+    let held = JSONValue.object(top)
+    let names = Dictionary(uniqueKeysWithValues: keys.map { ($0.value, $0.key) })
+    var here = try ServerTimeline.local(held, id: p.id) { key, _ in names[key] ?? key }
+    #expect(here.items[0].grade?.exposure == 1)
+    func sent() throws -> [String: JSONValue] {
+        guard case .object(let top) = try ServerTimeline.shared(here, id: p.id, keys: keys, over: held), case .array(let items)? = top["items"],
+              case .object(let first) = items[0], case .object(let grade)? = first["grade"] else { return [:] }
+        return grade
+    }
+    here.items[0].outS -= 1
+    #expect(try JSONValue.object(sent()) == theirs, "a grade nobody touched was written anew")
+    here.items[0].grade?.exposure = 2
+    let changed = try sent()
+    #expect(changed["cameraProfile"] == .object(["id": .string("x")]), "graded here, the piece lost what the phone doesn't know")
+    #expect(ServerEdit(tree: changed).recipe.exposure == 2)
+    // Taken back to none here, it is none there.
+    here.items[0].grade = EditRecipe()
+    let cleared = try sent()
+    #expect(Grade.isNone(ServerEdit(tree: cleared).recipe) && cleared["cameraProfile"] == nil)
+}
+
 @Test func aClipWithNoKeyIsSaid() {
     #expect(throws: ServerTimeline.Problem.noKey("Videos/IMG_1.mov")) {
         try ServerTimeline.project(timeline(), keys: ["Takes/run-1/take-01/developed.mov": String(repeating: "a", count: 40)])

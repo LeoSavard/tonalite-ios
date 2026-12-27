@@ -26,7 +26,8 @@ public final class OffscreenDevelop {
         densityMap = try DensityMapKernel(gpu: gpu)
     }
 
-    /// `source` developed with `parameters`, as linear Rec. 2020 RGB triples, row by row.
+    /// `source` developed with `parameters`, as linear RGB triples in the parameters' display space (Display P3 unless
+    /// chosen otherwise), row by row.
     public func develop(_ source: MTLTexture, parameters: DevelopParameters) throws -> [Float] {
         let width = source.width, height = source.height
         if destination?.width != width || destination?.height != height {

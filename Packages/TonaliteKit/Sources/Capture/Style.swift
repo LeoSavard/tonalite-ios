@@ -49,6 +49,10 @@ public enum Metrics {
     public static let icon: CGFloat = 18
     public static let controlRadius: CGFloat = 8
     public static let cardRadius: CGFloat = 10
+    /// Thumbnails, and marks as small.
+    public static let photoRadius: CGFloat = 6
+    /// A word's own ground: a badge, a field's.
+    public static let badgeRadius: CGFloat = 4
 }
 
 /// A button of the control height (Tonalité's Button and Chip). `quiet` in a bar; `panel` on a sheet; `overPicture`
@@ -66,7 +70,7 @@ public struct ControlButtonStyle: ButtonStyle {
             .lineLimit(1)
             .fixedSize(horizontal: chip, vertical: false)
             .padding(.horizontal, chip ? 12 : 0)
-            .foregroundStyle(Color.fg)
+            .foregroundStyle(tone == .primary && !pressed ? Color.ground : Color.fg)
             .frame(minWidth: Metrics.control, minHeight: Metrics.control)
             .background {
                 let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
@@ -77,7 +81,8 @@ public struct ControlButtonStyle: ButtonStyle {
                     case .quiet: Color.clear
                     case .panel: shape.fill(Color.raised).strokeBorder(Color.line, lineWidth: 1)
                     case .overPicture: shape.fill(Color.ground.opacity(0.55)).background(.ultraThinMaterial, in: shape)
-                    case .primary: shape.fill(Color.pickGround).strokeBorder(Color.pick, lineWidth: 1)
+                    // White is what to press, the blue only what is chosen (the owner, 2026-12-25).
+                    case .primary: shape.fill(Color.fg)
                     }
                 }
             }
@@ -108,6 +113,30 @@ extension View {
         padding(.horizontal, 8).padding(.vertical, 4)
             .background(Color.ground.opacity(0.55), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+    }
+}
+
+/// One of a few, always one: equal chips side by side, the lit one in the one blue (docs/STYLE.md, "Selected, or on"), as
+/// every chosen thing is. In the place of iOS's segmented control, whose chosen part is a grey among greys.
+struct ChoiceRow<Value: Hashable>: View {
+    let name: String
+    let all: [Value]
+    let chosen: Value
+    let label: (Value) -> String
+    var id: ((Value) -> String)?
+    let pick: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(all, id: \.self) { v in
+                Button { pick(v) } label: { Text(label(v)).minimumScaleFactor(0.8).padding(.horizontal, 4).frame(maxWidth: .infinity) }
+                    .controlButton(pressed: v == chosen)
+                    .accessibilityAddTraits(v == chosen ? .isSelected : [])
+                    .identified(id?(v) ?? name + "." + label(v))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
     }
 }
 

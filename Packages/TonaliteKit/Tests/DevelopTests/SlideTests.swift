@@ -134,9 +134,9 @@ struct SlideReferenceTests {
         #expect(p.slide === stock && p.slideAmount == 1)
         #expect(p.filmAmount == 0 && p.filmSpread == 0 && p.halation == 0, "the chain is the sheet's alone")
         let got = v.samples.map { Develop.apply(ReferenceVectors.colour($0), p) }
-        // The server's slide, through the same output: Display P3, clipped, back to Rec. 2020.
+        // The server's slide (Rec. 2020 out) through the same output: Display P3, clipped, where the develop ends.
         let want = edit.colours.map { Develop.output(ReferenceVectors.colour($0), p) }
-        let d = ReferenceVectors.Difference(got, want)
+        let d = ReferenceVectors.Difference(got, want, in: .displayP3)
         print("slide, \(v.name), through the develop: \(d)")
         #expect(d.max < Self.limit, "\(d)")
     }

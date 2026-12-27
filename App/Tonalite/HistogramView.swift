@@ -47,9 +47,9 @@ struct HistogramView: View {
             }
         }
         .frame(width: 112, height: 56)
-        .background(.ultraThinMaterial.opacity(0.7), in: .rect(cornerRadius: 8))
-        .background(Color.ground.opacity(0.4), in: .rect(cornerRadius: 8))
-        .clipShape(.rect(cornerRadius: 8))
+        .background(.ultraThinMaterial.opacity(0.7), in: .rect(cornerRadius: Metrics.controlRadius))
+        .background(Color.ground.opacity(0.4), in: .rect(cornerRadius: Metrics.controlRadius))
+        .clipShape(.rect(cornerRadius: Metrics.controlRadius))
         .environment(\.colorScheme, .dark)
     }
 

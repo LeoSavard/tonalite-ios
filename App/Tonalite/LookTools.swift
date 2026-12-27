@@ -193,7 +193,7 @@ struct LookSheet: View {
             }
         }
         .padding(8)
-        .background(Color.raised.opacity(0.5), in: .rect(cornerRadius: 6))
+        .background(Color.raised.opacity(0.5), in: .rect(cornerRadius: Metrics.photoRadius))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sections")
     }

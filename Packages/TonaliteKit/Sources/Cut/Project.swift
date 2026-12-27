@@ -3,9 +3,9 @@
 // A video project, as Tonalité NLE's web editor keeps it (tonality-nle crates/nle/src/project.rs: one JSON file each,
 // PLAN.md §7), so that a project moves between the phone and the server as it is: its frame, its rate (60 by default,
 // the iPhone leading) and the storyline, clips in order, each cut by its in and out points in seconds of the clip.
-// The phone adds one thing the web's prototype doesn't grade yet: each clip's grade, a recipe of Tonalité's photo
-// editor (Develop's EditRecipe), the colour-grading pass (the owner, 2026-12-13). The server's reader ignores a field
-// it doesn't know. Plain Swift, tested on Linux.
+// Each piece keeps its own grade, a recipe of Tonalité's photo editor (Develop's EditRecipe; Grade.swift), apart from its
+// clip's in the library (the owner, 2026-12-26). The server's reader keeps a field it doesn't know. Plain Swift, tested
+// on Linux.
 
 import Develop
 import Foundation
@@ -41,10 +41,10 @@ public struct Project: Codable, Equatable, Sendable {
         public var key: String
         public var inS: Double
         public var outS: Double
-        /// The clip's grade, made in the photo editor; none is the clip as it came.
+        /// This piece's own grade, made in the photo editor (Grade.swift): none is its clip's, an empty one the clip as it
+        /// came.
         public var grade: EditRecipe?
-        /// The still of the clip the grade is edited on: its edit's key in the photo editor (`shared:` and the still's
-        /// hash). The grade follows that edit's current version.
+        /// The still a grade was edited on, in a timeline kept before 2026-12-26; nothing reads it now.
         public var gradeFrom: String?
         /// Its sound was separated (`Project.sounds`): the picture plays silent here.
         public var soundApart = false
@@ -1058,7 +1058,7 @@ extension Project {
         var o = Overlay(kind: it.kind, key: it.key, inS: it.inS, outS: it.outS, atS: max(0, atS))
         (o.speed, o.soundApart, o.transform, o.from) = (it.speed, it.soundApart, it.transform, it.from)
         (o.fadeIn, o.fadeOut) = (it.fadeIn, it.fadeOut)
-        o.level = it.level
+        (o.level, o.grade) = (it.level, it.grade)
         if o.kind != .video {
             Self.still(&o.inS, &o.outS, &o.speed)
             o.soundApart = false
@@ -1100,7 +1100,7 @@ extension Project {
         item.from = o.from
         (item.speed, item.soundApart) = (o.speed, o.soundApart)
         (item.fadeIn, item.fadeOut) = (o.fadeIn, o.fadeOut)
-        item.level = o.level
+        (item.level, item.grade) = (o.level, o.grade)
         // Its sounds apart follow it: they are the storyline clip's now.
         if o.soundApart {
             claimSounds(for: o.id, key: o.key, inS: o.inS, outS: o.outS)

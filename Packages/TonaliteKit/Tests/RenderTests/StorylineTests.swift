@@ -132,6 +132,41 @@ private func mean(_ asset: AVAsset, at seconds: Double) async throws -> Double {
     #expect(tags?[kCVImageBufferTransferFunctionKey as String] as? String == kCVImageBufferTransferFunction_ITU_R_2100_HLG as String)
 }
 
+/// A piece of a timeline is drawn with its own grade, not its clip's in the library (the owner, 2026-12-26: "A clip that's
+/// graded in the library is separate from a clip within a timeline"): the clip a stop darker there; here one piece as it
+/// came, one a stop brighter, one with no grade of its own, which is its clip's; and the same on a lane over them.
+@Test func aPiecesOwnGradeComesBeforeItsClips() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("own-grade-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let movie = dir.appendingPathComponent("grey.mov")
+    try await greyMovie(movie)
+    GradeCompositor.grader = try FrameGrader(gpu: GPU())
+    var project = Project.create(name: "Own")
+    (project.width, project.height, project.fpsNum) = (256, 144, 30)
+    for _ in 0..<4 {
+        project.add(key: "grey", duration: 2)
+        project.trim(project.items.count - 1, outS: 1, clipDuration: 2)
+    }
+    var brighter = EditRecipe(), library = ClipEdit()
+    brighter.exposure = 1
+    library.grade = EditRecipe()
+    library.grade?.exposure = -1
+    project.setGrade(EditRecipe(), of: project.items[0].id)
+    project.setGrade(brighter, of: project.items[1].id)
+    // Over the fourth second, a lane's: a stop brighter over its clip's stop darker.
+    project.addOverlay(.video, key: "grey", outS: 1, at: 3)
+    project.setGrade(brighter, of: project.overlays[0].id)
+    let storyline = try await StorylineComposition.make(project, clips: ["grey": movie], edits: ["grey": library])
+    let out = dir.appendingPathComponent("out.mov")
+    try await storyline.export(to: out)
+    let exported = AVURLAsset(url: out)
+    let source = try await mean(AVURLAsset(url: movie), at: 0.5)
+    for (at, times) in [(0.5, 1.0), (1.5, 2.0), (2.5, 0.5), (3.5, 2.0)] {
+        let light = try await mean(exported, at: at)
+        #expect(abs(light / source - times) < 0.08 * times, "at \(at) s: \(light) against \(source) × \(times)")
+    }
+}
+
 /// Overlays (Cut/Overlay.swift) laid over the storyline (the owner, 2026-12-16): a white picture over the whole frame,
 /// then a brighter clip at a quarter of the frame on a lane above, each only while it lasts.
 @Test func overlaysLieOverTheStorylineWhileTheyLast() async throws {

@@ -2,17 +2,20 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // A clip's own edit, made in the clip editor apart from any storyline and applied wherever the clip is used (the
 // owner, 2026-12-13: "a way to go into a video and edit it separately from the timeline, audio levels,
-// stabilisation, colour grading, etc. and the changes must be applied in the timeline"): its grade (a recipe of the
-// photo editor, as a storyline item's was), its sound's level, and its steadying. Kept together, one JSON file for
+// stabilisation, colour grading, etc. and the changes must be applied in the timeline"): its sound's level and its
+// steadying, and its grade (a recipe of the photo editor), which a timeline's piece starts from and then has its own
+// (the owner, 2026-12-26; Grade.swift). Kept together, one JSON file for
 // the phone's clips, keyed as the storyline keys them. The web editor has none yet. Plain Swift, tested on Linux.
 
 import Develop
 import Foundation
 
 public struct ClipEdit: Codable, Equatable, Sendable {
-    /// The clip's grade, made in the photo editor; none is the clip as it came.
+    /// The clip's grade in the library, made in the photo editor on whichever frame (Grade.swift); none is the clip as it
+    /// came. A timeline's piece has its own.
     public var grade: EditRecipe?
-    /// The still of the clip the grade is edited on: its edit's key in the photo editor. The grade follows it.
+    /// Where the grade was made: the phone's own history of it (the app's GradeDesk), or your server (`server:`,
+    /// `server-grade:`); before 2026-12-26 the edit of the still it was made on. None where the clip is not graded.
     public var gradeFrom: String?
     /// The sound's level against the recording, in decibels.
     public var volumeDB: Double = 0

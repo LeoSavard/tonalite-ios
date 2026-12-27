@@ -94,7 +94,7 @@ let package = Package(
         // they are: SwiftPM would otherwise build them into one library, where every translation's helpers collide.
         .target(name: "MetalKernels", resources: [.copy("Kernels")]),
         // Tonalité's RAW ingest for one sensor frame ('btp2' or sensels) to HLG planes.
-        .target(name: "RawIngest", dependencies: ["MetalKernels", "RawDecode"]),
+        .target(name: "RawIngest", dependencies: ["ColorScience", "MetalKernels", "RawDecode"]),
         // HLG frames, movies, and what a screen shows of them.
         .target(name: "Video", dependencies: ["MetalKernels"]),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
@@ -114,7 +114,8 @@ let package = Package(
         .testTarget(name: "MasksTests", dependencies: ["Masks", "Develop", "ColorScience"]),
         .testTarget(name: "HistoryTests", dependencies: ["History", "Develop", "ColorScience", "Cut"]),
         .testTarget(name: "MatchTests", dependencies: ["Match", "Develop", "ColorScience"]),
-        .testTarget(name: "ServerTests", dependencies: ["Server", "RawDecode"]),
+        // ColorScience and Develop: the pipeline's contract reads the constants of every stage (PipelineContractTests).
+        .testTarget(name: "ServerTests", dependencies: ["Server", "RawDecode", "ColorScience", "Develop"]),
         .testTarget(name: "StillTests", dependencies: ["Still", "RawDecode"]),
         .testTarget(name: "RawDecodeTests", dependencies: ["RawDecode", "ColorScience", "Still", "RawIngest", "MetalKernels"], resources: [.copy("Fixtures")],
                     swiftSettings: optimised),

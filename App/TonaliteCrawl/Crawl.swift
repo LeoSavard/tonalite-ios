@@ -188,17 +188,17 @@ final class OnThePhoto: XCTestCase {
         if !app.buttons["group.light"].isSelected { app.buttons["group.light"].tap() }
         let tab = app.buttons["tab.light"]
         if tab.exists, !tab.isSelected { tab.tap() }
-        let on = app.buttons["toneMap.on"], off = app.buttons["toneMap.off"]
-        guard on.waitForExistence(timeout: 5) else { throw XCTSkip("this DNG carries no tone map") }
+        let map = app.buttons["toneMap"]
+        guard map.waitForExistence(timeout: 5) else { throw XCTSkip("this DNG carries no tone map") }
         // From the photo as it opened, the other way and back: each turn decodes the RAW again, so the histogram is
         // read once it has its answer, not at the tap (which read the photo before the turn, 2026-12-16).
-        let (first, second) = on.isSelected ? (off, on) : (on, off)
+        let was = map.isSelected
         let start = histogram.value as? String
-        first.tap()
-        XCTAssertTrue(wait(10) { first.isSelected }, "\(first.identifier) is chosen")
+        map.tap()
+        XCTAssertTrue(wait(10) { map.isSelected != was }, "the tone map's switch did not turn")
         XCTAssertTrue(wait(30) { histogram.value as? String != start }, "the tone map changes the photo: \(start ?? "")")
         add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
-        second.tap()
+        map.tap()
         XCTAssertTrue(wait(30) { histogram.value as? String == start }, "and back, it is as it was: \(start ?? "")")
     }
 
@@ -301,7 +301,7 @@ final class Crawler {
                 return problem("Merge photos", "content", "the sheet did not open")
             }
             look("Merge photos")
-            let kinds = app.segmentedControls["merge.kind"]
+            let kinds = app.buttons["merge.kind.panorama"]
             // Merge may be under what the screen shows (a panorama has more options than fit, since 2026-12-24), and a list's
             // rows are not there until scrolled to: looked for, then back up to the choice of kind.
             @MainActor func mergeIsOff(_ kind: String) {
@@ -317,20 +317,24 @@ final class Crawler {
             for id in ["merge.photos", "merge.files"] where !app.buttons[id].exists {
                 problem("Merge photos", "content", "\(id) is missing")
             }
-            if !app.switches["merge.ignoreRotation"].exists || !app.switches["merge.smoothTones"].exists {
+            // A panorama's options, folded behind a row that says what they are.
+            let options = app.descendants(matching: .any)["merge.options"].firstMatch
+            if !options.exists { problem("Merge photos", "content", "the options' row is missing") }
+            tapIfThere(options)
+            if !app.switches["merge.ignoreRotation"].waitForExistence(timeout: 3) || !app.switches["merge.smoothTones"].exists {
                 problem("Merge photos", "content", "the options are missing")
             }
             mergeIsOff("Panorama")
             // The kinds: a panorama's options for a panorama alone.
-            if !kinds.exists { problem("Merge photos", "content", "the choice of kind is missing") }
-            for kind in ["HDR", "Focus stack"] where kinds.buttons[kind].exists {
-                kinds.buttons[kind].tap()
+            if !app.buttons["merge.kind.panorama"].exists { problem("Merge photos", "content", "the choice of kind is missing") }
+            for (kind, id) in [("HDR", "merge.kind.hdr"), ("Focus stack", "merge.kind.focusStack")] where app.buttons[id].exists {
+                app.buttons[id].tap()
                 look("Merge photos, \(kind)")
-                if app.switches["merge.ignoreRotation"].exists { problem("Merge photos", "state", "\(kind) shows the panorama's options") }
+                if options.exists { problem("Merge photos", "state", "\(kind) shows the panorama's options") }
                 mergeIsOff(kind)
             }
-            if kinds.buttons["Panorama"].exists { kinds.buttons["Panorama"].tap() }
-            if !app.switches["merge.ignoreRotation"].waitForExistence(timeout: 2) {
+            tapIfThere(app.buttons["merge.kind.panorama"])
+            if !options.waitForExistence(timeout: 2) {
                 problem("Merge photos", "state", "Panorama's options did not come back")
             }
             tap("Close", at: "Merge photos")
@@ -438,8 +442,8 @@ final class Crawler {
         seriesBesideALongExposure()
     }
 
-    /// A long exposure is neither a bracket nor a burst: of the two, the one chosen last stands. HDR lit and then a
-    /// shutter of 30 s is a single photo exposed long; Burst lit over that shutter is a burst at the camera's own.
+    /// A long exposure is neither a bracket nor a burst: HDR is not offered a shutter of 30 s, a single photo is; Burst lit
+    /// over that shutter is a burst at the camera's own.
     func seriesBesideALongExposure() {
         let at = "Camera, a series and a long exposure"
         step(at) {
@@ -453,11 +457,20 @@ final class Crawler {
                 singleAgain(at)
                 tapIfThere(app.buttons["camera.close"])
             }
-            // HDR lit, then a shutter of 30 s (the row's last value, whole once the row is at its end): a single
-            // photo, exposed long.
+            // HDR lit: the shutters it can't take are not there, and one it can leaves it lit (the owner, 2026-12-26: "it brings
+            // me back to the single shot mode").
             guard tap("photo.series", at: at), tap("photo.hdr", at: at), waitUntil(3, { chip.isSelected && !app.buttons["photo.hdr"].exists }),
                   tap("photo.shutterSpeed", at: at) else { return }
             let long = app.buttons["photo.shutterSpeed.30 s"]
+            guard app.buttons["photo.shutterSpeed.1/250"].waitForExistence(timeout: 3) else { return problem(at, "missing", "the Shutter menu has no 1/250") }
+            if long.exists { problem(at, "long", "HDR lit, the Shutter menu offers 30 s") }
+            tap("photo.shutterSpeed.1/250", at: at)
+            if !waitUntil(3, { chip.label == "Mode HDR" && shutter.label == "Shutter 1/250" }) {
+                problem(at, "shutter", "HDR lit, then a shutter of 1/250: the chip is “\(chip.label)”, beside “\(shutter.label)”")
+            }
+            // A single photo again, and a shutter of 30 s (the row's last value, whole once the row is at its end): exposed long.
+            guard tap("photo.series", at: at), tap("photo.single", at: at), waitUntil(3, { !app.buttons["photo.single"].exists }),
+                  tap("photo.shutterSpeed", at: at) else { return }
             guard long.waitForExistence(timeout: 3) else { return problem(at, "missing", "the Shutter menu has no 30 s") }
             let row = app.scrollViews.containing(.button, identifier: "photo.shutterSpeed.30 s").firstMatch
             // Its middle well within the row: of a value half out of it, a sliver is hittable and the tap lands
@@ -472,7 +485,7 @@ final class Crawler {
             guard within() else { return problem(at, "missing", "the Shutter menu's 30 s cannot be reached: at \(long.frame) in \(row.frame)") }
             press(long)
             if !waitUntil(3, { !chip.isSelected && chip.label == "Mode Single" && shutter.label == "Shutter 30 s" }) {
-                problem(at, "long", "HDR lit, then a shutter of 30 s: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit"), beside “\(shutter.label)”")
+                problem(at, "long", "a single photo, then a shutter of 30 s: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit"), beside “\(shutter.label)”")
             }
             // Burst lit over the long shutter: the shutter is the camera's own again.
             guard tap("photo.series", at: at), tap("photo.burst", at: at) else { return }
@@ -634,7 +647,10 @@ final class Crawler {
             row.tap()
             look("A take")
             defer { goBack() }
+            // What the film is made as is asked there, the choices of last time lit (DevelopSheet.swift).
             guard tap("take.develop", at: "A take") else { return }
+            look("Develop")
+            guard tap("develop.start", at: "Develop") else { return }
             // 48 small frames; the simulator's GPU is the Mac's, through Metal's simulator layer.
             let film = app.descendants(matching: .any)["take.film.developed.mov"]
             let failed = app.staticTexts["take.develop.failed"]

@@ -2,10 +2,14 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The develop step, process 1: Tonalité's core rendering (tonality-editor, shaders/client/develop.wgsl, DESIGN.md
 // §7), in double precision. Shaders/Develop.metal does exactly this per pixel, and the Mac's evidence holds the two
-// together (docs/CI.md). In order, on linear Rec. 2020:
+// together (docs/CI.md). Each formula is written as the server's WGSL writes it, its clamps included (docs/PARITY.md,
+// "Numerics"). In order, on linear Rec. 2020:
 //
-//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one) and exposure; Texture and
-//     Clarity (LocalMap), a gain from the source's own detail; Dehaze (HazeMap), the airlight at the pixel's exposure;
+//  1. white balance (a 3×3 matrix from the decoder's as-shot white to the chosen one: the server's own model, its
+//     multipliers and camera matrix resolved at the chosen white, where the camera that made the working image is
+//     known, `CameraColor.rebalance`; a re-adaptation of the working image, `ChromaticAdaptation.rebalance`, where
+//     not) and exposure; Texture and Clarity (LocalMap), a gain from the source's own detail; Dehaze (HazeMap), the
+//     airlight at the pixel's exposure;
 //  2. the light: Highlights, Shadows and Contrast on each pixel's luminance, in stops from grey;
 //     black and white: the film's exposure in place of the colour (Spectral), then what the developer makes of it
 //     (Developer), its adjacency read from the frame's density map (DensityMap); grain (Grain.swift), in colour or
@@ -16,8 +20,10 @@
 //     (the tone pad's X) and bright colours toward white (its Y);
 //  5. Saturation in OKLab; a developed file's mixer (OKLab) and Vibrance; colour grading; black and white's
 //     alternative process (Process.swift);
-//  6. the output: Display P3, colour beyond it met at constant lightness and hue (a RAW) or clipped, limited to the
-//     screen's headroom.
+//  6. the output: the display's space (`display`: Display P3 on screen; sRGB, Display P3 or Rec. 2020 as an export
+//     chooses), colour beyond it met at constant lightness and hue (a RAW) or clipped, limited to the screen's
+//     headroom. The picture is left in that space, as the server's `output_transform` leaves it: Present shows it
+//     as it is, and an export tags it so.
 //
 // The channels' tool (Channels.swift) changes a RAW's photosites' places after step 1 (`sites`), or the finished
 // picture's channels after all of this and the LUT (`finish`), which also lays the background.
@@ -44,9 +50,9 @@ import Foundation
 public struct DevelopParameters: Sendable {
     /// A RAW (scene-referred) rather than a developed file (JPEG, HEIC: already rendered by the camera).
     public var isRAW: Bool
-    /// The working image to white-balanced linear Rec. 2020: from the decoder's as-shot white to the chosen one, or,
-    /// under a camera profile, through the camera's own multipliers and the profile's forward matrix
-    /// (`CameraProfileSource.rendering`).
+    /// The working image to white-balanced linear Rec. 2020: from the decoder's as-shot white to the chosen one
+    /// (`whiteBalance(asShot:target:camera:)`), or, under a camera profile, through the camera's own multipliers and
+    /// the profile's forward matrix (`CameraProfileSource.rendering`).
     public var whiteBalance: Matrix3
     /// The camera profile's pass over the develop's input (its HueSatMap and LookTable), where the edit renders
     /// with the file's profile and it has a table; nil otherwise.
@@ -142,7 +148,12 @@ public struct DevelopParameters: Sendable {
     public var headroom: Double
     /// A film negative's base and 1/γ (`Negative.uniform`); all zero for a positive.
     public var negative = SIMD4<Double>(repeating: 0)
+    /// The space the develop ends in (the server's `DisplaySpace`): what the picture is in when it leaves.
+    public var display: DevelopPack.Display
+    /// Linear Rec. 2020 → `display`'s linear primaries, the server's constant (`DisplayMatrices`).
     public var toDisplay: Matrix3
+    /// Back from `display` to the working space, as the server would take it (`mat::inverse` of the constant): for
+    /// whoever reads the developed picture back into the working space, not the develop itself, which ends in `display`.
     public var fromDisplay: Matrix3
     /// The channels' tool on the photosites, and on the finished picture with its background; nil where it is at rest.
     public var sites: ChannelSites?
@@ -165,15 +176,22 @@ public struct DevelopParameters: Sendable {
     ///   - sensor: the photo's camera, where it is known (`DecodedImage.camera`): what the channels' tool needs to reach
     ///     the photosites. Without it that swap is made on the finished picture, as on a developed file; the panel offers
     ///     it only with it.
+    ///   - balance: the camera whose multipliers and matrix made the working image (`CameraColor.proxyMatrix`: the
+    ///     phone's own decode of a mosaic, a server's proxy; `DecodedImage.balance`): the global white balance is then
+    ///     the server's, resolved at the chosen white (`CameraColor.rebalance`). Without it (a RAW Core Image decoded,
+    ///     a developed file) the working image is re-adapted from the as-shot white to the chosen one instead
+    ///     (`ChromaticAdaptation.rebalance`). The owner's choice, 2026-12-26; the mask layers' own white is as it was.
     ///   - opaque: what is rendered holds no transparency: the channels' tool with no fill is over black.
+    ///   - display: the space the develop ends in: Display P3 (the screen's) unless an export or video chooses another.
     public init(
         _ r: EditRecipe, asShot: Chromaticity, headroom: Double, isRAW: Bool, stock: StockModel? = nil,
-        camera: CameraProfileSource? = nil, slide: SlideStock? = nil,
-        sensor: CameraColor? = nil, opaque: Bool = true
+        camera: CameraProfileSource? = nil, slide: SlideStock? = nil, sensor: CameraColor? = nil,
+        balance: CameraColor? = nil, opaque: Bool = true, display: DevelopPack.Display = .displayP3
     ) {
         self.isRAW = isRAW
+        self.display = display
         let target = r.whiteBalance?.chromaticity ?? asShot
-        whiteBalance = ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
+        whiteBalance = Self.whiteBalance(asShot: asShot, target: target, camera: balance)
         if isRAW, r.cameraProfile == EditRecipe.fileProfile, let camera {
             (whiteBalance, profile) = camera.rendering(white: target, exposure: r.exposure)
         }
@@ -285,8 +303,9 @@ public struct DevelopParameters: Sendable {
         gradeMid = 0.5 - clamp(g.balance, -100, 100) / 100 * 0.25
         gradeExponent = 2 * pow(0.25, clamp(g.blending, 0, 100) / 100)
 
-        toDisplay = RGBColorSpace.rec2020.conversion(to: .displayP3)
-        fromDisplay = RGBColorSpace.displayP3.conversion(to: .rec2020)
+        // The server's constants (`mat.rs`), not a derivation of the phone's own.
+        toDisplay = display.fromRec2020
+        fromDisplay = display == .rec2020 ? .identity : DisplayMatrices.inverse(toDisplay)
 
         if let c = r.channels, !c.isIdentity {
             let known = isRAW ? sensor ?? camera?.camera : nil
@@ -296,8 +315,30 @@ public struct DevelopParameters: Sendable {
                 let balanced = Matrix3(diagonal: RGB(repeating: 1) / known.resolved(white: target).mul)
                 sites = ChannelSites(c, toWork: primaries * whiteBalance * known.proxyMatrix(developed: true) * balanced)
             }
-            finish = ChannelFinish(c, stage: stage, opaque: opaque)
+            finish = ChannelFinish(c, stage: stage, opaque: opaque, display: display)
         }
+    }
+
+    /// The global white balance on the working image, from `asShot` (the white its decoder made neutral) to `target`
+    /// (the edit's): the server's model where `camera` made the image (`CameraColor.rebalance`: its multipliers and
+    /// matrix resolved at `target`, so the phone's pixels are the server's), the re-adaptation of the working image
+    /// where the phone has no such camera (`ChromaticAdaptation.rebalance`; the two are the same matrix for a camera
+    /// whose RGB is Rec. 2020's). Measured by the develop vectors' white-balance edits (docs/TESTING.md, "The whole
+    /// develop"). The identity when the two whites are one.
+    public static func whiteBalance(asShot: Chromaticity, target: Chromaticity, camera: CameraColor?) -> Matrix3 {
+        if let camera { return camera.rebalance(from: asShot, to: target) }
+        return ChromaticAdaptation.rebalance(in: .rec2020, asShot: asShot, target: target)
+    }
+
+    /// The white that makes `mean`, a colour of the working image, grey under `whiteBalance(asShot:target:camera:)`
+    /// with it as the target: the camera's own neutral where `camera` made the image
+    /// (`CameraColor.white(neutralising:developedAt:)`, the server's `neutral_xy`), the re-adaptation's inverse
+    /// without (`ChromaticAdaptation.white(neutralising:)`). What the film negative starts from (the web's
+    /// `setNegative`): the inverted picture's mean made grey. The two picks differ for a camera of its own, so the
+    /// pick must be the model's that renders.
+    public static func white(neutralising mean: SIMD3<Double>, asShot: Chromaticity, camera: CameraColor?) -> Chromaticity {
+        if let camera { return camera.white(neutralising: mean, developedAt: asShot) }
+        return ChromaticAdaptation.white(neutralising: mean, in: .rec2020, asShot: asShot)
     }
 
     /// Whether the photo is rendered in black and white.
@@ -323,8 +364,8 @@ public struct DevelopParameters: Sendable {
     /// has adjacency, or colour film's halation.
     public var needsDensityMap: Bool { mono ? developerAdjacency != 0 : halation > 0 }
 
-    /// The display's white, encoded: where a developed file's shoulder lands.
-    public var encodedTop: Double { headroom <= 1 ? 1 : Tone.encode(headroom) }
+    /// The display's white, encoded: where a developed file's shoulder lands (`tone_top`).
+    public var encodedTop: Double { headroom <= 1 ? 1 : Tone.encode(headroom, headroom: headroom) }
 }
 
 public enum Develop {
@@ -335,8 +376,8 @@ public enum Develop {
         return RGB(one(c.x, n.x), one(c.y, n.y), one(c.z, n.z))
     }
 
-    /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), linear Rec. 2020 out (display-referred, 0 to the
-    /// headroom, within Display P3). `detail`: the pixel's detail against its surroundings (`LocalMap.detail`), 0
+    /// One pixel: linear Rec. 2020 in (scene-referred for a RAW), the display's linear space out (`display`, Display
+    /// P3 unless the caller chose another; display-referred, 0 to the headroom). `detail`: the pixel's detail against its surroundings (`LocalMap.detail`), 0
     /// where there is no map; `local`: both bands' models at the pixel (`LocalMap.model`), which Texture and Clarity
     /// read, nil without a map; `wide`: Clarity's wide band's model there (`LocalMap.wideModel`), read from process
     /// version 14 on; `haze`: the transmission's model at the pixel (`HazeMap.model`) and the airlight,
@@ -369,7 +410,7 @@ public enum Develop {
         let p = masks.map { $0.shape(global) } ?? global
         // The user's curve, then each layer's own where its mask is.
         func curves(_ v: Double) -> Double {
-            let e = Tone.sample(p.curve, v)
+            let e = Tone.sample(p.curve, v, headroom: p.headroom)
             return masks?.curved(e) ?? e
         }
         var c = p.primaries * (p.whiteBalance * input) * p.gain
@@ -440,15 +481,16 @@ public enum Develop {
         }
         e = curves(e)
         let before = c
-        c = toneApply(c, e, developed: !p.isRAW)
+        c = toneApply(c, e, developed: !p.isRAW, headroom: p.headroom)
         if p.perChannel > 0 {
             let lowest = 0.18 * exp2(p.black - 4)
             let x = RGB(
                 log2(max(before.x, lowest) / 0.18), log2(max(before.y, lowest) / 0.18),
                 log2(max(before.z, lowest) / 0.18))
             let o = RGB(
-                Tone.decode(curves(rawCurve(x.x, p))), Tone.decode(curves(rawCurve(x.y, p))),
-                Tone.decode(curves(rawCurve(x.z, p))))
+                Tone.decode(curves(rawCurve(x.x, p)), headroom: p.headroom),
+                Tone.decode(curves(rawCurve(x.y, p)), headroom: p.headroom),
+                Tone.decode(curves(rawCurve(x.z, p)), headroom: p.headroom))
             c = mix(c, ColourSteps.hueHold(before, o), p.perChannel)
         }
         c = ColourSteps.toWhite(c, p.toWhite)
@@ -459,7 +501,7 @@ public enum Develop {
         if let slide = global.slide, global.slideAmount > 0 {
             let s = Slide.colour(scene, exposures: global.slideExposures, stock: slide)
             let graded = curves(displayCurve(s, p, black: global.levelsBlack, white: global.levelsWhite, knee: 1))
-            c = mix(c, toneApply(s, graded, developed: true), global.slideAmount)
+            c = mix(c, toneApply(s, graded, developed: true, headroom: p.headroom), global.slideAmount)
         }
         if let masks, masks.contrast != 0 { c = MaskMix.contrast(c, masks.contrast, headroom: p.headroom) }
         c = ColourSteps.saturate(c, p.saturation)
@@ -489,7 +531,9 @@ public enum Develop {
         let x = RGB(log2(max(c.x, lowest) / 0.18), log2(max(c.y, lowest) / 0.18), log2(max(c.z, lowest) / 0.18))
         let mean = (x.x + x.y + x.z) / 3
         let s = x + (x - RGB(repeating: mean)) * p.filmSpread
-        return RGB(Tone.decode(curves(rawCurve(s.x, p))), Tone.decode(curves(rawCurve(s.y, p))), Tone.decode(curves(rawCurve(s.z, p))))
+        return RGB(
+            Tone.decode(curves(rawCurve(s.x, p)), headroom: p.headroom), Tone.decode(curves(rawCurve(s.y, p)), headroom: p.headroom),
+            Tone.decode(curves(rawCurve(s.z, p)), headroom: p.headroom))
     }
 
     /// The light stage: a new luminance, the colour's ratios kept. Highlights' ramp is read at the pixel's level
@@ -503,11 +547,14 @@ public enum Develop {
         return c * exp2(v - u)
     }
 
-    /// A RAW's base curve: the encoded value it gives light `u` stops from grey.
+    /// A RAW's base curve (`tone_curve_stops`): the encoded value it gives light `u` stops from grey. The shoulder's
+    /// white and the headroom over grey carry the screen's extra stops, and the encoding reaches the screen's headroom
+    /// (`tone_encode`; `srgb_encode1` on an SDR screen).
     public static func rawCurve(_ u: Double, _ p: DevelopParameters) -> Double {
         if u >= 0 {
-            return Tone.encode(0.18 * exp2(Tone.straightStops(
-                u, white: p.shoulderWhite, order: Tone.shoulderOrder, headroom: p.headroomStops)))
+            return Tone.encode(
+                0.18 * exp2(Tone.straightStops(u, white: p.shoulderWhite, order: Tone.shoulderOrder, headroom: p.headroomStops)),
+                headroom: p.headroom)
         }
         let x = clamp((u - p.black) / (p.white - p.black), 0, 1)
         return Tone.normalized(x, p.toeK, p.toePivot)
@@ -521,7 +568,9 @@ public enum Develop {
     /// `displayCurve` with these levels and knee (a colour stock's slide: the edit's own, the knee at white).
     static func displayCurve(_ c: RGB, _ p: DevelopParameters, black: Double, white: Double, knee: Double) -> Double {
         let y = max(dot(c, luma2020), 0)
-        var e = Tone.encode(y)
+        // Not `Tone.encode`, which clamps at white: exposure can take values past it, and the shoulder below is what
+        // brings them back (`tone_display_curve_in`).
+        var e = y <= 0.0031308 ? 12.92 * y : 1.055 * pow(y, 1 / 2.4) - 0.055
         let top = p.encodedTop
         if e > knee {
             e = knee < top ? knee + (top - knee) * (1 - exp((knee - e) / (top - knee))) : top
@@ -538,21 +587,21 @@ public enum Develop {
         return outLo + (outHi - outLo) * clamp(x, 0, 1)
     }
 
-    /// `c` scaled to the luminance the curves settled on, `e` encoded.
-    static func toneApply(_ c: RGB, _ e: Double, developed: Bool) -> RGB {
-        let yOut = Tone.decode(e)
+    /// `c` scaled to the luminance the curves settled on, `e` encoded (`tone_apply`).
+    static func toneApply(_ c: RGB, _ e: Double, developed: Bool, headroom: Double) -> RGB {
+        let yOut = Tone.decode(e, headroom: headroom)
         let y = dot(c, luma2020)
         if y <= 1e-10 { return developed ? RGB(repeating: yOut) : .zero }
         return c * (yOut / y)
     }
 
-    /// To Display P3, colour beyond it met (a RAW) or clipped, limited to the headroom, and back to Rec. 2020.
+    /// `output_to`: to the display's space, colour beyond it met (a RAW) or clipped, limited to the headroom; the
+    /// picture stays in that space.
     static func output(_ c: RGB, _ p: DevelopParameters) -> RGB {
         var d = p.toDisplay * c
         if p.gamutMap > 0 {
             d = ColourSteps.gamutMapJMh(c, toDisplay: p.toDisplay, amount: p.gamutMap, ceiling: p.headroom)
         }
-        d = RGB(clamp(d.x, 0, p.headroom), clamp(d.y, 0, p.headroom), clamp(d.z, 0, p.headroom))
-        return p.fromDisplay * d
+        return RGB(clamp(d.x, 0, p.headroom), clamp(d.y, 0, p.headroom), clamp(d.z, 0, p.headroom))
     }
 }

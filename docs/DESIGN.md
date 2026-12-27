@@ -30,7 +30,7 @@ alone (the camera, its gestures) stays in this repository's docs, pointing back 
 | RAW decode | Core Image `CIRAWFilter` | Apple's decoder, shipped with the OS: Apple ProRAW and the camera list Apple maintains, no licence obligations. It returns linear, scene-referred data when its look is turned off (`boostAmount = 0`, no default tone curve). A decoder of our own (DNG first, from the public spec) only if we need control `CIRAWFilter` doesn't give. LibRaw is out: LGPL/CDDL. |
 | ProRAW's own tone map | On or off, saved with each photo (`EditRecipe.cameraToneMap`), on for a new one; the switch heads Light | The owner's choices: "I would say on" after the A/B (2026-12-08), then "an On/Off setting saved by photo, with the default being On" (2026-12-08), as the web editor's Light offers it (`EditParams::camera_tone_map`). Apple's ProRAW carries a local tone map (DNG's ProfileGainTableMap) that Photos applies: without it a backlit ProRAW is far darker than in Photos (the owner's report, 2026-12-07: median 0.04 against Photos' 0.25). It is applied in the linear light before the develop (`CIRAWFilter`'s `localToneMapAmount`); saving, exporting, the loupe and Match the camera follow the photo's switch (the loupe as the picture on screen was decoded: a server photo's, whose picture is the server's proxy, never has it). **The server applies no tone map yet** (process 12; the branch below): a ProRAW with the switch On does not render as the server renders it, 0.5 to 3.1 stops apart on the owner's photos (mean ΔE2000 3 to 26; "A ProRAW, phone and server"); Off, it does (mean ΔE2000 under 0.8). Asked of the server in docs/PEER.md P-33; the default stays the owner's (On) until they say otherwise. A photo opens decoded as its edit says (read before the file is decoded); turning the switch, Undo or a version over it decodes the photo again. An edit stored before the switch has none and opens On, as the phone's single setting showed it (on by default). With it, Tonalité's default rendering comes within ΔE 2.6 of the camera's (1.6 after Match the camera), against 19.0 and 9.2 without. The web editor reads the same map from the DNG, from the DNG 1.6 specification (tonality-editor, branch `profile-gain-table-map`, not merged), and both apply it as the specification says ("The decode, as the server's", below); there an edit made before its process version 13 stays Off, as the server showed it then. |
 | The decode | As Tonalité's server decodes ("The decode, as the server's", below) | The owner's request (2026-12-08): "I want the phone and server to develop the image in the same way." Core Image's own settings for a RAW (its per-camera baseline exposure, its shadow bias, its lens corrections, its extended dynamic range for Apple's files) are set to what the server does. |
-| Rendering | Metal compute, written in Metal Shading Language | No translation layer. Half-float (`rgba16Float`) textures in linear Rec. 2020; an `MTKView` with extended dynamic range, so highlights use the iPhone's HDR screen. |
+| Rendering | Metal compute, written in Metal Shading Language | No translation layer. Half-float (`rgba16Float`) textures: the decoded photo in linear Rec. 2020, the developed picture in the display's linear space (Display P3 on screen; the file's on export; Rec. 2020 for a graded video frame, which was held to Display P3 before and to the container's gamut now, as the server's `worker/src/timeline.rs` grades), as the server's develop leaves it (2026-12-26); the camera's rendering beside the edit, undeveloped Rec. 2020, is taken to the screen's space by Present alone (`PresentSource`); an `MTKView` with extended dynamic range, so highlights use the iPhone's HDR screen. |
 | Neural | Vision first, Core ML second | Vision's subject and person masks, faces and saliency run on the Neural Engine with no model to ship. Vision has no sky (or any scene) segmentation: an iPhone photo's own mattes (sky, skin, hair, teeth, glasses, Portrait), which Core Image reads from the file, come first; other cameras' sky comes from the user's server, or later a permissive model. Core ML for anything else, with permissively licensed weights only. Depth from the photo's own depth data (Portrait mode) before any model. |
 | Edits | PhotoKit adjustment data | Edits are saved in the Photos library as our recipe (`PHAdjustmentData`) plus a rendered image. Apple Photos shows the result and can revert it; reopening in our app restores the full recipe. The Files app is a second source of photos. |
 | Photos from other apps | The share sheet: Tonalité is an editor for images and RAW files; a shared file is kept by its content's hash | The owner's ask (2026-12-08): "edit images from the share menu in Immich", which may give the outgoing file the wrong extension but usually delivers the RAW. The app declares itself an `Alternate` editor for `public.image` and `public.camera-raw-image`, so it is offered in Immich's share menu, Files and Mail; iOS copies the file into the app (`ReceivedFiles`). Its type is read from its content (ImageIO), never its name: Apple's decoders read a ProRAW named `.JPG`, or with no extension, as the RAW it is. It is kept in Application Support under a hash of its content (`shared:<hash>`), so the same photo shared again continues its edit and its history; its name gets the extension that matches. It is listed in Recent, and the twelve most recent shared files are kept (a RAW can be 100 MB): older ones leave Recent and their files go, their edits stay. It isn't in the library, so Save into Photos doesn't apply: Export makes the photo of it. The web editor's stand-in is opening a file from a folder or from Immich. A share extension was not chosen: it can't open the app, and its memory limit is too small for a RAW. A look's `.cube` file comes the same way (2026-12-16): the app declares a type for the extension, which no system type names, as a viewer of it; it goes into the LUTs and the photo open stays open, with a word on where to choose it. |
@@ -338,10 +338,18 @@ ramp from the pixel's surroundings, which the phone then didn't; ported since, b
 +40 turned the photo green where the server turns it magenta, ΔE 12), and a changed white kept its luminance where the
 server keeps its green (ΔE 0.7 at 4000 K). Process 2 is the server's white balance (`WhiteBalance`: Krystek's locus,
 tint / 3000 toward green; `rebalance` held on green); a process 1 recipe is read with its own white kept and becomes
-process 2. The rest of process 1 is process 2's. Kept since 2026-12-22 and run on every machine: the `develop`
+process 2. The rest of process 1 is process 2's. Since 2026-12-26 (the owner's choice) the white balance of a photo
+whose camera made the working image (the phone's own decode, a server's proxy) is the server's model itself
+(`CameraColor.rebalance`: multipliers and matrix resolved at the chosen white, composed into the one uniform), and
+`rebalance` stays for the files decoded without one (docs/PARITY.md, "Numerics"); the film negative's starting white
+is picked by the same model (`DevelopParameters.white(neutralising:asShot:camera:)`), so the mean it makes grey comes out grey. Kept since 2026-12-22 and run on every machine: the `develop`
 reference vectors hold `Develop.apply` to the server's pass over 528 colours and 62 edits, each read through the
 phone's translation (docs/TESTING.md, "The whole develop"); their first run found a developed file's negative and a
 layer's mixer rendered apart, fixed there.
+The eyedropper (`Develop/WhitePick.swift`; the owner, 2026-12-26) is the web's: a tap on something grey, about nine points
+of the screen of the photo as decoded averaged there, what the sensor clipped left out (`DecodedImage.clipped`), and the
+temperature and tint that make it grey by the model that renders them; on a film negative, once inverted. Its button is on
+the sheet's title line, and what to tap, or why a spot gave nothing, is said over the photo.
 
 What is not Tonalité's: on an HDR screen (headroom H over SDR white) the shoulder reaches H, its white point moves up
 log2(H) stops, the user's curve continues past 1 at slope 1, and a developed file keeps what it holds above white.
@@ -635,11 +643,11 @@ server reads them itself (`crates/raw/src/linear_dng.rs`).
 **As the preview showed it** (2026-12-25). The owner: "The pictures still come out much darker than the preview. That does
 not really follow the spirit of the project that's 'what you see is what you get'". The iPhone's sensor gives a frame a
 part of its exposure and leaves the rest to a gain, which photo mode's preview applies and its DNG states
-(`BaselineExposure`); the stand-in took no notice of it. Their photo of a dim hallway stated 3.39 stops and opened 2.24 too
+(`BaselineExposure`); the stand-in took no notice of it. One of theirs, taken in little light, stated 3.39 stops and opened 2.24 too
 dark. So a mosaic DNG of Tonalité's own camera, known by its `Software`, opens at the gain it states (`DNGFile.ownExposure`,
 in both decodes, and in the merges of its frames: a bracket, a burst and three cameras open as bright as their reference
-does). In that photo a door the preview showed at 55 of 255 opens at 54, where it had 11. Every other camera's RAW keeps the
-stand-in, as on the server, which has yet to do the same for these files (docs/PEER.md, P-74). A panorama opens as bright as the middle
+does). In that photo what the preview showed at 55 of 255 opens at 54, where it had 11. Every other camera's RAW keeps the
+stand-in, as on the server, which does the same for these files since the same day (docs/PEER.md, P-74). A panorama opens as bright as the middle
 one of its frames (docs/PANORAMA.md, "The merge", step 5; P-75).
 A photo of ours edited before opens brighter than it did, by what its file states over 1.15.
 
@@ -667,8 +675,9 @@ in every value. Between GPUs two things may differ, each by one step of a half f
 how a float becomes the half its texture stores (that Mac's AMD GPU cuts toward zero, others round), and a tie in
 one of the demosaic's direction tests, where the last bit decides (a handful of pixels in twenty million between a
 CPU and a GPU). The proxy's reduction runs on the CPU for now (`LinearPicture.reduced`: the server's reduction
-kernels are not among the phone's; asked in docs/PEER.md), with a GPU's fixed-point bilinear weights (1/256): 4,316
-of a proxy's 4,320 values to the bit.
+kernels are not among the phone's; asked in docs/PEER.md); its last bilinear pass is the server's explicit
+arithmetic (`resample.wgsl`, its S-71), not a sampler's fixed-point weights, since 2026-12-26: on the kept vectors the
+Bayer proxy's 4,320 values to the bit (4,316 with the weights emulated in 1/256 before).
 
 **Memory.** The ingest of a mosaic takes about 25 bytes a sensel at its peak (the mosaic, its normalised copy, the
 pyramid, then RCD's tiles: 0.5 GB for 20.8 MP), in two command buffers so the pyramid is let go before RCD's textures

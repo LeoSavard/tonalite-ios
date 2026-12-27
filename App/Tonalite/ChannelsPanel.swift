@@ -44,7 +44,7 @@ struct ChannelsPanel: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Where the channels change places")
-                Caption(text: "Finished picture: after every other tool. Photosites: what the sensor recorded, before the light and colour tools.")
+                Caption(text: "Finished picture: after every other tool. Photosites: the sensor's own, before light and colour.")
                     .padding(.vertical, 4)
             }
             SectionLabel(text: "Background")

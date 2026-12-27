@@ -54,6 +54,10 @@ enum Metrics {
     static let icon: CGFloat = 18
     static let controlRadius: CGFloat = 8
     static let cardRadius: CGFloat = 10
+    /// Thumbnails, and marks as small.
+    static let photoRadius: CGFloat = 6
+    /// A word's own ground: a badge, a field's.
+    static let badgeRadius: CGFloat = 4
 }
 
 /// A button of the control height. `quiet` in a bar; `panel` on a sheet; `overPhoto` on the photo, letting it through;
@@ -64,6 +68,9 @@ struct ControlButtonStyle: ButtonStyle {
     var tone: Tone = .panel
     var pressed = false
     var chip = false
+    /// Alone in a list's row, all of which takes the tap, as iOS's own does: a chip there answered on the chip only, and its
+    /// element is the row (the walk, 2026-12-25).
+    var row = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -73,7 +80,7 @@ struct ControlButtonStyle: ButtonStyle {
             .lineLimit(1)
             .fixedSize(horizontal: chip, vertical: false)
             .padding(.horizontal, chip ? 12 : 0)
-            .foregroundStyle(Color.fg)
+            .foregroundStyle(tone == .primary && !pressed ? Color.ground : Color.fg)
             .frame(minWidth: Metrics.control, minHeight: Metrics.control)
             .background {
                 let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
@@ -84,14 +91,16 @@ struct ControlButtonStyle: ButtonStyle {
                     case .quiet: Color.clear
                     case .panel: shape.fill(Color.raised).strokeBorder(Color.line, lineWidth: 1)
                     case .overPhoto: shape.fill(Color.ground.opacity(0.55)).background(.ultraThinMaterial, in: shape)
-                    case .primary: shape.fill(Color.pickGround).strokeBorder(Color.pick, lineWidth: 1)
+                    // White is what to press, the blue only what is chosen (the owner, 2026-12-25).
+                    case .primary: shape.fill(Color.fg)
                     }
                 }
             }
-            .contentShape(Rectangle().inset(by: -4))  // the 44-point target around a 36-point control
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
             .opacity(isEnabled ? 1 : 0.4)
+            .frame(maxWidth: row ? .infinity : nil, alignment: .leading)
+            .contentShape(Rectangle().inset(by: -4))  // the 44-point target around a 36-point control
     }
 }
 
@@ -123,6 +132,65 @@ extension View {
     /// Tonalité's Chip: a word button, pressed (a toggle) or checked (one of several).
     func chip(_ tone: ControlButtonStyle.Tone = .panel, pressed: Bool = false) -> some View {
         buttonStyle(ControlButtonStyle(tone: tone, pressed: pressed, chip: true))
+    }
+}
+
+/// A page's or a sheet's main action, as wide as its place and 44 points tall: white; `quiet`, outlined, beside one.
+struct WideButton: View {
+    let title: String
+    let systemImage: String
+    var quiet = false
+    let action: () -> Void
+
+    init(_ title: String, systemImage: String, quiet: Bool = false, action: @escaping () -> Void) {
+        (self.title, self.systemImage, self.quiet, self.action) = (title, systemImage, quiet, action)
+    }
+
+    var body: some View {
+        Button(action: action) { WideButtonLabel(title: title, systemImage: systemImage, quiet: quiet) }.buttonStyle(.plain)
+    }
+}
+
+/// `WideButton`'s look, for a link that is one.
+struct WideButtonLabel: View {
+    let title: String
+    let systemImage: String
+    var quiet = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous)
+        Label(title, systemImage: systemImage)
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(quiet ? Color.fg : Color.ground)
+            .background { shape.fill(quiet ? Color.clear : Color.fg).strokeBorder(quiet ? Color.line : Color.clear, lineWidth: 1) }
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+/// One of a few, always one: equal chips side by side, the lit one in the one blue (docs/STYLE.md, "Selected, or on"), as
+/// every chosen thing is. In the place of iOS's segmented control, whose chosen part is a grey among greys.
+struct ChoiceRow<Value: Hashable>: View {
+    let name: String
+    let all: [Value]
+    let chosen: Value
+    let label: (Value) -> String
+    var id: ((Value) -> String)?
+    let pick: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(all, id: \.self) { v in
+                Button { pick(v) } label: { Text(label(v)).minimumScaleFactor(0.8).padding(.horizontal, 4).frame(maxWidth: .infinity) }
+                    .controlButton(pressed: v == chosen)
+                    .accessibilityAddTraits(v == chosen ? .isSelected : [])
+                    .identified(id?(v) ?? name + "." + label(v))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
     }
 }
 
