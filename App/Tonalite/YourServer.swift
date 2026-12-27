@@ -148,6 +148,30 @@ final class YourServer {
         return false
     }
 
+    /// Where the server files what it is sent (Server's WhereFilesGo.swift), as it last answered: by the day asked
+    /// for, "" for today. Shown before a send (WhereFilesGoView.swift).
+    private var filed: [String: WhereFilesGo] = [:]
+
+    /// The server says where files go; `revision` moves when that was changed there.
+    var saysWhereFilesGo: Capabilities.Storage? {
+        if case .ready(let capabilities) = state { return capabilities.storage }
+        return nil
+    }
+
+    /// Its answer for `day` (`yyyy-mm-dd`; nil, today); nil until it is read, and from a server that doesn't say.
+    func whereFilesGo(_ day: String? = nil) -> WhereFilesGo? {
+        saysWhereFilesGo == nil ? nil : filed[day ?? ""]
+    }
+
+    /// Read again, before a send is offered: an answer that hasn't changed costs a `304`. One that can't be had leaves
+    /// the last as it was; what goes is filed by the server whatever is shown.
+    func readWhereFilesGo(_ day: String? = nil) async {
+        guard saysWhereFilesGo != nil, let device = pairing?.deviceId, let (server, token) = credentials else { return }
+        let answer = try? await client.whereFilesGo(server: server, token: token, day: day, kept: filed[day ?? ""])
+        // Another server paired meanwhile: its answers are its own.
+        if let answer, pairing?.deviceId == device { filed[day ?? ""] = answer }
+    }
+
     /// A link opened from the editor's QR code, waiting for the person to say yes: a link never pairs on its own.
     var offered: PairLink?
 
@@ -203,6 +227,7 @@ final class YourServer {
     func pair(_ link: PairLink, name: String) async throws {
         let paired = try await client.pair(link, name: name)
         if let old = pairing { await forget(old) }
+        filed = [:]
         try Keychain.save(paired.token, for: paired.deviceId)
         pairing = Pairing(server: link.server, deviceId: paired.deviceId, name: name, pairedAt: .now)
         save()
@@ -236,6 +261,8 @@ final class YourServer {
             // its opening may have run before a pairing or this answer arrived (a phone paired with the app open
             // heard nothing until it came back to the front). `listen` asks whether the app is in front.
             TimelineSync.shared.listen()
+            // Not waited for: a send that asked the server first goes on meanwhile.
+            Task { await readWhereFilesGo() }
         } catch let error as ServerError where error.unpaired {
             state = .removed
         } catch {
@@ -249,6 +276,7 @@ final class YourServer {
         TimelineSync.shared.stopListening()
         await forget(pairing)
         self.pairing = nil
+        filed = [:]
         save()
         state = .notPaired
     }

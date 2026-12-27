@@ -99,6 +99,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     /// A panorama's package sent whole and merged there (Panoramas.swift; the server's S-41 and S-45): `null`
     /// without its module `video`, missing on a server older than that.
     public let panoramas: Panoramas?
+    /// Where files go there (WhereFilesGo.swift; the server's S-72): missing on a server older than that.
+    public let storage: Storage?
 
     public struct Build: Codable, Equatable, Sendable {
         /// The release version, "0.1.1".
