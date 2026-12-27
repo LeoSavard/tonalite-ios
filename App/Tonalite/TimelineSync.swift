@@ -132,6 +132,17 @@ final class TimelineSync {
         }
     }
 
+    /// The timelines that use clip `key` and wait to be sent, sent now: before the clip's new grade is, since they were just
+    /// given the one they show (`VideoLibrary.keepTimelines`), and the server gives it to those that weren't (its S-73). The
+    /// other way round, both would change the same pieces.
+    func sendWaiting(using key: String) async {
+        guard enabled else { return }
+        for p in VideoLibrary.shared.uses(key) where links[p.id]?.dirty == true {
+            pushes[p.id]?.cancel()
+            await push(p.id)
+        }
+    }
+
     /// A timeline deleted here: deleted on the server too.
     func deleted(_ id: String) {
         pushes[id]?.cancel()

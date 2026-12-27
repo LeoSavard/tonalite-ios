@@ -250,6 +250,7 @@ final class ClipGrades {
         if sends {
             // A grade that came from there and was changed there since is not the phone's to write.
             guard mine.gradeFrom.map({ !$0.hasPrefix("server") }) ?? true else { return }
+            await TimelineSync.shared.sendWaiting(using: key)
             guard (try? await client.saveClip(server: server, token: token, key: there, edit: state.edit.applyingGrade(mine, resolved: state.grade))) != nil else { return }
             // Graded again while this was on its way: that one follows.
             guard Grade.same(library.edit(key).grade, mine.grade) else { return }

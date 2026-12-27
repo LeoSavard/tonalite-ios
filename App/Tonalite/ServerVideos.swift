@@ -243,6 +243,7 @@ final class ServerClips {
             return
         }
         saving[localKey] = .saving
+        await TimelineSync.shared.sendWaiting(using: localKey)
         let mine = VideoLibrary.shared.edit(localKey)
         let turns = ServerClipDocument.proxyTurns(clip: entry.clip, proxyUpright: entry.proxyUpright)
         do {
