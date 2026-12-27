@@ -240,6 +240,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     }
 
     /// Starts the camera and makes the developer from its first frame; with a preview, starts developing for it.
+    /// Why the camera's frames are not read, if they are not (on the frames' queue).
+    private var refusedFrame: String?
+
     public func open() throws {
         events.write("recorders", ["alive": Recorder.alive.withLock { Recorder.count }, "footprintMB": Telemetry.footprint() / 1_000_000])
         metal = MTLCreateSystemDefaultDevice()
@@ -403,7 +406,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
         // The developer is made from a frame's own description, and the writer at the developed size.
         let first: Btp2Frame? = frames.sync { latest }
-        guard let first else { throw err("no frame arrived") }
+        guard let first else { throw err(frames.sync { refusedFrame }.map { "no frame could be read: \($0)" } ?? "no frame arrived") }
         if mosaic { return try openMosaic(first) }
         let dev = try settings.developer(kernels: kernels, frame: first)
         // Compiled now, so that the take does not wait for them.
@@ -1137,8 +1140,18 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         var attachments = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any]) ?? [:]
         for (k, v) in (CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any]) ?? [:] { attachments[k] = v }
-        let info = try? Btp2Frame(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb),
-                                  bytesPerRow: CVPixelBufferGetBytesPerRow(pb), attachments: attachments)
+        var info: Btp2Frame?
+        do {
+            info = try Btp2Frame(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb),
+                                 bytesPerRow: CVPixelBufferGetBytesPerRow(pb), attachments: attachments)
+        } catch {
+            // Said once, and given as the reason if no frame is ever taken (the telephoto's Bayer pattern, 2026-12-27:
+            // the run's events ended without a word of why).
+            if refusedFrame == nil {
+                refusedFrame = "\(error)"
+                events.write("frameRefused", ["why": "\(error)"])
+            }
+        }
         if let info {
             latest = info
             if keepSample { sample = (info, pb) }
