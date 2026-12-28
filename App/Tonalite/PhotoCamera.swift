@@ -819,11 +819,11 @@ struct PhotoModeView: View {
 
     /// The flash, for a single photo of one lens; it is kept, and out, meanwhile.
     private var flash: FlashChoice { flashOffered ? FlashChoice(rawValue: flashChoice) ?? .off : .off }
-    private var flashOffered: Bool { !panoramaOn && series == nil && !threeCameras && !long }
+    private var flashOffered: Bool { !panoramaOn && series == nil && !threeCameras && !long && lens != .front }
 
     @AppStorage(PhotoOptions.lensKey) private var photoLens = CaptureCamera.main.rawValue
     /// The LiDAR sees all of the main lens's picture and of the telephoto's; of the ultra wide's, the middle quarter.
-    private var lidarSees: Bool { lens != .ultraWide }
+    private var lidarSees: Bool { lens != .ultraWide && lens != .front }
     /// The lens a photo, a bracket or a burst is taken with: the one chosen, but the main one with Three cameras (which a
     /// series puts out).
     private var lens: CaptureCamera { series != nil || !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
@@ -1479,22 +1479,27 @@ struct PhotoModeView: View {
     /// change which camera takes the capture in the standard capture mode"), a bracket's and a burst's too. Not with Three
     /// cameras, which are all of them.
     private var photoLenses: some View {
-        lensRow(lens.rawValue, tone: sideways ? .panel : .overPhoto, id: "photo.lens") { chosen in
+        lensRow(lens.rawValue, tone: sideways ? .panel : .overPhoto, id: "photo.lens", front: true) { chosen in
             photoLens = chosen.rawValue
         }
         .disabled(model.state != .ready)
     }
 
     /// In a row; sideways, one over the other.
-    private func lensRow(_ chosen: String, tone: ControlButtonStyle.Tone, id: String, pick: @escaping (CaptureCamera) -> Void) -> some View {
+    private func lensRow(_ chosen: String, tone: ControlButtonStyle.Tone, id: String, front: Bool = false, pick: @escaping (CaptureCamera) -> Void) -> some View {
         (sideways ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 4))) {
-            ForEach([CaptureCamera.ultraWide, .main, .telephoto]) { lens in
+            ForEach([CaptureCamera.ultraWide, .main, .telephoto] + (front && CaptureCamera.shown.contains(.front) ? [.front] : [])) { lens in
                 let on = chosen == lens.rawValue
                 Button {
                     pick(lens)
                 } label: {
                     VStack(spacing: 1) {
-                        Text(CaptureCamera.factors[lens] ?? "").font(.system(size: 15, weight: .semibold))
+                        // The front camera has no factor: Apple's glyph for the camera turned round.
+                        if let factor = CaptureCamera.factors[lens] {
+                            Text(factor).font(.system(size: 15, weight: .semibold))
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera").font(.system(size: 15, weight: .semibold))
+                        }
                         if on { Text(lens.name).font(.caption2) }
                     }
                     // Narrower than the other chips, as Apple's camera's lens buttons are: 6 points a side.
@@ -1676,7 +1681,7 @@ struct PhotoModeView: View {
         ZStack {
             Color.black
             if let layer = model.layer {
-                PhotoPreview(layer: layer, colour: model.inPhotoFormat ? nil : model.colour, turned: model.turned, press: press) { p in
+                PhotoPreview(layer: layer, colour: model.inPhotoFormat ? nil : model.colour, turned: model.turned, mirrored: lens == .front, press: press) { p in
                     // With a menu open the tap closes it, and focuses nothing.
                     if closeMenus() { return }
                     if model.focus(atLayerPoint: p) {
@@ -1869,6 +1874,8 @@ private struct PhotoPreview: UIViewRepresentable {
     /// The same frames in colour, drawn over it where it shows them, turned as it turns them.
     let colour: CALayer?
     let turned: CGFloat
+    /// The front camera's: the colour picture as a mirror shows it, as the preview under it is.
+    var mirrored = false
     /// Camera Control or a volume button pressed: the shutter.
     let press: () -> Void
     let tap: (CGPoint) -> Void
@@ -1877,6 +1884,7 @@ private struct PhotoPreview: UIViewRepresentable {
         var shown: AVCaptureVideoPreviewLayer?
         var colour: CALayer?
         var turned: CGFloat = 90
+        var mirrored = false
         var tap: ((CGPoint) -> Void)?
         var press: (() -> Void)?
 
@@ -1892,7 +1900,9 @@ private struct PhotoPreview: UIViewRepresentable {
             CATransaction.setDisableActions(true)
             colour.bounds = CGRect(x: 0, y: 0, width: side ? r.height : r.width, height: side ? r.width : r.height)
             colour.position = CGPoint(x: r.midX, y: r.midY)
-            colour.setAffineTransform(CGAffineTransform(rotationAngle: turned * .pi / 180))
+            // Mirrored on the screen: left for right after the turn.
+            let turn = CGAffineTransform(rotationAngle: turned * .pi / 180)
+            colour.setAffineTransform(mirrored ? turn.concatenating(CGAffineTransform(scaleX: -1, y: 1)) : turn)
             CATransaction.commit()
         }
 
@@ -1920,7 +1930,7 @@ private struct PhotoPreview: UIViewRepresentable {
             if let colour { v.layer.addSublayer(colour) }
             v.colour = colour
         }
-        v.turned = turned
+        (v.turned, v.mirrored) = (turned, mirrored)
         v.setNeedsLayout()
     }
 }

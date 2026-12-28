@@ -189,7 +189,7 @@ final class PanoramaModel {
         switch lens {
         case .telephoto: 0.5
         case .main: 0.35
-        case .ultraWide: 0.3
+        case .ultraWide, .front: 0.3
         }
     }
 

@@ -35,7 +35,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         public var series: Bool
 
         public init(threeCameras: Bool = false, depth: Bool = true, lens: CaptureCamera = .main, series: Bool = false) {
-            (self.threeCameras, self.depth) = (lens == .main && !series && threeCameras, lens != .ultraWide && depth)
+            (self.threeCameras, self.depth) = (lens == .main && !series && threeCameras, lens != .ultraWide && lens != .front && depth)
             (self.lens, self.series) = (lens, series)
         }
     }
@@ -205,7 +205,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         }
         var found: [CaptureCamera: AVCaptureDevice] = [:]
         for c in wanted {
-            if let d = AVCaptureDevice.default(c == .main ? options.lens.deviceType : c.deviceType, for: .video, position: .back) {
+            if let d = (c == .main ? options.lens : c).device {
                 found[c] = d
             } else {
                 notes.append("no \(c.label) camera on this phone")
@@ -463,7 +463,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// or otherwise, where the room asks for far more (the owner's phone, 2026-12-26: 1/120 s at ISO 640 in pitch
     /// black, and no flash on Auto).
     private var lit: Bool {
-        guard cameras == [.main], depthWay == .none, triple == nil, lensesAfter.isEmpty else { return false }
+        guard cameras == [.main], depthWay == .none, triple == nil, lensesAfter.isEmpty, options.lens != .front else { return false }
         switch lock.withLock({ (flash, light) }) {
         case (.off, _): return false
         case (.on, _): return true
@@ -1036,7 +1036,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let seen = Bracketing.Seen(first.frame)
         // The lens's focal length in a frame's pixels: what the frame says, else from its length on 35 mm film (the main
         // lens's 24 mm is 0.7 of a frame's width), else the lens's own.
-        let film = first.frame.camera.focalLength35 ?? (options.lens == .ultraWide ? 13 : options.lens == .telephoto ? 100 : 24)
+        let film = first.frame.camera.focalLength35 ?? (options.lens == .ultraWide ? 13 : options.lens == .telephoto ? 100 : options.lens == .front ? 20 : 24)
         let focal = first.frame.camera.intrinsics?.first ?? 0.7 * film / 24 * Double(first.frame.camera.width)
         var plan = Bracketing.Plan(kind, seconds: seconds, iso: iso, recorded: first.frame.recorded ?? seconds * iso, seen: seen, limits: limits,
                                    focal: focal, byHand: before.exposure == .custom)

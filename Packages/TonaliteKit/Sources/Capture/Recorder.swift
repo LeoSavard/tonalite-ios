@@ -261,7 +261,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         kernels = try Kernels(device: metal)
 
-        guard let cam = AVCaptureDevice.default(settings.camera.deviceType, for: .video, position: .back) else {
+        guard let cam = settings.camera.device else {
             throw err("no \(settings.camera.label) camera on this phone")
         }
         camera = cam
@@ -277,7 +277,11 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         // Depth beside the frames: the LiDAR scanner's camera in the same session, if the phone lets the two run
         // together; if not, the take is recorded without it and the log says why.
         var lidar: LidarPlan?
-        if settings.depth == .lidar {
+        if settings.depth == .lidar, settings.camera == .front {
+            depthNote = "the LiDAR looks the other way"
+            say("depth: \(depthNote ?? ""); the front camera records without it")
+            events.write("depth", ["asked": "lidar", "recording": false, "why": depthNote ?? ""])
+        } else if settings.depth == .lidar {
             do {
                 lidar = try lidarPlan(beside: cam, raw: raw)
             } catch {
@@ -288,7 +292,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             }
         }
         let multi = lidar != nil
-        guard let format = (multi ? raw.filter(\.isMultiCamSupported) : raw).max(by: { area($0) < area($1) }) else {
+        // The largest; of two as large (the front camera's lying and standing frames), the lying one, as every
+        // other camera's frames are: the screen and the movie turn it as the phone is held.
+        func wide(_ f: AVCaptureDevice.Format) -> Int32 { CMVideoFormatDescriptionGetDimensions(f.formatDescription).width }
+        guard let format = (multi ? raw.filter(\.isMultiCamSupported) : raw).max(by: { (area($0), wide($0)) < (area($1), wide($1)) }) else {
             throw err("This lens doesn't record at \(fps) frames a second. Choose another rate in the camera's settings.")
         }
         captureSize = CMVideoFormatDescriptionGetDimensions(format.formatDescription)

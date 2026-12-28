@@ -110,6 +110,7 @@ final class ShotLibrary {
         switch name {
         case "ultraWide": "ultra wide"
         case "telephoto": "telephoto"
+        case "front": "front camera"
         default: "main camera"
         }
     }

@@ -75,14 +75,23 @@ public enum CaptureStage: String, CaseIterable, Codable, Identifiable {
 /// Which back camera records.
 public enum CaptureCamera: String, CaseIterable, Codable, Identifiable, Sendable {
     case main, telephoto, ultraWide
+    /// The camera on the screen's side: the ultra wide one behind the square sensor, the one that gives the sensor's
+    /// own frames ('btp2': 4224 × 3024 lying, 3024 × 4224 standing, at 30 and 60 frames a second on an iPhone 17 Pro;
+    /// docs/SENSORS.md). No LiDAR, no light, no flash on that side.
+    case front
 
     public var id: String { rawValue }
+
+    public var position: AVCaptureDevice.Position { self == .front ? .front : .back }
+
+    /// The camera itself, if this phone has it.
+    public var device: AVCaptureDevice? { AVCaptureDevice.default(deviceType, for: .video, position: position) }
 
     public var deviceType: AVCaptureDevice.DeviceType {
         switch self {
         case .main: return .builtInWideAngleCamera
         case .telephoto: return .builtInTelephotoCamera
-        case .ultraWide: return .builtInUltraWideCamera
+        case .ultraWide, .front: return .builtInUltraWideCamera
         }
     }
 
@@ -91,6 +100,7 @@ public enum CaptureCamera: String, CaseIterable, Codable, Identifiable, Sendable
         case .main: return "main"
         case .telephoto: return "telephoto"
         case .ultraWide: return "ultra-wide"
+        case .front: return "front"
         }
     }
 
@@ -100,17 +110,21 @@ public enum CaptureCamera: String, CaseIterable, Codable, Identifiable, Sendable
         case .main: return "Main"
         case .telephoto: return "Telephoto"
         case .ultraWide: return "Ultra wide"
+        case .front: return "Front"
         }
     }
 
-    /// As the cameras' screens list them, widest first as Apple's camera does: the lenses this phone has.
+    /// As the cameras' screens list them, widest first as Apple's camera does, the front one last: those this phone has.
     public static var shown: [CaptureCamera] {
-        #if targetEnvironment(simulator)  // which has no camera: all three, as photo mode shows there
-        [.ultraWide, .main, .telephoto]
+        #if targetEnvironment(simulator)  // which has no camera: all of them, as photo mode shows there
+        [.ultraWide, .main, .telephoto, .front]
         #else
-        [.ultraWide, .main, .telephoto].filter { $0 == .main || AVCaptureDevice.default($0.deviceType, for: .video, position: .back) != nil }
+        [.ultraWide, .main, .telephoto, .front].filter { $0 == .main || $0.device != nil }
         #endif
     }
+
+    /// The back ones alone: a panorama's.
+    public static var shownBehind: [CaptureCamera] { shown.filter { $0 != .front } }
 
     /// Each lens's factor against the main lens, as Apple's camera writes it ("0.5×", "1×", "4×"): from this phone's
     /// triple camera (its switch-over zoom factors, which StillCamera zooms by, times the factor the system shows the

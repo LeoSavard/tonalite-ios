@@ -600,6 +600,8 @@ public final class PreviewSurface: UIView {
         }
     }
     public var onTurn: ((Int) -> Void)?
+    /// The front camera's picture: turned and mirrored as that side asks.
+    public var front = false
     /// A point of the frame (0 to 1, as the sensor reads it), where it was tapped in this view, and whether to hold.
     public var onFocus: ((CGPoint, CGPoint, Bool) -> Void)?
     public var onReset: (() -> Void)?
@@ -622,14 +624,16 @@ public final class PreviewSurface: UIView {
 
     public override func layoutSubviews() {
         super.layoutSubviews()
-        // The sensor's frames are landscape, top of the phone to the left; the interface may be held any way.
-        let t: Int
+        // The sensor's frames are landscape, top of the phone to the left; the interface may be held any way. The
+        // front camera looks the other way: lying, its frames are the other way up.
+        var t: Int
         switch window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait {
         case .landscapeRight: t = 0
         case .landscapeLeft: t = 180
         case .portraitUpsideDown: t = 270
         default: t = 90
         }
+        if front, t % 180 == 0 { t = (t + 180) % 360 }
         if t != turn {
             turn = t
             let report = onTurn
@@ -643,7 +647,11 @@ public final class PreviewSurface: UIView {
         CATransaction.setDisableActions(true)
         l.bounds = CGRect(x: 0, y: 0, width: side ? b.height : b.width, height: side ? b.width : b.height)
         l.position = CGPoint(x: b.midX, y: b.midY)
-        l.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(t) * .pi / 180))
+        // The front camera's picture as a mirror shows it (the movie is not mirrored): flipped left to right on the
+        // screen, after the turn.
+        var turnIt = CGAffineTransform(rotationAngle: CGFloat(t) * .pi / 180)
+        if front { turnIt = turnIt.concatenating(CGAffineTransform(scaleX: -1, y: 1)) }
+        l.setAffineTransform(turnIt)
         CATransaction.commit()
     }
 
@@ -685,6 +693,7 @@ public struct PreviewView: UIViewRepresentable {
 
     public func updateUIView(_ v: PreviewSurface, context: Context) {
         if v.layerToShow !== shown { v.layerToShow = shown }
+        v.front = model.lens == .front
         v.shutter?.isEnabled = !(model.listening && model.headphones != nil)
         v.setNeedsLayout()
     }
@@ -1224,7 +1233,12 @@ public struct CameraView: View {
                     model.restart(lab: lab, settings: settings.record)
                 } label: {
                     VStack(spacing: 1) {
-                        Text(CaptureCamera.factors[lens] ?? "").font(.system(size: 15, weight: .semibold))
+                        // The front camera has no factor: Apple's glyph for the camera turned round.
+                        if let factor = CaptureCamera.factors[lens] {
+                            Text(factor).font(.system(size: 15, weight: .semibold))
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera").font(.system(size: 15, weight: .semibold))
+                        }
                         if on { Text(lens.name).font(.caption2) }
                     }
                     .padding(.horizontal, 6)
