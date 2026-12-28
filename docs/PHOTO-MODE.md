@@ -160,14 +160,41 @@ slope), so that dev/crawl takes a shot and opens it in the editor. Its bracket a
 ## The picture in colour
 
 `Capture/StillMonitor.swift` (the owner, 2026-12-24: "I would like the photo camera to show the colours too rather than
-the flat image"). In 'btp2' the camera's own preview is flat and grey; each frame is drawn as the video camera's screen
-draws it (`SensorMonitor`, in the look last chosen there) on a layer over that preview, which stays under it, shows until
+the flat image"). In 'btp2' the camera's own preview is flat and grey; each frame is developed ("The look" below; until
+2026-12-28, drawn as the video camera's screen draws it) on a layer over that preview, which stays under it, shows until
 the first of ours has been on the screen, and says where a point of the frame is. What the phone taught, the same day:
 
 - The layer is made on the main thread. Made on another it was drawn thirty times in two seconds and shown never: black
   over a working camera.
 - The telephoto's and the ultra wide's frames start with red, the main camera's with blue (`Btp2Frame.readAsBGGR`).
 - `-photo.colour NO` leaves the camera's own preview alone.
+
+## The look
+
+The owner, 2026-12-27: "give the photo camera a preview of what a developed frame would look like, either by applying a
+saved preset from the library to the viewport, or simply using the ProRAW tone map that's on by default in the editor".
+
+- **What is shown is what opens.** `Render/LiveDevelop.swift`: each frame's sensels averaged by colour to 1056 × 756
+  (`Shaders/Live.metal`), through the camera's matrix at the photo's baseline exposure to the working image the editor makes
+  of the same frame's DNG, then through the editor's own develop kernel, maps and parameters, at the screen's own headroom.
+  Nothing is imitated, so nothing can drift. Held to the editor's picture of the same frame by `LiveDevelopTests`; tried on
+  twelve of the owner's photos of 2026-12-25, one place on one morning, the two are 0.2 to 0.5 ΔE2000 apart on average for a
+  new photo and at most 1.3 with any of five edits, where the picture before this was 1.8 to 5.4 from it.
+- **Developed**, the default, is a new photo as the editor opens it. The ProRAW tone map is not in it: these photos are the
+  sensor's mosaic in a DNG of ours, which carries none (only a lit photo may be ProRAW).
+- **A preset** is one saved in the editor's History (`PresetStore`), from the glyph beside ISO (`photo.look`); with the phone
+  held sideways, a chip with its name. The photo opens with it: `App/Tonalite/PhotoLook.swift` keeps the preset's own file in
+  the shot's folder (`look.json`), so the photo keeps its look whatever becomes of the preset, and what is merged there later
+  has it too. The first time the photo is opened, that is the second version of its History, "Look: …", one Undo from the
+  photo as it was taken (`PhotoEdit.start(look:)`). The file taken is the same with or without.
+- **Not on the screen**, though the photo opens with it: what belongs to one photo or is only seen at full size
+  (`EditRecipe.live`): crop, masks, retouching, the lens, depth, sharpening and noise reduction. A long exposure shows its own
+  sum as it grows, plain. While fast flash holds the camera in iOS's photo format the picture is iOS's own.
+- **The histogram and the waveform** read the sensor, whatever the look.
+- **What it costs** is said in the app's log, once a look, after 150 frames ("photo: the look: … ms on the GPU a frame, … of
+  … frames let go"). On an Intel Mac's Radeon Pro 5500M: 2.4 ms a frame for a new photo, 8.7 with Clarity and Dehaze. **Not
+  yet measured on a phone.** The edit is made into the kernel's parameters once a change, not once a frame, and the maps'
+  textures are kept from one frame to the next (`MapScratch`).
 
 ## Histogram and waveform
 

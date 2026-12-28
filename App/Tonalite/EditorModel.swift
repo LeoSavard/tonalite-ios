@@ -2215,7 +2215,7 @@ final class EditorModel {
     /// the history doesn't (made on another device) becomes the current version. `crop`: the crop the photo's file
     /// asks for (`fileCrop`); a photo never edited opens cropped to it, as its first version here
     /// (`PhotoEdit.start`), and on a server shown so and saved with the edit's first save (`PhotoEdit.opening`).
-    private func beginEdit(key: String, photos: EditRecipe, crop: Crop? = nil) -> EditRecipe {
+    private func beginEdit(key: String, photos: EditRecipe, crop: Crop? = nil, look: Preset? = nil) -> (EditRecipe, before: EditRecipe?) {
         editKey = key
         photoKey = key
         copy = nil
@@ -2225,11 +2225,13 @@ final class EditorModel {
             pendingServerHistory = nil
             let stored = PhotoEdit(history: History(server: pending))
             edit = stored
-            return stored.opening(cropped: crop)
+            return (stored.opening(cropped: crop), nil)
         }
-        var stored: PhotoEdit
+        var stored: PhotoEdit, first = false
         do {
-            stored = try store?.load(key) ?? PhotoEdit(history: History(current: photos))
+            let kept = try store?.load(key)
+            first = kept == nil
+            stored = kept ?? PhotoEdit(history: History(current: photos))
         } catch {
             notice = "This photo's saved history couldn't be read; it starts again from the edit Photos holds."
             stored = PhotoEdit(history: History(current: photos))
@@ -2240,9 +2242,16 @@ final class EditorModel {
             stored.draft = nil
         }
         stored.start(cropped: crop, session: editSession)
+        var before: EditRecipe?
+        if first, let look {
+            let plain = stored.current
+            var seen = plain
+            look.apply(to: &seen)
+            if stored.start(look: seen, named: "Look: \(look.name)", session: editSession) { before = plain }
+        }
         edit = stored
         persist()
-        return stored.current
+        return (stored.current, before)
     }
 
     // MARK: Virtual copies (the web's module `copies`, VirtualCopies.svelte and edit-session's `newCopy`)
@@ -2512,11 +2521,12 @@ final class EditorModel {
         phase = .loading
         loading = Task {
             do {
-                let received = try await Task.detached(priority: .userInitiated) {
+                let (received, look) = try await Task.detached(priority: .userInitiated) {
                     defer { SharedInbox.discard(url) }
-                    return try ReceivedFiles.receive(url, into: directory)
+                    // A shot of this phone's camera: with the look its screen had.
+                    return (try ReceivedFiles.receive(url, into: directory), PhotoLook.kept(beside: url))
                 }.value
-                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge)
+                try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge, look: look)
             } catch is CancellationError {
             } catch {
                 phase = .failed("\(error)")
@@ -2546,8 +2556,10 @@ final class EditorModel {
         }
     }
 
-    /// Opens a file kept in the app, and continues the edit kept under `key`.
-    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true, grading: String? = nil) async throws {
+    /// Opens a file kept in the app, and continues the edit kept under `key`; opened for the first time, it begins with
+    /// `look`, the preset it was taken with.
+    private func openFile(_ url: URL, key: String, fileName: String, longEdge: Int, recent: Bool = true, grading: String? = nil,
+                          look: Preset? = nil) async throws {
         guard let decoder else { return }
         let toneMap = toneMapToOpen(key: key, photos: EditRecipe())
         noteFirstOpen(raw: ImageDecoder.isRAW(url))
@@ -2561,7 +2573,7 @@ final class EditorModel {
         recentKey = recent ? key : nil
         self.grading = grading
         show(decoded, key: key, photos: EditRecipe(), fileName: fileName, source: url, longEdge: longEdge, toneMap: toneMap,
-             crop: FileCrop.asked(by: url, decoded: decoded.fullSize), around: around)
+             crop: FileCrop.asked(by: url, decoded: decoded.fullSize), around: around, look: look)
         if recent { RecentStore.shared.opened(key, fileName: fileName) }
     }
 
@@ -2578,7 +2590,7 @@ final class EditorModel {
     /// file). `toneMap`: whether it was decoded with its own tone map.
     private func show(
         _ decoded: DecodedImage, key: String, photos: EditRecipe, fileName: String, source: URL?, longEdge: Int,
-        toneMap: Bool, loupe: PhotoSource? = nil, crop: Crop? = nil, around: FileSurround? = nil
+        toneMap: Bool, loupe: PhotoSource? = nil, crop: Crop? = nil, around: FileSurround? = nil, look: Preset? = nil
     ) {
         renderer?.asShot = decoded.asShot
         renderer?.sensor = decoded.camera
@@ -2607,10 +2619,12 @@ final class EditorModel {
         asShot = WhiteBalance(decoded.asShot)
         savedRecipe = photos
         fileCrop = crop
-        let current = beginEdit(key: key, photos: photos, crop: crop)
+        let (current, before) = beginEdit(key: key, photos: photos, crop: crop, look: look)
         recipe = current
         renderer?.recipe = current
         startHistory(at: current)
+        // The look it was taken with, one Undo away from the photo as it was.
+        if let before { undoStack = [before] }
         filename = fileName
         // The iPhone's own photo: its masks made at once, Vision's subject among them, so that Subject is offered
         // only where one was found (the owner, 2026-12-18); a version on your server's masks reads those.

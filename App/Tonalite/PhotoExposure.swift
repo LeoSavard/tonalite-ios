@@ -7,8 +7,10 @@
 // shutter. A shutter longer than one frame may be is a long exposure: its frames are added while the picture shows the
 // sum growing brighter, and the shutter button stops it short. A chip at the row's far end, Mode, says what the shutter
 // takes: a single photo, HDR (a bracket) or a burst ("Brackets and bursts"). One of the three always is, so none is
-// tapped again to leave it (the owner, 2026-12-25).
+// tapped again to leave it (the owner, 2026-12-25). Between them Look, the picture as it is developed: Developed or a
+// preset (PhotoLook.swift).
 
+import Server
 import Still
 import SwiftUI
 
@@ -47,11 +49,14 @@ struct ExposureControls: View {
     @Binding var open: Menu?
     /// The histogram or the waveform over the picture, or neither.
     @Binding var scope: ScopeTool?
+    /// The preset the picture is developed with, by its id, empty for Developed; and those there are.
+    @Binding var look: String
+    let presets: [Preset]
 
     /// The row of chips alone, the open menu alone (over the picture, which keeps its size), or both, one under the other.
     var part = Part.both
 
-    enum Menu { case shutter, iso, series, scope }
+    enum Menu { case shutter, iso, look, series, scope }
     /// `column` and `scope`: the row in two parts, for the column beside the picture held sideways.
     enum Part { case row, column, scope, menu, both }
 
@@ -99,6 +104,18 @@ struct ExposureControls: View {
                     iso = i
                     open = nil
                 }
+            case .look:
+                // By their ids: two presets may have one name. One removed since is Developed.
+                values([""] + presets.map(\.id), chosen: seen?.id ?? "", label: { id in presets.first { $0.id == id }?.name ?? "Developed" },
+                       id: { id in "photo.look." + (presets.firstIndex { $0.id == id }.map(String.init) ?? "developed") }) { id in
+                    look = id
+                    open = nil
+                }
+                if presets.isEmpty {
+                    Text("Presets saved in the editor’s History are listed here.")
+                        .font(.caption).foregroundStyle(Color.fg2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             case .series:
                 if let series {
                     // One is always lit: what is chosen is itself an optional, nil for a single photo.
@@ -119,18 +136,42 @@ struct ExposureControls: View {
             }
     }
 
-    /// Shutter, ISO and Mode at one width, filling the column.
+    /// Shutter, ISO and Mode at one width, filling the column, and Look under them.
     private var column: some View {
-        HStack(spacing: 8) {
-            hand
-            seriesChip
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                hand
+                seriesChip
+            }
+            lookChip
         }
     }
 
     @ViewBuilder private var own: some View {
         hand
+        lookChip
         scopeChip
     }
+
+    private var seen: Preset? { presets.first { $0.id == look } }
+
+    /// A word and its value where there is room, in the column; a glyph in the row, which with a fifth worded chip would be
+    /// two, and the picture smaller. The name is said over the picture as it is chosen (PhotoModeView's `menuNotes`).
+    private var lookChip: some View {
+        Group {
+            if part == .column {
+                stacked("Look", seen?.name ?? "Developed", on: open == .look || seen != nil, action: openLook)
+            } else {
+                Button(action: openLook) { Image(systemName: "camera.filters") }
+                    .buttonStyle(ControlButtonStyle(tone: .panel, pressed: open == .look || seen != nil, chip: true))
+            }
+        }
+        .accessibilityLabel("Look " + (seen?.name ?? "Developed"))
+        .accessibilityAddTraits(seen != nil ? .isSelected : [])
+        .identified("photo.look")
+    }
+
+    private func openLook() { open = open == .look ? nil : .look }
 
     /// Shutter and ISO, each opening its values.
     @ViewBuilder private var hand: some View {
@@ -146,7 +187,7 @@ struct ExposureControls: View {
 
     private var scopeChip: some View {
         Button { open = open == .scope ? nil : .scope } label: {
-            Image(systemName: "waveform.path.ecg.rectangle").padding(.horizontal, 6)
+            Image(systemName: "waveform.path.ecg.rectangle")
         }
         .buttonStyle(ControlButtonStyle(tone: .panel, pressed: open == .scope || scope != nil, chip: true))
         .accessibilityLabel("Histogram and waveform")
@@ -201,8 +242,8 @@ struct ExposureControls: View {
         }
     }
 
-    /// A control over its value, small, as the top row's chips and the video camera's are: four fit in one row, the picture
-    /// keeping its size.
+    /// A control over its value, small, as the top row's chips and the video camera's are: with Look and the scopes, two
+    /// glyphs, five fit in one row at their longest values on a phone 390 points wide, the picture keeping its size.
     private func stacked(_ title: String, _ value: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 1) {
@@ -210,7 +251,7 @@ struct ExposureControls: View {
                 Text(value).font(.subheadline.weight(.medium).monospacedDigit())
             }
             .lineLimit(1).fixedSize(horizontal: part != .column, vertical: true).minimumScaleFactor(0.7)
-            .frame(minWidth: 52, maxWidth: part == .column ? .infinity : nil).padding(.horizontal, part == .column ? 0 : 6)
+            .frame(minWidth: 52, maxWidth: part == .column ? .infinity : nil)
         }
         .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: part != .column))
         .accessibilityLabel(title + " " + value)
