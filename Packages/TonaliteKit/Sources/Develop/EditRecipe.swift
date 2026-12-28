@@ -125,6 +125,21 @@ public struct EditRecipe: Codable, Sendable, Hashable {
 
     public init() {}
 
+    /// What of this edit shows on a camera's moving picture (Render's LiveDevelop): not what belongs to one photo, its crop,
+    /// spots, masks, lens and depth, nor what is only seen at a photo's full size, sharpening and noise reduction.
+    public var live: EditRecipe {
+        var r = self
+        (r.geometry, r.spots, r.masks, r.masksFrom) = (nil, [], [], nil)
+        (r.lens, r.defringe, r.detail, r.lensBlur, r.haze) = (nil, nil, nil, nil, 0)
+        return r
+    }
+
+    /// Whether it draws otherwise from one camera's white to another's: a white of its own, a film exposed under the
+    /// photo's, or the channels, which reach the photosites.
+    public var readsCamera: Bool {
+        whiteBalance != nil || monochrome?.light == "white-balance" || film?.light == "white-balance" || channels != nil
+    }
+
     /// Whether Clarity is the one calibrated to the common range (process 3 on; the server's 14 on).
     public var clarityCalibrated: Bool { process >= Self.clarityProcess }
 
