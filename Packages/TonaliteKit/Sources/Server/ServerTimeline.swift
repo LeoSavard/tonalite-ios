@@ -119,7 +119,7 @@ extension ServerTimeline {
         guard case .object(var top) = try project(p, keys: keys) else { return .null }
         top["id"] = .string(id)
         if case .object(let before)? = previous {
-            for (k, v) in before where top[k] == nil && !["head", "forked", "merged", "conflict"].contains(k) { top[k] = v }
+            for (k, v) in before where top[k] == nil && !["head", "forked", "merged", "conflict", "clamped"].contains(k) { top[k] = v }
             for (list, known) in [("items", itemFields), ("audio", soundFields), ("overlays", overlayFields)] {
                 guard case .array(let now)? = top[list], case .array(let then)? = before[list] else { continue }
                 var old: [String: [String: JSONValue]] = [:]
