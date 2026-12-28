@@ -441,6 +441,7 @@ private struct FilmTile: View {
     @State private var imported = ImportedFootage.shared
     @State private var server = YourServer.shared
     @State private var deleting = false
+    @State private var sending: ToSend?
 
     private var details: String {
         let edit = library.edit(clip.key)
@@ -463,6 +464,7 @@ private struct FilmTile: View {
         .confirmationDialog(question, isPresented: $deleting, titleVisibility: .visible) {
             Button(clip.onServer ? "Remove from this iPhone" : "Delete", role: .destructive, action: delete)
         } message: { Text(consequence) }
+        .sendSheet($sending)
     }
 
     private var question: String {
@@ -492,18 +494,12 @@ private struct FilmTile: View {
                     Task { await imported.freeUpSpace(clip.key) }
                 }
             } else if !imported.onServer(clip.key) {
-                let title = imported.standing(clip.key) == .phone ? "Send it to your server" : imported.line(for: clip.key)
-                // The folder alone (a menu's second line): the server's example names a file that isn't this one.
-                let goes = imported.standing(clip.key) == .phone
-                    ? server.whereFilesGo()?.kind(WhereFilesGo.imports).map { "Where it goes: \($0.folder)" } : nil
-                Button {
-                    Task { await imported.send([clip.key], asked: true) }
-                } label: {
-                    Label(title, systemImage: "arrow.up.circle")
-                    if let goes { Text(goes) }
+                Button(imported.standing(clip.key) == .phone ? "Send it to your server" : imported.line(for: clip.key),
+                       systemImage: "arrow.up.circle") {
+                    Task {
+                        sending = await imported.toSend(clip.key, name: clip.name) { Task { await imported.send([clip.key], asked: true) } }
+                    }
                 }
-                // VoiceOver reads a menu's first line alone.
-                .accessibilityLabel(goes.map { "\(title). \($0)" } ?? title)
                 .disabled(imported.standing(clip.key) != .phone || imported.sending)
             }
         }

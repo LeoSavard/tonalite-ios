@@ -285,17 +285,17 @@ reach a server behind the user's own domain. So the server gets a `devices` modu
   and TonaliteKit's `Server`.
 - **Offers follow the server.** The app offers a server feature only when the server's capabilities list its
   module ("Sky (from your server)").
-- **Where files go** (the owner, 2026-12-26: "Different servers will have different storage configurations, and the
-  clients must respect them. I want this to be an information the phone app can obtain from the server once paired";
-  the server's S-72, its docs/DEVICES.md, "Where files go"). `GET /api/device/storage` names, for each kind the server
-  takes, the folder and an example for a day. The app shows the server's label and example as they come, under "Where
-  files go on photos.example.com": every kind in Settings → Your server; takes beside Send in Takes and on a take's page;
-  a video still to send in Export on your server; a panorama on its page; each by the day of what goes, which the server
-  files by. A video's own menu says the folder alone, since the example names another file. It is read once paired, and
-  again as each send is offered (its `ETag`; `304` while nothing changed). The app never renders the server's
-  template, and files and names nothing by the answer: the server files. It is set on the web, in Settings → Storage. A
-  server older than that shows nothing. Code: `Server/WhereFilesGo.swift`, `YourServer.readWhereFilesGo`,
-  `WhereFilesGoView.swift`.
+- **Before anything goes, where it goes** (the owner, 2026-12-26: "Different servers will have different storage
+  configurations, and the clients must respect them. I want this to be an information the phone app can obtain from the
+  server once paired"; and 2026-12-28: shown "only when transferring files to the server to keep the page light […] the path
+  for each type of file is shown before the confirmation step"; the server's S-72, its docs/DEVICES.md, "Where files go").
+  Every send a person asks for (Takes, a take's page, a video's menu, a video still to send in Export on your server, a
+  panorama) opens one sheet: what goes and how much, a word where the phone is not on Wi-Fi, and for each kind the server's
+  own label and example, by the day of what goes, then Send or Cancel. The pages themselves, Settings among them, list no
+  place. `GET /api/device/storage` is read as the sheet opens (its `ETag`; `304` while nothing changed). The app never
+  renders the server's template, and files and names nothing by the answer: the server files. It is set on the web, in
+  Settings → Storage. A server older than that has no place to show. What goes by itself (Settings → Camera) asks nothing.
+  Code: `Server/WhereFilesGo.swift`, `YourServer.readWhereFilesGo`, `WhereFilesGoView.swift` (`ToSend`, `sendSheet`).
 - **Background transfers.** Uploads and downloads use a background `URLSession`, so they go on while the app is
   suspended; a local notification says when a result is back. The server can't push: Apple's push service needs
   the app's own key.
