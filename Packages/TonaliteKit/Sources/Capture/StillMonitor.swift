@@ -207,11 +207,13 @@ public final class StillMonitor: @unchecked Sendable {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: f.wordsPerRow, height: f.height, mipmapped: false)
         d.usage = [.shaderRead]
         d.storageMode = .shared
-        if f.firstRow == 0 {
+        // Bound as it is only where its rows are a multiple of 16 bytes: Metal stops the app at any other, as it would at the
+        // front camera's standing frames, 3024 sensels in 4536 bytes a row (docs/SENSORS.md).
+        if f.firstRow == 0, CVPixelBufferGetBytesPerRow(pb) % 16 == 0 {
             guard let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else { return nil }
             return live.gpu.device.makeTexture(descriptor: d, iosurface: surface, plane: 0)
         }
-        // Read from its second row (`Btp2Frame.firstRow`): copied, a surface being bound whole.
+        // Such rows, or a frame read from its second (`Btp2Frame.firstRow`; a surface is bound whole): copied.
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(pb), let t = live.gpu.device.makeTexture(descriptor: d) else { return nil }
