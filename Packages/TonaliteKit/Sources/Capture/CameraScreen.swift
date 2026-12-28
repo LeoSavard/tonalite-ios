@@ -306,7 +306,7 @@ public final class CameraModel: ObservableObject {
                 DispatchQueue.main.async {
                     self.state = .failed(why.contains("frames a second") ? why
                         : lens == .main ? "The camera didn't start. Leave it and open it again."
-                        : "The \(lens.label) camera didn't start. Choose another lens under Take, or leave and open it again.")
+                        : "The \(lens.label) camera didn't start. Choose another lens, or leave and open it again.")
                 }
             }
         }
@@ -922,6 +922,7 @@ public struct CameraView: View {
             .overlay(alignment: .bottom) {
                 VStack(spacing: 8) {
                     if showsKey && open == nil { falseColourKey.allowsHitTesting(false) }
+                    if script == nil, open == nil, model.state != .recording, CaptureCamera.shown.count > 1 { lenses }
                     // One chip, in the middle (the owner, 2026-12-25): whether it records, and for how long; what is held;
                     // what clips. An open menu is under it.
                     standing.allowsHitTesting(false)
@@ -930,8 +931,9 @@ public struct CameraView: View {
                 }
                 .padding(8)
             }
-            // What the settings just chosen do, once their menu is closed: over the chip at the foot, and gone by itself.
-            .settingNotes(open: open != nil, now: { CameraNotes.now(model) }, inset: 44)
+            // What the settings just chosen do, once their menu is closed: over the chip at the foot (and the lenses, between
+            // takes), and gone by itself.
+            .settingNotes(open: open != nil, now: { CameraNotes.now(model) }, inset: model.state == .recording ? 44 : 96)
             .overlay {
                 switch model.state {
                 case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
@@ -1209,6 +1211,35 @@ public struct CameraView: View {
         .accessibilityLabel("False colour: red clipped, yellow within half a stop of the clip, pink a stop over middle grey, green middle grey, blue three to five stops under it, purple in the noise")
     }
 
+    /// The lens, on the foot of the picture as in photo mode and as Apple's camera has it (the owner, 2026-12-27: "the
+    /// same control to switch between lenses as the photo mode"): each by its factor, the lit one with its whole name
+    /// under it. The camera opens again with the lens chosen; between takes, and when a lens did not start.
+    private var lenses: some View {
+        HStack(spacing: 4) {
+            ForEach(CaptureCamera.shown) { lens in
+                let on = model.lens == lens
+                Button {
+                    guard !on else { return }
+                    settings.record.camera = lens
+                    model.restart(lab: lab, settings: settings.record)
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(CaptureCamera.factors[lens] ?? "").font(.system(size: 15, weight: .semibold))
+                        if on { Text(lens.name).font(.caption2) }
+                    }
+                    .padding(.horizontal, 6)
+                    .fixedSize()
+                }
+                .buttonStyle(ControlButtonStyle(tone: .overPicture, pressed: on))
+                .fixedSize()
+                .accessibilityLabel("The \(lens.label) lens")
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .identified("camera.lens.\(lens.rawValue)")
+            }
+        }
+        .disabled(!model.canOpenAgain)
+    }
+
     private var recordLabel: String {
         let s = model.status
         switch model.state {
@@ -1243,9 +1274,6 @@ public struct CameraView: View {
         } else {
             CameraControlPanel(model: model, panel: p, canChangeRate: script == nil, onRate: { fps in
                 settings.record.fps = fps
-                model.restart(lab: lab, settings: settings.record)
-            }, onLens: { lens in
-                settings.record.camera = lens
                 model.restart(lab: lab, settings: settings.record)
             }, close: closePanel)
         }

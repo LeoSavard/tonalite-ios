@@ -293,13 +293,23 @@ final class CameraScreensCrawl: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         // Turned and back, the screen is in sight again (Capture's Turning.swift).
         XCTAssertTrue(app.buttons["Record"].isHittable, "turned back, the record button is not to be reached")
-        // The lens is chosen on the camera's own screen, under Take; and the settings open whether or not the camera
-        // started (the owner, 2026-12-27: a lens that failed could not be changed back).
-        let take = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Take,")).firstMatch
-        take.tap()
-        XCTAssertTrue(app.buttons["main"].firstMatch.waitForExistence(timeout: 3), "Take has no lens to choose")
-        keep(app, "video mode, Take")
-        take.tap()
+        // The lenses stand on the foot of the picture, as in photo mode; and the settings open whether or not the
+        // camera started (the owner, 2026-12-27: a lens that failed could not be changed back).
+        let picture = app.descendants(matching: .any)["camera.picture"].firstMatch.frame
+        for lens in ["ultraWide", "main", "telephoto"] {
+            let b = app.buttons["camera.lens.\(lens)"]
+            XCTAssertTrue(b.exists && picture.contains(b.frame), "video has no \(lens) lens on the picture's foot")
+        }
+        XCTAssertTrue(app.buttons["camera.lens.main"].isSelected, "the main lens is not the one lit")
+        // A touch where the lens is chooses it: the camera opens again with it (and here, with no camera, fails again).
+        app.buttons["camera.lens.telephoto"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let lit = NSPredicate(format: "selected == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.telephoto"])], timeout: 10),
+                       .completed, "a touch on the telephoto's button did not choose it")
+        keep(app, "video mode, the telephoto chosen")
+        app.buttons["camera.lens.main"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.main"])], timeout: 10),
+                       .completed, "a touch on the main lens's button did not choose it")
         XCTAssertTrue(app.buttons["Settings"].firstMatch.isEnabled, "the camera's settings cannot be opened")
         photo.tap()
         XCTAssertTrue(shutter.waitForExistence(timeout: 15), "photo mode did not come")

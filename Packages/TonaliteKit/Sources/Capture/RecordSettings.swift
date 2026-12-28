@@ -94,19 +94,43 @@ public enum CaptureCamera: String, CaseIterable, Codable, Identifiable, Sendable
         }
     }
 
-    /// In a few letters, beside the rate on the camera's Take button.
-    public var short: String {
+    /// Its whole name, under the lit lens's factor.
+    public var name: String {
         switch self {
-        case .main: return "main"
-        case .telephoto: return "tele"
-        case .ultraWide: return "ultra"
+        case .main: return "Main"
+        case .telephoto: return "Telephoto"
+        case .ultraWide: return "Ultra wide"
         }
     }
 
-    /// As the camera screen lists them: the main one first, the lenses this phone has.
+    /// As the cameras' screens list them, widest first as Apple's camera does: the lenses this phone has.
     public static var shown: [CaptureCamera] {
-        allCases.filter { $0 == .main || AVCaptureDevice.default($0.deviceType, for: .video, position: .back) != nil }
+        #if targetEnvironment(simulator)  // which has no camera: all three, as photo mode shows there
+        [.ultraWide, .main, .telephoto]
+        #else
+        [.ultraWide, .main, .telephoto].filter { $0 == .main || AVCaptureDevice.default($0.deviceType, for: .video, position: .back) != nil }
+        #endif
     }
+
+    /// Each lens's factor against the main lens, as Apple's camera writes it ("0.5×", "1×", "4×"): from this phone's
+    /// triple camera (its switch-over zoom factors, which StillCamera zooms by, times the factor the system shows the
+    /// ultra wide's as), else the iPhone 17 Pro's (13, 24 and 100 mm), as in the simulator. Photo and video show the same.
+    public static let factors: [CaptureCamera: String] = {
+        var factors: [CaptureCamera: Double] = [.ultraWide: 0.5, .main: 1, .telephoto: 4]
+        #if os(iOS)
+        if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
+            let switches = triple.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue)
+            let shown = Double(triple.displayVideoZoomFactorMultiplier)
+            if switches.count >= 2, shown > 0 {
+                factors = [.ultraWide: shown, .main: switches[0] * shown, .telephoto: switches[switches.count - 1] * shown]
+            }
+        }
+        #endif
+        return factors.mapValues { value in
+            let tenths = (value * 10).rounded() / 10
+            return (tenths == tenths.rounded() ? String(Int(tenths)) : String(format: "%.1f", tenths)) + "×"
+        }
+    }()
 }
 
 /// Depth recorded beside a take (NLECapture's Depth.swift).
