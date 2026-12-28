@@ -38,8 +38,8 @@ public final class StillMonitor: @unchecked Sendable {
     private var sized = false
     private var said: Set<String> = []
     private var size = (width: 0, height: 0)
-    /// What the look costs, said once for each: the frames drawn with it, their time on the GPU, those let go meanwhile.
-    private var cost = (frames: 0, seconds: 0.0, skipped: 0, said: false)
+    /// What the look has cost since it was chosen: the frames drawn with it, their time on the GPU, those let go meanwhile.
+    private var spent = (frames: 0, seconds: 0.0, skipped: 0)
     // On the frames' queue.
     private var slot = 0
 
@@ -79,7 +79,16 @@ public final class StillMonitor: @unchecked Sendable {
     /// What the frames are developed with from the next one on; from any thread.
     public func show(look: LiveDevelop.Look) {
         live.look = look
-        lock.withLock { cost = (0, 0, 0, false) }
+        lock.withLock { spent = (0, 0, 0) }
+    }
+
+    /// What the look costs, in words, for the notes of the photo taken with it: known on the phone alone. Nil before its
+    /// first second.
+    public var cost: String? {
+        let s = lock.withLock { spent }
+        guard s.frames >= 30 else { return nil }
+        return String(format: "the look on the screen: %.1f ms on the GPU a frame, %d of %d frames let go", s.seconds / Double(s.frames) * 1000,
+                      s.skipped, s.frames + s.skipped)
     }
 
     /// How much brighter than SDR white the screen can show now.
@@ -92,7 +101,7 @@ public final class StillMonitor: @unchecked Sendable {
     /// One frame, on the frames' queue. Skipped while two are still on the GPU.
     public func draw(_ pb: CVPixelBuffer) {
         guard lock.withLock({ () -> Bool in
-            if !ended, inFlight >= 2 { cost.skipped += 1 }
+            if !ended, inFlight >= 2 { spent.skipped += 1 }
             return !ended && inFlight < 2
         }) else { return }
         // Thirty frames a second of textures and command buffers: let go at each, not when the queue pleases.
@@ -137,7 +146,7 @@ public final class StillMonitor: @unchecked Sendable {
         cmd.addCompletedHandler { [self] c in
             // The camera's buffer held until the frame has been read.
             _ = (pb, words)
-            measure(c.gpuEndTime - c.gpuStartTime)
+            lock.withLock { (spent.frames, spent.seconds) = (spent.frames + 1, spent.seconds + c.gpuEndTime - c.gpuStartTime) }
             let go = lock.withLock { () -> Bool in
                 inFlight -= 1
                 guard c.status == .completed, !ended, sized, !showing else { return false }
@@ -153,22 +162,6 @@ public final class StillMonitor: @unchecked Sendable {
             }
         }
         cmd.commit()
-    }
-
-    /// The mean of a look's first hundred and fifty frames, five seconds of them, in the app's log: what a look costs is
-    /// known on the phone alone.
-    private func measure(_ seconds: Double) {
-        let done = lock.withLock { () -> (frames: Int, seconds: Double, skipped: Int, said: Bool)? in
-            guard !cost.said else { return nil }
-            (cost.frames, cost.seconds) = (cost.frames + 1, cost.seconds + seconds)
-            guard cost.frames == 150 else { return nil }
-            cost.said = true
-            return cost
-        }
-        if let done {
-            say(String(format: "photo: the look: %.1f ms on the GPU a frame, %d of %d frames let go", done.seconds / Double(done.frames) * 1000,
-                       done.skipped, done.frames + done.skipped))
-        }
     }
 
     /// A drawn picture to the screen, on `screen`; the layer covers the camera's own once one has been seen there.

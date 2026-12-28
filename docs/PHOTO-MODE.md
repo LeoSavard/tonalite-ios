@@ -191,8 +191,8 @@ saved preset from the library to the viewport, or simply using the ProRAW tone m
   (`EditRecipe.live`): crop, masks, retouching, the lens, depth, sharpening and noise reduction. A long exposure shows its own
   sum as it grows, plain. While fast flash holds the camera in iOS's photo format the picture is iOS's own.
 - **The histogram and the waveform** read the sensor, whatever the look.
-- **What it costs** is said in the app's log, once a look, after 150 frames ("photo: the look: … ms on the GPU a frame, … of
-  … frames let go"). On an Intel Mac's Radeon Pro 5500M: 2.4 ms a frame for a new photo, 8.7 with Clarity and Dehaze. **Not
+- **What it costs** is in each shot's notes (`shot.json`: "the look on the screen: … ms on the GPU a frame, … of … frames let
+  go", since the look was chosen). On an Intel Mac's Radeon Pro 5500M: 2.4 ms a frame for a new photo, 8.7 with Clarity and Dehaze. **Not
   yet measured on a phone.** The edit is made into the kernel's parameters once a change, not once a frame, and the maps'
   textures are kept from one frame to the next (`MapScratch`).
 

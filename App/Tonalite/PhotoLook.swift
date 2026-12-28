@@ -13,6 +13,7 @@ import Develop
 import Foundation
 import Render
 import Server
+import Still
 
 enum PhotoLook {
     /// The preset chosen, by its id; empty is Developed. One since removed is Developed again.
@@ -41,7 +42,12 @@ enum PhotoLook {
 
     /// Kept with the shot in `folder`; nothing for Developed. A look that cannot be written leaves the photo as it was
     /// taken: never a reason to lose it.
-    nonisolated static func keep(_ preset: Preset?, in folder: URL) {
+    /// `cost`, what drawing it took on this phone, goes with the shot's notes.
+    nonisolated static func keep(_ preset: Preset?, in folder: URL, cost: String? = nil) {
+        if let cost, var shot = try? Shot.read(folder) {
+            shot.notes.append(cost)
+            try? shot.write(folder)
+        }
         guard let data = try? preset?.file() else { return }
         try? data.write(to: folder.appendingPathComponent(fileName), options: .atomic)
     }

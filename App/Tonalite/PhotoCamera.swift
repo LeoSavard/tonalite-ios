@@ -166,6 +166,15 @@ final class PhotoModel {
         #endif
     }
 
+    /// What drawing it has taken so far, for the shot's notes.
+    private var lookCost: String? {
+        #if targetEnvironment(simulator)
+        nil
+        #else
+        monitor?.cost
+        #endif
+    }
+
     #if !targetEnvironment(simulator)
     @ObservationIgnored private var lookTask: Task<Void, Never>?
     @ObservationIgnored private var screenTask: Task<Void, Never>?
@@ -483,7 +492,7 @@ final class PhotoModel {
         Task {
             do {
                 let shot = try await Task.detached(priority: .userInitiated, operation: work).value
-                PhotoLook.keep(look, in: folder)
+                PhotoLook.keep(look, in: folder, cost: lookCost)
                 let taken = LastShot(folder: folder, shot: shot)
                 last = taken
                 Takes.shared.say("shot: \(folder.lastPathComponent), " + shot.cameras.map(\.name).joined(separator: ", ")
@@ -530,7 +539,7 @@ final class PhotoModel {
             var taken: LastShot?
             do {
                 let shot = try await Task.detached(priority: .userInitiated, operation: work).value
-                PhotoLook.keep(look, in: folder)
+                PhotoLook.keep(look, in: folder, cost: lookCost)
                 taken = LastShot(folder: folder, shot: shot)
                 last = taken
                 Takes.shared.say("\(kind.rawValue): \(folder.lastPathComponent), \(shot.frames?.count ?? 0) frames" + (shot.depth == nil ? "" : ", depth")
@@ -652,7 +661,7 @@ final class PhotoModel {
         Task {
             do {
                 let shot = try await Task.detached(priority: .userInitiated, operation: work).value
-                PhotoLook.keep(look, in: folder)
+                PhotoLook.keep(look, in: folder, cost: lookCost)
                 let taken = LastShot(folder: folder, shot: shot)
                 last = taken
                 Takes.shared.say("long exposure: \(folder.lastPathComponent); " + shot.notes.joined(separator: "; "))
