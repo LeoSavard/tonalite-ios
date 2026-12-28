@@ -251,7 +251,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         try Json.write(DeviceInfo.json(metal: metal), to: dir.appendingPathComponent("device.json"))
         // The phone's cameras and their formats, beside it; off this thread, the camera not waiting for it.
         let facts = dir.appendingPathComponent(CameraFacts.fileName)
-        DispatchQueue.global(qos: .utility).async { try? Json.write(CameraFacts.json(), to: facts) }
+        let lidarFree = settings.depth != .lidar
+        DispatchQueue.global(qos: .utility).async { try? Json.write(CameraFacts.json(lidarPhoto: lidarFree), to: facts) }
         try Json.write(Json.encodable(settings), to: dir.appendingPathComponent("settings.json"))
         say("settings: \(settings.summary)")
         guard let metal else { throw err("no Metal device") }
