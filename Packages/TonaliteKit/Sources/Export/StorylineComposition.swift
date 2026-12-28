@@ -111,7 +111,7 @@ public struct StorylineComposition {
             let sdr = try await Self.isSDR(source)
             // The piece's own grade; its clip's where it has none (Cut's Grade.swift).
             story.append((range,
-                          Layer(track: video.trackID, recipe: Grade.drawn(piece: item.grade, clip: edit.grade), transform: turn, steady: edit.steady,
+                          Layer(track: video.trackID, recipe: Grade.drawn(piece: item.grade, clip: edit.grade), transform: turn, steady: edit.steady, framing: edit.framing,
                                 start: cursor, clipStart: item.inS, item: item.id, placement: item.transform, live: live,
                                 speed: item.speed, fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: range.end, sdr: sdr)))
         }
@@ -203,7 +203,7 @@ public struct StorylineComposition {
                 if let quarters = turns[o.key], quarters % 4 != 0 {
                     turn = Self.turned(turn, of: try await source.load(.naturalSize), clockwise: quarters)
                 }
-                over.append((range, o.lane, Layer(track: track.trackID, recipe: Grade.drawn(piece: o.grade, clip: edit.grade), transform: turn, steady: edit.steady,
+                over.append((range, o.lane, Layer(track: track.trackID, recipe: Grade.drawn(piece: o.grade, clip: edit.grade), transform: turn, steady: edit.steady, framing: edit.framing,
                                                   start: at, clipStart: o.inS, item: o.id, placement: o.transform, live: live,
                                                   opacity: o.opacity, speed: o.speed, fadeIn: o.fadeIn, fadeOut: o.fadeOut,
                                                   end: at + length, sdr: try await Self.isSDR(source))))

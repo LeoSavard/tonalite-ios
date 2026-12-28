@@ -79,5 +79,6 @@ The first half of our own framing path. Beside a take, `PeopleLog` (Capture/Peop
 detector finds while it records (`AVCaptureMetadataOutput`: faces, bodies, whole bodies, cats and dogs), each with its
 box in the sensor's frame and the detector's number for it. A time with nobody has a row saying so. The run's events
 say which kinds the detector offers on these frames (`people`); the take's `stats.json` counts the rows.
-Not built yet: the window made from it in the editor.
+The second half is the editor's: the clip's page makes a window that follows them, on or off after the fact
+(docs/VIDEO-EDITOR.md, "Framed on its people").
 

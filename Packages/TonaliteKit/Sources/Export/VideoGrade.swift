@@ -31,6 +31,8 @@ public final class Layer: @unchecked Sendable {
     /// The clip's steadying, and its time in the clip: where this use of it begins in the composition (`start`) and
     /// the clip's second there (`clipStart`).
     public let steady: Steadying?
+    /// The clip framed on its people (Cut's Framing.swift), at the same time in the clip.
+    public let framing: Framing?
     public let start: CMTime
     public let clipStart: Double
     /// The storyline item or overlay it is, by id, and where its picture sits (`Project.Transform`); `live`, the
@@ -52,7 +54,7 @@ public final class Layer: @unchecked Sendable {
     public let sdr: Bool
 
     public init(track: CMPersistentTrackID? = nil, picture: URL? = nil, title: Project.Title? = nil, recipe: EditRecipe? = nil,
-                transform: CGAffineTransform? = nil, steady: Steadying? = nil, start: CMTime = .zero, clipStart: Double = 0,
+                transform: CGAffineTransform? = nil, steady: Steadying? = nil, framing: Framing? = nil, start: CMTime = .zero, clipStart: Double = 0,
                 item: String? = nil, placement: Project.Transform? = nil, live: LiveTransforms? = nil, opacity: Double = 1,
                 speed: Double = 1, fadeIn: Double = 0, fadeOut: Double = 0, end: CMTime = .invalid, sdr: Bool = false) {
         self.track = track
@@ -60,6 +62,7 @@ public final class Layer: @unchecked Sendable {
         self.recipe = recipe
         self.transform = transform
         self.steady = steady
+        self.framing = framing
         self.start = start
         self.clipStart = clipStart
         self.item = item
@@ -554,6 +557,10 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                         let t = (request.compositionTime - layer.start).seconds * layer.speed + layer.clipStart
                         image = Self.steadied(image, steady, at: t)
                     }
+                    if let framing = layer.framing {
+                        let t = (request.compositionTime - layer.start).seconds * layer.speed + layer.clipStart
+                        image = Self.framed(image, framing, at: t)
+                    }
                     if let turn = layer.transform, !turn.isIdentity {
                         image = image.transformed(by: Self.coreImage(turn, height: image.extent.height))
                     }
@@ -627,6 +634,20 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
             .concatenating(CGAffineTransform(scaleX: z, y: z))
             .concatenating(CGAffineTransform(translationX: e.midX, y: e.midY))
         return image.clampedToExtent().transformed(by: t).cropped(to: e)
+    }
+
+    /// `image` framed at `time`: the framing's window on it, enlarged to the image's own frame.
+    static func framed(_ image: CIImage, _ framing: Framing, at time: Double) -> CIImage {
+        let e = image.extent
+        let w = framing.window(at: time)
+        guard w.size < 0.999 else { return image }
+        // The window's middle, in Core Image's y up, brought to the frame's middle and enlarged about it.
+        let cx = e.minX + CGFloat(w.cx) * e.width, cy = e.minY + CGFloat(1 - w.cy) * e.height
+        let z = CGFloat(1 / w.size)
+        let t = CGAffineTransform(translationX: -cx, y: -cy)
+            .concatenating(CGAffineTransform(scaleX: z, y: z))
+            .concatenating(CGAffineTransform(translationX: e.midX, y: e.midY))
+        return image.transformed(by: t).cropped(to: e)
     }
 
     /// A 3 × 3 matrix's inverse (row-major), in doubles; nil if it has none.

@@ -140,6 +140,29 @@ lens's distortion (the intrinsics are a pinhole's); the phone's movement as oppo
 acceleration is in `motion.csv`, but a shift of the phone moves near things more than far ones, which no single
 homography undoes); and a choice of how steady (the 0.6 s is fixed).
 
+### Framed on its people (2026-12-28)
+
+The owner's ask (2026-12-27): record the whole frame, and still have the path a Center Stage camera would have taken,
+on or off afterwards. The system's Center Stage never says where it crops (docs/SENSORS.md), so the path is ours. The
+camera writes where its detector finds people beside the take (`people.csv`, Capture's People.swift); the clip's page
+offers **Follow the people** where that file is there, and keeps the result in the clip's edit as `framing`
+(`Cut/Framing.swift`, plain Swift, tested on Linux):
+
+- At each of the detector's times, everyone found (a face widened to its head and shoulders; an animal only where no
+  person is) and the window that holds them: the picture's own shape, the people taking `closeness` of its side
+  (0.55, the slider How close: 0.3 to 0.85), no smaller than a quarter of the picture.
+- On an even clock, fifteen a second: the latest the detector said; when the people are lost, the window stays 1.5 s
+  where they were, then opens to the whole frame.
+- Eased by a Gaussian of one second (the centre, and the side by its logarithm), then kept on the picture.
+
+Kept as `{"times","cx","cy","size","closeness","seconds"}`: the window's centre and side in shares of the stored picture
+(before its rotation), from the top left. The compositor (`Export/VideoGrade.swift`'s `framed`) shows the window in the
+clip's place, after the steadying and before the turn and the grade; the clip keeps its size. Off forgets the window:
+the take was never cropped. How close asks for the window again from the same file, which takes no time.
+
+Not judged on a real take yet (the first builds with `people.csv` went on the phone 2026-12-28): the numbers above are
+a first guess for the owner's eye. No server renders it: a render there is refused while it is on (docs/PEER.md, P-91).
+
 ## Projects
 
 `Cut/Project.swift` (plain Swift, tested on Linux) reads and writes the web's JSON as it is: `id`, `name`, `width`,
