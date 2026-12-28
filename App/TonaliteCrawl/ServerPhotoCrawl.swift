@@ -518,6 +518,40 @@ final class ServerPhotoCrawl: XCTestCase {
         shot("An edit made elsewhere while the phone had a change: merged on the save")
     }
 
+    /// An edit from before the server kept values to their sliders' ranges (its S-75): the save is corrected there, the
+    /// phone says so once and goes on from what was kept, so the next save is whole.
+    @MainActor
+    func testAValuePastItsSliderIsKeptToItOnce() async throws {
+        let server = StandInServer()
+        server.renders = true
+        server.clamps = true
+        defer { server.stop() }
+        let app = try await openNef(on: server)
+        defer { unpair(app) }
+        let key = StandInServer.keyOf("DSC_0096.NEF")
+        let exposure = exposureSlider(app)
+        func drag(_ by: Double) {
+            let track = exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            track.press(forDuration: 0.02, thenDragTo: track.withOffset(CGVector(dx: exposure.frame.width * by, dy: 0)))
+        }
+        drag(0.2)
+        let moved = exposure.value as? String
+        let said = app.alerts.staticTexts["Kept to their sliders’ range when saved: saturation."]
+        XCTAssertTrue(said.waitForExistence(timeout: 20), "the phone doesn't say what was kept: \(server.saturationsSent)")
+        shot("A value kept to its slider's range")
+        app.alerts.buttons["OK"].tap()
+        XCTAssertEqual(server.saturationsSent, [140])
+        XCTAssertEqual(exposure.value as? String, moved, "the change made here was lost")
+        XCTAssertEqual(server.headEdit(key)["saturation"] as? Double, 100)
+        // The next save starts from what was kept: nothing to correct, nothing said.
+        drag(-0.1)
+        try await until(20, { server.saturationsSent.count > 1 })
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(server.saturationsSent.dropFirst().first, 100, "the phone still sends the value the server corrected: \(server.saturationsSent)")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "it is said again")
+        XCTAssertEqual(server.mergedSaves, 0)
+    }
+
     /// A save the server can't be reached for is not dropped (docs/SYNC.md, step 2): the person is told once, the
     /// save is kept and sent again a second later, two, four…, and lands once the server answers; no merge, since
     /// nothing else moved.

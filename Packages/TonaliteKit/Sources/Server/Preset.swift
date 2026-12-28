@@ -91,7 +91,8 @@ public struct Preset: Codable, Identifiable, Equatable, Sendable {
                 break
             }
         }
-        let server = ServerEdit(tree: edit)
+        // Kept to the sliders' ranges, as the server keeps a preset it is given (its S-75): a file may say anything.
+        let server = ServerEdit(tree: edit).inRange.edit
         let preset = Preset(name: name, sections: sections, from: server.recipe, created: now)
         // Lens blur and haze by distance render on a photo with a depth map: a preset carries them as the web's does.
         return (preset, server.missing(raw: true, stocks: nil, depth: true))

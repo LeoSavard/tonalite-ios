@@ -36,6 +36,10 @@ final class StandInServer: @unchecked Sendable {
     private var heads: [String: String] = [:]
     /// The next save answers a conflict on the exposure, as the server does when the same setting was set two ways.
     var conflictNext = false
+    /// The NEF's edit has a Saturation past its slider's end, as one saved before the server kept them to it (its S-75)
+    /// may, and a save is kept to it, its answer saying so. `saturationsSent`: what each save came with.
+    var clamps = false
+    private(set) var saturationsSent: [Double] = []
     /// It takes the phone's takes, and says where files go (the server's S-72): the folder its videos are filed in, by
     /// name. Nil, a server older than that, without a videos folder. `footageAsked`: the days it was asked about.
     var footageFolder: String?
@@ -659,7 +663,16 @@ final class StandInServer: @unchecked Sendable {
         case ("GET", "history"):
             return json(200, ["head": head(key), "photoHead": head(key), "nodes": nodes(key), "copies": []])
         case ("PUT", "edit"):
-            let answer = json(200, save(key, body))
+            var body = body, kept: [String: Any] = [:]
+            if clamps, var edit = body["edit"] as? [String: Any] {
+                let sent = edit["saturation"] as? Double ?? 0
+                saturationsSent.append(sent)
+                if sent > 100 {
+                    edit["saturation"] = 100.0
+                    (body["edit"], kept) = (edit, ["clamped": ["saturation"]])
+                }
+            }
+            let answer = json(200, save(key, body).merging(kept) { a, _ in a })
             pushEdit(key)
             return answer
         case ("GET", "render") where renders:
@@ -1281,7 +1294,8 @@ final class StandInServer: @unchecked Sendable {
                         .merging(renders ? ["lut": ["id": lutID, "name": "Stand-in look", "amount": 80, "space": "srgb"]] : [:]) { a, _ in a }
                         .merging(profiles ? ["cameraProfile": "file"] : [:]) { a, _ in a }
                         .merging(slides ? ["film": ["amount": 100, "interlayer": 45, "stock": Self.slideID]] : [:]) { a, _ in a }
-                        .merging(choices ? ["film": ["amount": 100, "interlayer": 45]] : [:]) { a, _ in a },
+                        .merging(choices ? ["film": ["amount": 100, "interlayer": 45]] : [:]) { a, _ in a }
+                        .merging(clamps ? ["saturation": 140] : [:]) { a, _ in a },
                 ])
                 heads[key] = "nef0lensfun0"
             }
