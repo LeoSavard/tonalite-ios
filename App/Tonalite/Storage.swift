@@ -10,6 +10,7 @@
 // roots are its own folders (a drive it mounts can be one).
 
 import Foundation
+import Library
 import UIKit
 
 final class Storage: @unchecked Sendable {
@@ -21,7 +22,10 @@ final class Storage: @unchecked Sendable {
     /// The chosen folder, while it is reachable (its access begun), and whether one was chosen at all.
     private var drive: URL?
     private var chosen = false
+    /// The folder as Files names it, its drive first; kept for when the drive is unplugged.
+    private var named: String?
     private static let bookmarkKey = "storage.drive"
+    private static let nameKey = "storage.drive.name"
 
     /// The app's Documents. A debug build launched with `-TonaliteLibrary <folder>` keeps its videos' library (the takes,
     /// videos, pictures, exports, timelines and clips' edits) in that folder of the Mac's instead: a library the stress
@@ -88,12 +92,12 @@ final class Storage: @unchecked Sendable {
         if let path = UserDefaults.standard.string(forKey: "TonaliteDrive") {
             let url = URL(fileURLWithPath: path, isDirectory: true)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            lock.withLock { (drive, chosen) = (url, true) }
+            lock.withLock { (drive, chosen, named) = (url, true, Self.name(of: url)) }
             return
         }
         #endif
         guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else {
-            lock.withLock { (drive, chosen) = (nil, false) }
+            lock.withLock { (drive, chosen, named) = (nil, false, nil) }
             return
         }
         var stale = false
@@ -106,24 +110,33 @@ final class Storage: @unchecked Sendable {
                 UserDefaults.standard.set(fresh, forKey: Self.bookmarkKey)
             }
         }
-        lock.withLock { (drive, chosen) = (found, true) }
+        let name = found.map(Self.name(of:)) ?? UserDefaults.standard.string(forKey: Self.nameKey)
+        if found != nil { UserDefaults.standard.set(name, forKey: Self.nameKey) }
+        lock.withLock { (drive, chosen, named) = (found, true, name) }
+    }
+
+    private static func name(of url: URL) -> String {
+        FolderName.shown(path: url.path, volume: (try? url.resourceValues(forKeys: [.volumeNameKey]))?.volumeName)
     }
 
     /// A folder chosen in Files: new files go to it from now on. Nil, or why not.
     func choose(_ url: URL) -> String? {
         guard url.startAccessingSecurityScopedResource() else { return "Tonalité can't use that folder." }
         guard let data = try? url.bookmarkData() else { return "Tonalité can't keep that folder." }
+        let name = Self.name(of: url)
         UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
-        lock.withLock { (drive, chosen) = (url, true) }
+        UserDefaults.standard.set(name, forKey: Self.nameKey)
+        lock.withLock { (drive, chosen, named) = (url, true, name) }
         return nil
     }
 
     /// The drive forgotten: new files go to the phone. What is on it stays there.
     func forget() {
         UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
+        UserDefaults.standard.removeObject(forKey: Self.nameKey)
         lock.withLock {
             drive?.stopAccessingSecurityScopedResource()
-            (drive, chosen) = (nil, false)
+            (drive, chosen, named) = (nil, false, nil)
         }
     }
 
@@ -193,9 +206,19 @@ final class Storage: @unchecked Sendable {
 
     /// Where things go, in a sentence (Settings → Library, Takes).
     var sentence: String {
-        if let drive = driveFolder { return "New takes, videos, pictures and exports go to the folder \(drive.lastPathComponent)." }
-        if hasDrive { return "The chosen folder isn't there (drive unplugged?): new files go to this iPhone meanwhile." }
+        let name = lock.withLock { named }
+        if let drive = driveFolder { return "New takes, videos, pictures and exports go to \(name ?? drive.lastPathComponent)." }
+        if hasDrive { return "\(name ?? "The chosen folder") isn’t there (drive unplugged?): new files go to this iPhone meanwhile." }
         return "New takes, videos, pictures and exports go to this iPhone."
+    }
+
+    /// The room left where they go, "1.2 TB free of 2 TB"; nil where it can't be read. Asks the drive: not on the main thread.
+    func room() -> String? {
+        let onDrive = driveFolder != nil
+        // What iOS would make room for by itself counts on the phone, and is 0 on a drive.
+        let v = try? root.resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey])
+        let free = onDrive ? v?.volumeAvailableCapacity.map(Int64.init) : v?.volumeAvailableCapacityForImportantUsage
+        return FolderName.room(free: free, of: v?.volumeTotalCapacity.map(Int64.init))
     }
 }
 

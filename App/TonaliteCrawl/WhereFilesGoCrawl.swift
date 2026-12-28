@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Where files go, before they are sent (the server's S-72; the owner, 2026-12-26: "Different servers will have different
-// storage configurations, and the clients must respect them. I want this to be an information the phone app can obtain
-// from the server once paired"): in Settings, beside Send in Takes and on a take's page by the take's own day, on a
-// video's menu and in a timeline's export there; another folder once the server is set another way; and nothing from a
-// server that doesn't say. Against the stand-in server, on a stand-in library.
+// Before anything goes to your server: what, how much, and where the server files each kind of it (the server's S-72; the
+// owner, 2026-12-28: shown "only when transferring files to the server to keep the page light […] before the confirmation
+// step"): on the one sheet every send opens, from Takes, a take's page, a video's menu and a timeline's export there, by the
+// day of what goes; another folder once the server is set another way; no place from a server that doesn't say; nothing sent
+// by Cancel, and none of it in Settings. Against the stand-in server, on a stand-in library.
 
 import XCTest
 
@@ -24,62 +24,59 @@ final class WhereFilesGoCrawl: XCTestCase {
         let app = s.app
         try await pair(s, with: base)
 
-        // Settings: every kind the server takes, in its words.
+        // Settings: the server, and none of its folders.
         app.buttons["Settings"].firstMatch.tap()
-        let takes = s.element("storage.takes")
-        XCTAssertTrue(takes.waitForExistence(timeout: 15), "Settings doesn't say where files go")
-        XCTAssertTrue(s.reach(s.element("storage.imports")), "not every kind is listed")
-        XCTAssertTrue(takes.label.hasPrefix("The phone's takes") && takes.label.contains("Videos › 2026/"), "not the server's words: \(takes.label)")
-        XCTAssertTrue(s.element("storage.imports").label.contains("Your Immich library, filed by Immich's storage template"))
-        XCTAssertTrue(s.element("storage.photos").exists && s.element("storage.clips").exists, "not every kind is listed")
-        s.keep(self, "Settings, where files go")
-        // A server that doesn't say (one older than that): nothing; and again once it does.
-        let again = app.buttons["Check again"].firstMatch
-        server.footageFolder = nil
-        XCTAssertTrue(s.reach(again))
-        again.tap()
-        XCTAssertTrue(takes.waitForNonExistence(timeout: 10), "a server that doesn't say is said to file somewhere")
-        XCTAssertTrue(s.element("server.build").waitForExistence(timeout: 10), "the server isn't there any more")
-        server.footageFolder = "Videos"
-        again.tap()
-        XCTAssertTrue(takes.waitForExistence(timeout: 10), "a server that says it now isn't heard")
+        XCTAssertTrue(s.reach(s.element("server.build")), "the server isn't in Settings")
+        s.pause(1.5)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Videos ›'")).firstMatch.exists, "Settings still lists where files go")
+        s.keep(self, "Settings, your server")
         app.navigationBars.buttons.firstMatch.tap()
 
-        // A video's menu: its folder, before it is sent.
+        // A video's menu: the sheet, where it would go, and nothing sent by Cancel.
+        let takes = s.element("storage.takes"), imports = s.element("storage.imports"), start = app.buttons["send.start"], cancel = app.buttons["send.cancel"]
+        func cancelled(_ what: String) {
+            cancel.tap()
+            XCTAssertTrue(start.waitForNonExistence(timeout: 5), "Cancel left the sheet up: \(what)")
+        }
         XCTAssertTrue(s.openVideos(), "Videos didn't open")
         let video = s.element("videos.clip.0")
         XCTAssertTrue(s.reach(video), "no video brought in")
         video.press(forDuration: 1)
         let send = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Send it to your server'")).firstMatch
         XCTAssertTrue(send.waitForExistence(timeout: 5), "the video's menu offers no send")
-        s.keep(self, "A video's menu")
-        XCTAssertTrue(send.label.contains("Where it goes: Your Immich library"), "the menu doesn't say where: \(send.label)")
-        s.dismissMenu(send)
+        send.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "a video goes without asking")
+        XCTAssertTrue(imports.waitForExistence(timeout: 10) && imports.label.contains("Your Immich library, filed by Immich's storage template"), "not where a video goes")
+        XCTAssertFalse(takes.exists, "a video's sheet says where takes go")
+        s.keep(self, "Before a video goes")
+        cancelled("a video")
 
-        // Takes: beside Send all, for the newest take's own day.
+        // Takes: all of them, by the newest's day.
         XCTAssertTrue(s.reach(s.element("home.takes")))
         s.element("home.takes").tap()
         XCTAssertTrue(s.element("takes.send").waitForExistence(timeout: 20), "Takes offers no send")
-        XCTAssertTrue(takes.waitForExistence(timeout: 10), "Takes doesn't say where they go")
-        s.keep(self, "Takes")
+        s.pause(1)
+        XCTAssertFalse(takes.exists, "Takes lists where they go before any is sent")
+        s.element("takes.send").tap()
+        XCTAssertTrue(takes.waitForExistence(timeout: 10), "nothing says where takes go")
+        XCTAssertTrue(takes.label.hasPrefix("The phone's takes") && takes.label.contains("Videos › 2026/"), "not the server's words: \(takes.label)")
+        XCTAssertTrue(s.element("send.what").label.contains("2 takes"), "what goes: \(s.element("send.what").label)")
+        s.keep(self, "Before the takes go")
+        let day = try XCTUnwrap(Set(server.footageAsked).first { takes.label.contains($0) }, "the example isn't for a take's day: \(takes.label), \(server.footageAsked)")
+        cancelled("takes")
+
+        // Set another way there: read again as it is asked again, on the take's own page.
+        server.footageFolder = "Films"
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'take.'")).firstMatch
         XCTAssertTrue(s.reach(row), "no take listed")
         row.tap()
-        XCTAssertTrue(s.reach(s.element("take.send")) && takes.waitForExistence(timeout: 10), "the take's page doesn't say where it goes")
-        s.keep(self, "A take")
-        let asked = Set(server.footageAsked)
-        XCTAssertTrue(asked.contains("today") && asked.count >= 2, "not asked for the take's own day: \(asked)")
-        let day = try XCTUnwrap(asked.first { $0 != "today" && takes.label.contains($0) }, "the example isn't for the take's day: \(takes.label)")
-
-        // Set another way there: what is shown follows, as the page is opened again.
-        server.footageFolder = "Films"
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(s.reach(row))
-        row.tap()
-        XCTAssertTrue(s.reach(s.element("take.send")))
+        XCTAssertTrue(s.reach(s.element("take.send")), "the take's page offers no send")
+        s.element("take.send").tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
         let follows = Date().addingTimeInterval(10)
-        while !takes.label.contains("Films › 2026/\(day)/"), Date() < follows { s.pause(0.5) }
-        XCTAssertTrue(takes.label.contains("Films › 2026/\(day)/"), "the server's new folder isn't shown: \(takes.label)")
+        while !takes.exists || !takes.label.contains("Films › 2026/\(day)/"), Date() < follows { s.pause(0.5) }
+        XCTAssertTrue(takes.exists && takes.label.contains("Films › 2026/\(day)/"), "the server's new folder isn't shown")
+        cancelled("a take")
 
         // A timeline exported there, with a video it hasn't got.
         app.navigationBars.buttons.firstMatch.tap()
@@ -89,10 +86,15 @@ final class WhereFilesGoCrawl: XCTestCase {
         XCTAssertTrue(s.element("video.export").waitForExistence(timeout: 20))
         app.buttons["video.export"].firstMatch.tap()
         XCTAssertTrue(s.tap("video.export.server"), "no export on your server")
-        XCTAssertTrue(s.element("serverExport.sendVideo").waitForExistence(timeout: 30), "the sheet offers no video to send")
-        XCTAssertTrue(s.reach(s.element("storage.imports")), "the sheet doesn't say where a video goes")
-        s.keep(self, "Export on your server")
+        let one = s.element("serverExport.sendVideo")
+        XCTAssertTrue(one.waitForExistence(timeout: 30), "the sheet offers no video to send")
+        XCTAssertFalse(imports.exists, "the export lists where videos go before one is sent")
+        one.tap()
+        XCTAssertTrue(imports.waitForExistence(timeout: 10), "nothing says where the video goes")
+        s.keep(self, "Before a timeline's video goes")
+        cancelled("a timeline's video")
         app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertFalse(server.requests.contains { $0.hasPrefix("POST") && $0.contains("/footage/") }, "something was sent by Cancel: \(server.requests.filter { $0.hasPrefix("POST") })")
     }
 
     @MainActor

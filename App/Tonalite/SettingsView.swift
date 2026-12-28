@@ -176,6 +176,7 @@ struct InfoButton: View {
 struct LibrarySection: View {
     @State private var choosing = false
     @State private var sentence = Storage.shared.sentence
+    @State private var room: String?
     @State private var hasDrive = Storage.shared.hasDrive
     @State private var problem: String?
     @State private var onPhone: Int64 = 0
@@ -190,6 +191,7 @@ struct LibrarySection: View {
                      more: "An SSD, for long takes and large sets. What is on this iPhone stays here; the clips on the drive are there whenever it is plugged in.",
                      font: .subheadline)
                 Text(sentence).identified("settings.library.where")
+                if let room { Text(room).monospacedDigit().identified("settings.library.room") }
                 if let problem { Text(problem).foregroundStyle(Color.warning) }
             }
             .font(.subheadline).foregroundStyle(Color.fg2)
@@ -236,6 +238,8 @@ struct LibrarySection: View {
         sentence = Storage.shared.sentence
         hasDrive = Storage.shared.hasDrive
         Task.detached(priority: .utility) {
+            let left = Storage.shared.room()
+            await MainActor.run { room = left }
             let bytes = Storage.shared.phoneBytes()
             await MainActor.run { onPhone = bytes }
         }

@@ -104,6 +104,7 @@ let package = Package(
         .executableTarget(name: "take-develop", dependencies: ["MetalKernels", "RawIngest", "Video", "Capture"],
                           swiftSettings: swift5),
         .testTarget(name: "ColorScienceTests", dependencies: ["ColorScience"]),
+        .testTarget(name: "LibraryTests", dependencies: ["Library"]),
         .testTarget(name: "EvidenceTests", dependencies: ["Evidence"]),
         // The fixtures are Tonalité's own (tonality-editor, crates/color/testdata): the synthetic stocks, as they are.
         // Server: the whole-develop reference test reads the server's edits through the phone's translation;
