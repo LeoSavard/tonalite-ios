@@ -16,6 +16,7 @@ import MetalKernels
 import PhotoMerge
 import RawDecode
 import RawIngest
+import Server
 import Stitch
 import Still
 import SwiftUI
@@ -152,6 +153,45 @@ final class PhotoModel {
         { [weak model] s in Task { @MainActor in model?.scope = s } }
     }
 
+    /// The picture as the look chosen develops it (PhotoLook.swift), from now on.
+    func showLook() {
+        #if !targetEnvironment(simulator)
+        lookTask?.cancel()
+        guard let monitor else { return }
+        let preset = PhotoLook.chosen
+        lookTask = Task {
+            let look = await PhotoLook.drawn(preset, on: monitor.gpu)
+            if !Task.isCancelled { monitor.show(look: look) }
+        }
+        #endif
+    }
+
+    /// What drawing it has taken so far, for the shot's notes.
+    private var lookCost: String? {
+        #if targetEnvironment(simulator)
+        nil
+        #else
+        monitor?.cost
+        #endif
+    }
+
+    #if !targetEnvironment(simulator)
+    @ObservationIgnored private var lookTask: Task<Void, Never>?
+    @ObservationIgnored private var screenTask: Task<Void, Never>?
+
+    /// How bright the screen can go now, twice a second: the editor asks it at each picture it draws.
+    private func followScreen(_ m: StillMonitor) {
+        screenTask?.cancel()
+        screenTask = Task {
+            while !Task.isCancelled {
+                let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
+                m.screen(headroom: Double(screen?.currentEDRHeadroom ?? 1))
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+    #endif
+
     /// Its layer, once it is there, and how the preview turns the sensor's frames, in degrees.
     private(set) var colour: CALayer?
     private(set) var turned: CGFloat = 90 {
@@ -259,6 +299,8 @@ final class PhotoModel {
                 let m = await Self.monitor(on: over)
                 if let m, camera === cam {
                     monitor = m
+                    showLook()
+                    followScreen(m)
                     colour = m.layer
                     Self.draw(cam, on: m, stillScope)
                 }
@@ -351,6 +393,8 @@ final class PhotoModel {
         layer = nil
         colour = nil
         #if !targetEnvironment(simulator)
+        lookTask?.cancel()
+        screenTask?.cancel()
         monitor?.end()
         monitor = nil
         #endif
@@ -436,7 +480,7 @@ final class PhotoModel {
         state = .taking
         problem = nil
         let date = Date()
-        let folder = Self.newFolder(date)
+        let folder = Self.newFolder(date), look = PhotoLook.chosen
         #if targetEnvironment(simulator)
         let work: @Sendable () throws -> Shot = {
             try TestChart.shot(into: folder, date: date, threeCameras: threeCameras, depth: depth, lens: lens.rawValue)
@@ -448,6 +492,7 @@ final class PhotoModel {
         Task {
             do {
                 let shot = try await Task.detached(priority: .userInitiated, operation: work).value
+                PhotoLook.keep(look, in: folder, cost: lookCost)
                 let taken = LastShot(folder: folder, shot: shot)
                 last = taken
                 Takes.shared.say("shot: \(folder.lastPathComponent), " + shot.cameras.map(\.name).joined(separator: ", ")
@@ -479,7 +524,7 @@ final class PhotoModel {
         problem = nil
         (seriesTaken, seriesWritten, seriesOf) = (0, 0, kind == .bracket ? Bracketing.ownFrames + Bracketing.brighterFrames : Bracketing.burstFrames)
         let date = Date()
-        let folder = Self.newFolder(date, kind: kind.rawValue)
+        let folder = Self.newFolder(date, kind: kind.rawValue), look = PhotoLook.chosen
         let progress = Self.seriesProgress(self)
         #if targetEnvironment(simulator)
         let work: @Sendable () throws -> Shot = { try TestChart.series(kind, into: folder, date: date, depth: depth, lens: lens.rawValue, progress: progress) }
@@ -494,6 +539,7 @@ final class PhotoModel {
             var taken: LastShot?
             do {
                 let shot = try await Task.detached(priority: .userInitiated, operation: work).value
+                PhotoLook.keep(look, in: folder, cost: lookCost)
                 taken = LastShot(folder: folder, shot: shot)
                 last = taken
                 Takes.shared.say("\(kind.rawValue): \(folder.lastPathComponent), \(shot.frames?.count ?? 0) frames" + (shot.depth == nil ? "" : ", depth")
@@ -548,9 +594,10 @@ final class PhotoModel {
 
     /// Ends the panorama: once its last directions are written it becomes the last shot, to merge or edit.
     func finishPanorama() {
-        let cam = camera
+        let cam = camera, look = PhotoLook.chosen
         Task {
             guard let folder = await panorama.finish(camera: cam), let pano = try? Panorama.read(folder), let first = pano.frames.first else { return }
+            PhotoLook.keep(look, in: folder)
             let taken = LastShot(panorama: folder, first: folder.appendingPathComponent(first.file), pano)
             last = taken
             Takes.shared.say("panorama: \(folder.lastPathComponent), \(pano.frames.count) frames, \(pano.lens)"
@@ -598,7 +645,7 @@ final class PhotoModel {
         stopFlag.value = false
         (exposingShare, exposingFrames, exposingSeconds, stackPicture) = (0, 0, seconds, nil)
         let date = Date()
-        let folder = Self.newFolder(date)
+        let folder = Self.newFolder(date), look = PhotoLook.chosen
         let turn = Self.turn(rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
         let progress = Self.progress(self, turn: turn)
         let stopped = Self.stopped(stopFlag)
@@ -614,6 +661,7 @@ final class PhotoModel {
         Task {
             do {
                 let shot = try await Task.detached(priority: .userInitiated, operation: work).value
+                PhotoLook.keep(look, in: folder, cost: lookCost)
                 let taken = LastShot(folder: folder, shot: shot)
                 last = taken
                 Takes.shared.say("long exposure: \(folder.lastPathComponent); " + shot.notes.joined(separator: "; "))
@@ -762,6 +810,7 @@ struct PhotoModeView: View {
     @AppStorage(PhotoOptions.seriesKey) private var seriesChoice = ""
     @AppStorage(PhotoOptions.flashKey) private var flashChoice = FlashChoice.off.rawValue
     @AppStorage(PhotoOptions.fastFlashKey) private var fastFlash = false
+    @AppStorage(PhotoLook.key) private var look = ""
     @AppStorage(PanoramaOptions.onKey) private var panoramaOn = false
     @AppStorage(PanoramaOptions.lensKey) private var panoramaLens = CaptureCamera.main.rawValue
     @AppStorage(PanoramaOptions.holdKey) private var hold = true
@@ -976,7 +1025,7 @@ struct PhotoModeView: View {
 
     private func exposure(_ part: ExposureControls.Part) -> some View {
         ExposureControls(seconds: $session.seconds, iso: $session.iso, series: threeCameras ? nil : seriesChosen, longestFrame: model.longestFrame, takesLong: takesLong,
-                         isoRange: model.isoRange, open: $exposureMenu, scope: $session.scope, part: part)
+                         isoRange: model.isoRange, open: $exposureMenu, scope: $session.scope, look: $look, presets: PresetStore.shared.presets, part: part)
             .disabled(model.state == .exposing || model.state == .taking)
     }
 
@@ -1024,7 +1073,7 @@ struct PhotoModeView: View {
         VStack(alignment: .leading, spacing: 8) {
             if exposureMenu != nil {
                 ExposureControls(seconds: $session.seconds, iso: $session.iso, series: threeCameras ? nil : seriesChosen, longestFrame: model.longestFrame, takesLong: takesLong,
-                                 isoRange: model.isoRange, open: $exposureMenu, scope: $session.scope, part: .menu)
+                                 isoRange: model.isoRange, open: $exposureMenu, scope: $session.scope, look: $look, presets: PresetStore.shared.presets, part: .menu)
                     .padding(10)
                     .background(Color.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
             }
@@ -1137,6 +1186,12 @@ struct PhotoModeView: View {
         } else {
             all.append(("Single", "One photo with the \(lens.label) lens."))
         }
+        if let preset = PhotoLook.chosen {
+            all.append(("Look", "The picture with your preset “\(preset.name)”. The photo opens with it, one Undo away from the photo without. "
+                        + "Its crop, masks, retouching, depth and sharpening show once it is open."))
+        } else {
+            all.append(("Look", "The picture as the editor opens a new photo. Choose one of your presets to see it on the picture."))
+        }
         if depth, lidarSees {
             all.append(("Depth", model.measuresDepth ? "The LiDAR scanner measures how far things are, for blur and haze in the editor."
                             + (threeCameras && series == nil ? " Merged, the photo keeps it; around what the main lens sees, it is estimated." : "")
@@ -1148,7 +1203,7 @@ struct PhotoModeView: View {
                         + (model.handLens == nil ? " It focuses where you tapped, or by itself." : "")))
             if model.inPhotoFormat {
                 all.append(("Fast flash", "The camera is ready for the flash" + (model.previewLight ? ", its light on: the photo comes about a second after the shutter." : ". With the light out, the photo takes longer.")
-                            + " The picture here is the iPhone's own meanwhile."))
+                            + " The picture here is the iPhone's own meanwhile, without your look."))
             }
         }
         if model.previewLight, !model.inPhotoFormat { all.append(("Preview light", "Shows where the flash will fall, and lets you tap what to focus on. The flash itself is brighter.")) }
@@ -1169,6 +1224,9 @@ struct PhotoModeView: View {
         case .bracket: all.append(.init("photo.hdr", "HDR", "a few photos, some brighter and some darker, merged into one."))
         case .burst: all.append(.init("photo.burst", "Burst", "\(Bracketing.burstFrames) photos merged into one, for less grain."))
         case nil: break
+        }
+        if let preset = PresetStore.shared.presets.first(where: { $0.id == look }) {
+            all.append(.init("photo.look.\(preset.id)", topic: "photo.look", "Look", "“\(preset.name)”. The photo opens with it."))
         }
         return all
     }
@@ -1421,7 +1479,7 @@ struct PhotoModeView: View {
                     .identified("panorama.varies")
             }
             ExposureControls(seconds: $session.seconds, iso: $session.iso, series: nil, longestFrame: model.longestFrame, takesLong: takesLong, isoRange: model.isoRange,
-                             open: $exposureMenu, scope: $session.scope)
+                             open: $exposureMenu, scope: $session.scope, look: $look, presets: PresetStore.shared.presets)
                 .disabled(model.state == .exposing || model.state == .taking)
             if let plan = panoramaPlan {
                 Text(plan).font(.caption).foregroundStyle(Color.fg2)
@@ -1684,6 +1742,7 @@ struct PhotoModeView: View {
                         (focusing, focusTaps) = (true, focusTaps + 1)
                     }
                 }
+                .onChange(of: look) { model.showLook() }
                 if let focused { FocusMark(place: focused) { self.focused = nil }.id(focused.id) }
             }
             #if targetEnvironment(simulator)

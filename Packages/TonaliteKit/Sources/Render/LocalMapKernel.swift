@@ -109,16 +109,23 @@ public final class LocalMapKernel {
     }
 
     /// Encodes `source`'s map (linear Rec. 2020, as decoded) into `commands`. Nil if the GPU has no memory for it.
-    public func encode(into commands: MTLCommandBuffer, source: MTLTexture) -> RegionMap? {
+    public func encode(into commands: MTLCommandBuffer, source: MTLTexture) -> RegionMap? { encode(into: commands, source: source, scratch: nil) }
+
+    /// The same, with `scratch`'s textures taken up again: the map is then this source's until the next is encoded.
+    func encode(into commands: MTLCommandBuffer, source: MTLTexture, scratch: MapScratch?) -> RegionMap? {
+        func texture(_ label: String, _ w: Int, _ h: Int, _ format: MTLPixelFormat = .rgba32Float) -> MTLTexture? {
+            scratch.map { $0.texture(device, width: w, height: h, label: label, format: format) }
+                ?? Self.texture(device, width: w, height: h, label: label, format: format)
+        }
         let width = source.width, height = source.height
         let k = LocalMap.scale(width: width, height: height)
         let w = (width + k - 1) / k, h = (height + k - 1) / k
-        guard let small = Self.texture(device, width: w, height: h, label: "small frame"),
-              let a = Self.texture(device, width: w, height: h, label: "map scratch a"),
-              let b = Self.texture(device, width: w, height: h, label: "map scratch b"),
-              let fine = Self.texture(device, width: w, height: h, label: "texture band"),
-              let map = Self.texture(device, width: w, height: h, label: "region map"),
-              let wide = Self.texture(device, width: w, height: h, label: "clarity wide band", format: .rg32Float),
+        guard let small = texture("small frame", w, h),
+              let a = texture("map scratch a", w, h),
+              let b = texture("map scratch b", w, h),
+              let fine = texture("texture band", w, h),
+              let map = texture("region map", w, h),
+              let wide = texture("clarity wide band", w, h, .rg32Float),
               let encoder = commands.makeComputeCommandEncoder()
         else { return nil }
         encoder.label = "region map"

@@ -73,6 +73,16 @@ public struct PhotoEdit: Codable, Sendable, Equatable {
         _ = history.commit(start, base: History.original, checkpoint: false, session: session, now: now)
     }
 
+    /// For a photo opened for the first time that was taken with a look on the camera's screen: the look is the history's
+    /// next version, named, so that the photo as it was taken stays before it. False where it changes nothing.
+    @discardableResult
+    public mutating func start(look: EditRecipe, named label: String, session: String?, now: Date = Date()) -> Bool {
+        guard draft == nil, look != current else { return false }
+        _ = history.commit(look, base: history.head, checkpoint: false, session: session, now: now)
+        history.setLabel(history.head, label)
+        return true
+    }
+
     /// For a film's grade, opened on any of its frames: `settings` is the grade as the clip or the timeline's piece has it,
     /// which is what counts (Cut's Grade.swift). Where this history doesn't stand there (it was changed on your server,
     /// taken back by the timeline's Undo, or made elsewhere), the settings become its next version, and what it held
