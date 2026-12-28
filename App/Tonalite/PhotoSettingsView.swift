@@ -36,8 +36,8 @@ struct PhotoSettingsView: View {
             Text("Flash")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Hint("A light stays on your subject while the flash is ready. The photo is taken about one second after the shutter, not three.",
-                     more: "Before its flash fires, the iPhone lights the scene, measures it and focuses. In the dark this takes two to three seconds. It takes about one when the camera is already in the iPhone’s own photo mode and a light lets it see the subject. Either one alone saves little.")
+                Hint("A light stays on your subject: the photo comes a second after the shutter.",
+                     more: "Without it, about three seconds after. Before its flash fires, the iPhone lights the scene, measures it and focuses. In the dark this takes two to three seconds. It takes about one when the camera is already in the iPhone’s own photo mode and a light lets it see the subject. Either one alone saves little.")
                 Text("With the flash On, and on Auto once the room is dark, the camera stays in that mode and lights the bulb. Tap the bulb to put the light out: the photo is slower again.")
                 Text("Meanwhile the picture on the screen is the iPhone’s own, without Tonalité’s colours or scope, and the shutter and ISO are the camera’s. The light uses battery and warms the phone.")
                 Text("Off, the flash works as before: nothing changes on the screen, and the bulb lights only when tapped.")
