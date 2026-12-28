@@ -94,8 +94,7 @@ public struct CameraControlsGrid: View {
     private var focusText: String { (c.focus == .auto ? (s.held ? "AF held" : "AF") : String(format: "MF %.2f", s.lensPosition)) }
 
     private var rateText: String {
-        let rate = c.playsAt(model.fps) == model.fps ? "\(model.fps) fps" : "\(model.fps)→\(c.playsAt(model.fps))"
-        return model.lens == .main ? rate : "\(model.lens.short) · \(rate)"
+        c.playsAt(model.fps) == model.fps ? "\(model.fps) fps" : "\(model.fps)→\(c.playsAt(model.fps))"
     }
 
     private var toolsText: String {
@@ -133,8 +132,6 @@ public struct CameraControlPanel: View {
     public var canChangeRate: Bool
     /// A new recording rate: the camera is opened again with it.
     public var onRate: (Int) -> Void
-    /// Another lens: the camera is opened again with it.
-    public var onLens: (CaptureCamera) -> Void
     public var close: () -> Void
 
     public var body: some View {
@@ -268,15 +265,6 @@ public struct CameraControlPanel: View {
                     }
                 }
             case .take:
-                HStack {
-                    Text("Lens").font(.subheadline).foregroundStyle(Color.fg2).frame(width: 64, alignment: .leading)
-                    values(CaptureCamera.shown, chosen: model.lens, label: { $0.label }) { v in
-                        if v != model.lens { onLens(v) }
-                    }
-                    .disabled(!canChangeRate || !model.canOpenAgain)
-                    .opacity(canChangeRate && model.canOpenAgain ? 1 : 0.4)
-                }
-                .accessibilityIdentifier("camera.lens")
                 folded("records", "Records", "\(model.fps) fps") {
                     values(CameraControls.rates, chosen: model.fps, label: { "\($0)" }) { v in
                         if v != model.fps { onRate(v) }
