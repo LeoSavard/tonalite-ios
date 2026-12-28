@@ -135,6 +135,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     // For stabilisation later: the phone's motion, each frame of the take, and where the movie's time starts.
     private var motion: MotionLog?
+    /// Where the people are, for a framing made when editing (People.swift).
+    private var people: PeopleLog?
     private var frameLog: FrameLog?
     private var intrinsicsDelivered = false
     private var movieStart: Double?
@@ -368,6 +370,20 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             events.write("noiseReduction", ["lowLightNoiseReduction": found])
             say("low-light noise reduction: \(found)")
         }
+        // Where the people are, beside the take (People.swift), if the camera's detector looks at these frames. One
+        // camera only: beside the LiDAR's the session is told its connections one by one, and this one is left out.
+        if settings.motion, !multi {
+            let p = PeopleLog()
+            if session.canAddOutput(p.output) {
+                session.addOutput(p.output)
+                let kinds = p.ask()
+                if kinds.isEmpty { session.removeOutput(p.output) } else { people = p }
+                events.write("people", ["finds": kinds])
+                say("people: " + (kinds.isEmpty ? "the detector does not look at these frames" : kinds.joined(separator: ", ")))
+            } else {
+                events.write("people", ["finds": [String](), "why": "the session refuses the output"])
+            }
+        }
         // The lens's focal length and centre in pixels, frame by frame, if the camera gives them for RAW.
         if settings.motion, let c = video.connection(with: .video), c.isCameraIntrinsicMatrixDeliverySupported {
             c.isCameraIntrinsicMatrixDeliveryEnabled = true
@@ -515,6 +531,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             phase = "recording"
         }
         motion?.begin(in: dir)
+        people?.begin(in: dir)
         let depth = depthActive ? DepthLog(folder: dir) : nil
         lock.withLock { depthLog = depth }
         let fl = settings.motion ? FrameLog(folder: dir) : nil
@@ -563,6 +580,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             phase = "recording"
         }
         motion?.begin(in: dir)
+        people?.begin(in: dir)
         let depth = depthActive ? DepthLog(folder: dir) : nil
         lock.withLock { depthLog = depth }
         let fl = settings.motion ? FrameLog(folder: dir) : nil
@@ -609,7 +627,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         var sidecars: [String: Any] = [:]
         if let fl {
-            sidecars = ["frames": fl.close(), "motion": motion?.end() ?? [:], "intrinsics": intrinsicsDelivered,
+            sidecars = ["frames": fl.close(), "motion": motion?.end() ?? [:], "people": people?.end() ?? [:], "intrinsics": intrinsicsDelivered,
                         "movieStart": writes.sync { movieStart } ?? NSNull()]
         }
         if let halfInfo { sidecars["halfBeside"] = halfInfo }
@@ -1008,6 +1026,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         cameraControl?.stop()
         motion?.stop()
         motion = nil
+        _ = people?.end()
+        people = nil
         session.stopRunning()
         video.setSampleBufferDelegate(nil, queue: nil)
         audio.setSampleBufferDelegate(nil, queue: nil)
