@@ -263,8 +263,11 @@ public struct ServerEditState: Codable, Equatable, Sendable {
     public var forked: Bool
     public var merged: Merged?
     public var conflict: Conflict?
+    /// The fields of a save that were outside their sliders' ranges and were kept to them (its S-75, EditRanges.swift), by
+    /// path (`masks[0].exposure`); `edit` holds what was kept. Empty where none was.
+    public var clamped: [String]
 
-    enum CodingKeys: String, CodingKey { case edit, etag, head, readOnly, writable, forked, merged, conflict }
+    enum CodingKeys: String, CodingKey { case edit, etag, head, readOnly, writable, forked, merged, conflict, clamped }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -276,6 +279,7 @@ public struct ServerEditState: Codable, Equatable, Sendable {
         forked = try c.decodeIfPresent(Bool.self, forKey: .forked) ?? false
         merged = try c.decodeIfPresent(Merged.self, forKey: .merged)
         conflict = try c.decodeIfPresent(Conflict.self, forKey: .conflict)
+        clamped = try c.decodeIfPresent([String].self, forKey: .clamped) ?? []
     }
 }
 

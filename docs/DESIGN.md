@@ -227,6 +227,12 @@ rather than a model's, once the server's per-frame step exists (its docs/VIDEO.m
 - **The edit format.** The edit the server receives is Tonalité's own (`EditParams`), translated from the recipe.
   Process 2 is Tonalité's develop math, so what the phone has maps field for field. Fields the phone doesn't know
   are never dropped.
+- **Values kept to their sliders' ranges** (2026-12-27; the server's S-75, the owner's 2.1 and 2.8 of 2026-12-22). The
+  server keeps every edit it saves to its sliders' ranges and names what it kept (`clamped`). The phone's sliders end where
+  the server's do, so only an edit from before, or a preset's file, can hold a value outside. A save so corrected becomes
+  the edit here, said once, with no undo step (`EditorModel.took`); a preset's file and a grade are kept to the same ranges
+  here (`Server/EditRanges.swift`, the server's table and its rule, held to `contract/server/edit-ranges.json`). An edit is
+  never changed by being opened.
 - **The process version written** (2026-12-22; the server's S-28 and S-30, "that should be a priority"). The phone
   writes `processVersion` 14 on every save (`ServerEdit.processVersion`): Blacks and Whites on the cameras' points
   (12), a ProRAW's own tone map on unless the edit says otherwise (13), Clarity calibrated to the common range (14,

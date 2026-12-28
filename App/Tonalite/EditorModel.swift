@@ -2738,6 +2738,13 @@ final class EditorModel {
             edit.draft = nil
             self.edit = edit
         }
+        // A value outside its slider's range (an edit made before the server kept them) was kept to it: the edit here is
+        // then the one saved, unless something changed meanwhile, whose own save does the same. No undo step: nothing the
+        // person did.
+        var kept = false
+        if !state.clamped.isEmpty, let saved = edit?.history.headNode.recipe, recipe != saved, recipe.inRange == saved.inRange {
+            (recipe, committed, kept) = (saved, saved, true)
+        }
         if let conflict = state.conflict {
             self.conflict = conflict
             conflictTheirs = serverPhoto?.trees[conflict.theirs]
@@ -2749,6 +2756,8 @@ final class EditorModel {
             notice = "Merged with a save made elsewhere since you opened the photo: the settings each side changed are both kept."
         } else if state.forked {
             notice = "Saved as a new branch: the photo had been edited elsewhere since you opened it."
+        } else if kept {
+            notice = "Kept to their sliders’ range when saved: \(state.clamped.joined(separator: ", "))."
         }
     }
 
