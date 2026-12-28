@@ -58,5 +58,26 @@ off when editing. From the iOS 26.5 SDK's headers:
   editor then makes the window from that: on or off, tighter or wider, slower or quicker, after the fact. It is not
   Apple's path, but it is the same idea with every choice left open, and it works on the back cameras too.
 
-What only the phone can say, and `cameras.json` will: whether the front camera offers 'btp2' at all, at which sizes
-and rates; whether smart framing is offered on those formats; its Bayer pattern (the first frame's `sensor` event).
+What the phone said (its `cameras.json`, an iPhone 17 Pro on iOS 26, 2026-12-27):
+
+- The front **ultra wide** camera gives 'btp2': 4224 × 3024 and, standing, 3024 × 4224 (and 4224 × 2240 / 2240 × 4224),
+  at 30 and 60 frames a second. The front "wide" camera and the TrueDepth camera give none.
+- That is not the whole square sensor: 4032 × 4032 exists only as processed video (420v/420f) at 30 frames a second,
+  and it is the only format with smart framing (4:3 and 3:4, zoom 1 and 1.59).
+- No 'btp2' format has Center Stage or smart framing. So Apple's framing cannot ride beside the sensor's frames: the
+  path is ours.
+
+## The front camera in the app (2026-12-28, first cut)
+
+`CaptureCamera.front` is that ultra wide camera. It stands last in both lens rows, under Apple's glyph for the camera
+turned round. Video records its lying 4224 × 3024 frames, as every other camera's are, turned as the phone is held; the
+screen's picture is mirrored, the movie is not. No LiDAR on that side, no light, no flash. Photo: one lens, no depth.
+
+## Where the people are: `people.csv` (2026-12-28)
+
+The first half of our own framing path. Beside a take, `PeopleLog` (Capture/People.swift) writes what the camera's own
+detector finds while it records (`AVCaptureMetadataOutput`: faces, bodies, whole bodies, cats and dogs), each with its
+box in the sensor's frame and the detector's number for it. A time with nobody has a row saying so. The run's events
+say which kinds the detector offers on these frames (`people`); the take's `stats.json` counts the rows.
+Not built yet: the window made from it in the editor.
+
