@@ -112,6 +112,12 @@ final class ImportedFootage {
 
     // MARK: Sending
 
+    /// One video or picture, for the sheet that asks before it goes; `send` sends it.
+    func toSend(_ key: String, name: String, send: @escaping () -> Void) async -> ToSend {
+        let size = Self.file(key).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+        return ToSend(what: name, bytes: size.map(Int64.init), kinds: [WhereFilesGo.imports], day: await Self.day(key: key), send: send)
+    }
+
     /// Queues the videos at `keys` and sends what waits: at once when the person asked (on any network, as Takes'
     /// Send does), else when the network rules allow.
     func send(_ keys: [String], asked: Bool) async {

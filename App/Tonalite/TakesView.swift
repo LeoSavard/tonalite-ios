@@ -464,7 +464,7 @@ struct TakesView: View {
     @ObservedObject private var develop = DevelopQueue.shared
     @State private var developing: ToDevelop?
     @State private var deleting: TakesModel.Take?
-    @State private var mobileData: Int64?
+    @State private var asked: ToSend?
     @State private var watching = false
 
     var body: some View {
@@ -532,14 +532,16 @@ struct TakesView: View {
         .refreshable { await model.refresh() }
         .deleteDialog($deleting)
         .developSheet($developing)
-        .mobileDataDialog($mobileData) { Task { await model.send() } }
+        .sendSheet($asked)
         .notices(model)
     }
 
     private func sendAll() {
         if let why = model.noRoom(for: model.takes) { model.notice = why; return }
-        if !Conditions.shared.onWiFi { mobileData = model.toSend(model.takes); return }
-        Task { await model.send() }
+        let waiting = model.takes.filter { !model.isOnServer($0) }
+        asked = ToSend(what: waiting.count == 1 ? "1 take" : "\(waiting.count) takes", bytes: model.toSend(model.takes), kinds: [WhereFilesGo.takes],
+                       // The server files a take by its day: the newest's, where they are of several.
+                       day: waiting.first?.footage.day) { Task { await model.send() } }
     }
 }
 
@@ -548,9 +550,6 @@ private struct ServerSection: View {
     let sendAll: () -> Void
     @State private var model = TakesModel.shared
     @Bindable private var server = YourServer.shared
-
-    /// The day of the newest take still to send: the server files a take by its day. Nil, today, where none is.
-    private var day: String? { model.takes.first { !model.isOnServer($0) }?.footage.day }
 
     var body: some View {
         Section {
@@ -573,11 +572,9 @@ private struct ServerSection: View {
                         .identified("takes.stop")
                 } else {
                     Button("Send all to your server") { sendAll() }
-                        .disabled(model.takes.isEmpty)
+                        .disabled(!model.takes.contains { !model.isOnServer($0) })
                         .buttonStyle(ControlButtonStyle(tone: .primary, chip: true, row: true))
                         .identified("takes.send")
-                        .readsWhereFilesGo(day)
-                    WhereFilesGoView(kinds: [WhereFilesGo.takes], day: day)
                 }
                 if let left = c.footageLeft {
                     LabeledContent("Room for footage there", value: ByteCountFormatter.string(fromByteCount: left, countStyle: .file))
@@ -669,7 +666,7 @@ struct TakeView: View {
     @ObservedObject private var develop = DevelopQueue.shared
     @State private var deleting: TakesModel.Take?
     @State private var freeing = false
-    @State private var mobileData: Int64?
+    @State private var asked: ToSend?
     @State private var jobs = ServerJobs.shared
     @State private var developing: ToDevelop?
     @Environment(\.dismiss) private var dismiss
@@ -727,17 +724,16 @@ struct TakeView: View {
                     if case .ready(let c) = server.state, c.takesFootage, !model.sending, !model.isOnServer(take) {
                         let noRoom = model.noRoom(for: [take])
                         Button("Send to your server") {
-                            if Conditions.shared.onWiFi { Task { await model.send([take]) } } else { mobileData = model.toSend([take]) }
+                            asked = ToSend(what: VideoLibrary.name(run: take.run, take: take.title), bytes: model.toSend([take]), kinds: [WhereFilesGo.takes],
+                                           day: take.footage.day) { Task { await model.send([take]) } }
                         }
                         .disabled(noRoom != nil)
                         .buttonStyle(ControlButtonStyle(chip: true, row: true))
                         .identified("take.send")
-                        .readsWhereFilesGo(take.footage.day)
                         if let noRoom {
                             Text(noRoom).font(.footnote).foregroundStyle(Color.warning)
                                 .identified("take.noRoom")
                         }
-                        WhereFilesGoView(kinds: [WhereFilesGo.takes], day: take.footage.day)
                     }
                     if model.canFree(take) {
                         Button("Free up space") { freeing = true }
@@ -766,7 +762,7 @@ struct TakeView: View {
             Text("The mosaic and what was recorded beside it go from the phone; your server keeps them. The take can then no longer be developed on the phone.")
         }
         .deleteDialog($deleting) { dismiss() }
-        .mobileDataDialog($mobileData) { Task { await model.send([take]) } }
+        .sendSheet($asked)
         .developSheet($developing)
         .notices(model)
     }
@@ -847,15 +843,6 @@ extension View {
             }
         } message: {
             Text("Its mosaic, what was developed and everything beside it go. A copy already on your server stays there.")
-        }
-    }
-
-    fileprivate func mobileDataDialog(_ bytes: Binding<Int64?>, send: @escaping () -> Void) -> some View {
-        confirmationDialog("This iPhone isn’t on Wi-Fi", isPresented: Binding(get: { bytes.wrappedValue != nil }, set: { if !$0 { bytes.wrappedValue = nil } }),
-                           titleVisibility: .visible) {
-            Button("Send anyway") { send() }
-        } message: {
-            Text("About \(ByteCountFormatter.string(fromByteCount: bytes.wrappedValue ?? 0, countStyle: .file)) to send, which may use mobile data.")
         }
     }
 

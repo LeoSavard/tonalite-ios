@@ -149,7 +149,7 @@ final class YourServer {
     }
 
     /// Where the server files what it is sent (Server's WhereFilesGo.swift), as it last answered: by the day asked
-    /// for, "" for today. Shown before a send (WhereFilesGoView.swift).
+    /// for, "" for today. Shown on the sheet a send opens (WhereFilesGoView.swift), which reads it.
     private var filed: [String: WhereFilesGo] = [:]
 
     /// The server says where files go; `revision` moves when that was changed there.
@@ -261,8 +261,6 @@ final class YourServer {
             // its opening may have run before a pairing or this answer arrived (a phone paired with the app open
             // heard nothing until it came back to the front). `listen` asks whether the app is in front.
             TimelineSync.shared.listen()
-            // Not waited for: a send that asked the server first goes on meanwhile.
-            Task { await readWhereFilesGo() }
         } catch let error as ServerError where error.unpaired {
             state = .removed
         } catch {

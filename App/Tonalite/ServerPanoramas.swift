@@ -65,14 +65,13 @@ struct ServerPanoramas: View {
     /// The panorama being merged here, or just merged, on the working screen over this one; and its merge.
     @State private var merging: Local?
     @State private var shotMerge = ShotMerge()
+    /// What a button would send, asked before it goes.
+    @State private var asked: ToSend?
 
     private let client = ServerClient()
 
     /// Those listed under On this phone: not on the server, or not merged here.
     private var here: [Local] { held.filter { !whole.contains($0.id) || !$0.merged } }
-
-    /// The newest not whole on the server.
-    private var toSend: Local? { here.first { !whole.contains($0.id) } }
 
     var body: some View {
         List {
@@ -82,7 +81,6 @@ struct ServerPanoramas: View {
             if !here.isEmpty {
                 Section {
                     ForEach(here) { localRow($0) }
-                    if let toSend { WhereFilesGoView(kinds: [WhereFilesGo.photos], day: toSend.day) }
                 } header: {
                     Text("On this phone")
                 } footer: {
@@ -123,7 +121,7 @@ struct ServerPanoramas: View {
         .navigationTitle("Panoramas")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: changes) { await follow() }
-        .readsWhereFilesGo(toSend?.day)
+        .sendSheet($asked)
         .onChange(of: sender.ended) {
             changes += 1
             if let (id, why) = sender.failures.first { failure = "\(id): \(why)" }
@@ -175,12 +173,12 @@ struct ServerPanoramas: View {
         }
         if !whole.contains(l.id) {
             if let sent = l.sent {
-                Button(PanoramaWords.send(sent.bytes)) { send(l, sent) }
+                Button(PanoramaWords.send(sent.bytes)) { ask(l, sent.bytes) { send(l, sent) } }
                     .buttonStyle(ControlButtonStyle(tone: l.merged ? .primary : .panel, chip: true))
                     .accessibilityLabel("Send \(l.id) to your server, \(PanoramaWords.bytes(sent.bytes))")
                     .identified("panorama.\(l.id).send")
             } else {
-                Button("Merge and send") { merge(l, thenSend: true) }
+                Button("Merge and send") { ask(l, nil) { merge(l, thenSend: true) } }
                     .buttonStyle(ControlButtonStyle(tone: .panel, chip: true))
                     .accessibilityLabel("Merge \(l.id) on this phone, then send it to your server")
                     .identified("panorama.\(l.id).mergeAndSend")
@@ -221,13 +219,18 @@ struct ServerPanoramas: View {
             if let going = sender.going[l.id] {
                 sendingRow(l.id, going)
             } else {
-                Button(PanoramaWords.sendFrames(frames.bytes)) { send(l, frames) }
+                Button(PanoramaWords.sendFrames(frames.bytes)) { ask(l, frames.bytes) { send(l, frames) } }
                     .buttonStyle(ControlButtonStyle(tone: .panel, chip: true))
                     .accessibilityLabel("Send the frames of \(l.id) to your server, \(PanoramaWords.bytes(frames.bytes))")
                     .identified("panorama.\(l.id).frames")
             }
         }
         .padding(.vertical, 4)
+    }
+
+    /// Asked before it goes: how much, once that is known, and where the server files it.
+    private func ask(_ l: Local, _ bytes: Int64?, send: @escaping () -> Void) {
+        asked = ToSend(what: l.id, bytes: bytes, kinds: [WhereFilesGo.photos], day: l.day, send: send)
     }
 
     private func send(_ l: Local, _ files: Local.Files) { sender.send(l.folder, names: files.names) }

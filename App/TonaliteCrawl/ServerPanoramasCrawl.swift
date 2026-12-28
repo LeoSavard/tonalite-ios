@@ -49,12 +49,14 @@ final class ServerPanoramasCrawl: XCTestCase {
         try need(send.waitForExistence(timeout: 20), "the panorama in this phone's Shots isn't listed under On this phone")
         XCTAssertTrue(s.app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 frames'")).firstMatch.exists,
                       "the panorama's two frames aren't counted")
-        // Where it would go, by the day in its name (the server's S-72).
-        let goes = s.element("storage.photos")
-        XCTAssertTrue(goes.waitForExistence(timeout: 10) && goes.label.contains("Editing › 2026/2026-12-20/"), "the page doesn't say where a panorama goes")
         XCTAssertTrue(s.element("panorama.\(id).merge").exists, "a panorama not merged here isn't offered to be")
         s.keep(self, "Panoramas: one on this phone")
         send.tap()
+        // Asked first, with where it would go, by the day in its name (the server's S-72).
+        let goes = s.element("storage.photos")
+        XCTAssertTrue(goes.waitForExistence(timeout: 10) && goes.label.contains("Editing › 2026/2026-12-20/"), "nothing says where a panorama goes")
+        s.keep(self, "Panoramas: before it goes")
+        try press(s, "send.start")
 
         // Whole there, its first merge begins: said, with a way to stop it.
         let stop = s.element("panorama.\(id).phone.stop")
@@ -136,6 +138,7 @@ final class ServerPanoramasCrawl: XCTestCase {
         try need(waitFor(20) { !self.ours(s, "merge").exists }, "it is still offered to be merged on this phone")
         s.keep(self, "Panoramas: one merged on this phone")
         send.tap()
+        try press(s, "send.start")
         let open = ours(s, "phone.open")
         try need(open.waitForExistence(timeout: 90), "the merged panorama wasn't sent and filed: \(failure(s))")
         let first = server.panoramaArrivals
@@ -165,6 +168,7 @@ final class ServerPanoramasCrawl: XCTestCase {
         try openPanoramas(s)
 
         try press(s, "panorama.\(id).send")
+        try press(s, "send.start")
         try need(s.element("panorama.\(id).phone.open").waitForExistence(timeout: 60), "the merged panorama wasn't sent and filed: \(failure(s))")
         let first = server.panoramaArrivals
         XCTAssertEqual(first, ["merged_\(id).dng", StandInServer.decidedName, StandInServer.recordName], "what went first")
@@ -173,6 +177,7 @@ final class ServerPanoramasCrawl: XCTestCase {
                       "how much larger the server can draw it isn't said")
         s.keep(self, "Panoramas: sent finished, its frames offered")
         try press(s, "panorama.\(id).frames")
+        try press(s, "send.start")
         _ = try needed(s, "panorama.\(id).larger.ask")
         let after = Array(server.panoramaArrivals.dropFirst(first.count))
         XCTAssertEqual(Set(after), Set(StandInServer.needed(by: StandInServer.panoramaRecord)), "what went after")

@@ -19,6 +19,9 @@ final class DriveCrawl: XCTestCase {
         for _ in 0..<6 where !where_.exists { app.swipeUp() }
         XCTAssertTrue(where_.waitForExistence(timeout: 5), "no Library in Settings")
         XCTAssertTrue(where_.label.contains("tonalite-drive-crawl"), "the library: \(where_.label)")
+        // The room left there (the owner, 2026-12-28).
+        let room = app.staticTexts["settings.library.room"].firstMatch
+        XCTAssertTrue(room.waitForExistence(timeout: 10) && room.label.contains(" free of "), "the room on the drive: \(room.exists ? room.label : "not said")")
         // What is on the phone can move to it (not pressed here: the simulator's clips are the other tests').
         let move = app.buttons["settings.library.move"].firstMatch
         XCTAssertTrue(move.waitForExistence(timeout: 10), "no Move to the drive")

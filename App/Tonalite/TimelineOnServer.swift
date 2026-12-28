@@ -269,16 +269,8 @@ struct ServerExportSheet: View {
     @State private var onServer = TimelineOnServer()
     @State private var problem: String?
     @State private var developing = false
-    /// The day of the first video to send (`toSend`).
-    @State private var day: String?
+    @State private var sending: ToSend?
     @Environment(\.dismiss) private var dismiss
-
-    /// The first of the timeline's videos your server hasn't got and this sheet offers to send.
-    private var toSend: String? {
-        guard onServer.phase == .checked else { return nil }
-        for c in onServer.clips { if case .video(let key)? = c.problem, !ImportedFootage.shared.onServer(key) { return key } }
-        return nil
-    }
 
     var body: some View {
         NavigationStack {
@@ -307,8 +299,12 @@ struct ServerExportSheet: View {
                                     let busy = ImportedFootage.shared.standing(key) != .phone
                                     Button(busy ? "Being sent…" : "Send it to your server") {
                                         Task {
-                                            await ImportedFootage.shared.send([key], asked: true)
-                                            await onServer.check(model.project)
+                                            sending = await ImportedFootage.shared.toSend(key, name: c.name) {
+                                                Task {
+                                                    await ImportedFootage.shared.send([key], asked: true)
+                                                    await onServer.check(model.project)
+                                                }
+                                            }
                                         }
                                     }
                                     .disabled(busy || ImportedFootage.shared.sending)
@@ -318,8 +314,6 @@ struct ServerExportSheet: View {
                                 }
                             }
                         }
-                        // Where a video still to send would go, by its own day.
-                        if toSend != nil, let day { WhereFilesGoView(kinds: [WhereFilesGo.imports], day: day) }
                     }
                 } footer: {
                     Hint("Your server exports from its own full-size copies; the film comes back into Exports.",
@@ -367,10 +361,7 @@ struct ServerExportSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.tint(Color.fg) } }
             .task { await onServer.check(model.project) }
-            .task(id: toSend) {
-                day = if let toSend { await ImportedFootage.day(key: toSend) } else { nil }
-                if let day { await YourServer.shared.readWhereFilesGo(day) }
-            }
+            .sendSheet($sending)
         }
         .presentationDetents([.medium, .large])
     }

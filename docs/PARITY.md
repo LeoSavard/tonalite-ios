@@ -56,7 +56,7 @@ ported"), and the phone's own camera, photo mode and guided panorama, which the 
 | Pairing, capabilities, unpairing | #37 | Done (`YourServer`, `Server`) | The `video` capability in `Capabilities` (SERVER-OFFLOAD.md, "Capabilities"). |
 | Footage: a take's files into the videos folder | #38, #41 | Done (`FootageQueue`, Takes) | — |
 | The room left for footage (`footage.space`; a `507` past it) | e35d8cc (2026-12-15) | Done: shown under Send in Takes; a take or Send all larger than it refused before sending | — |
-| Where files go, by kind (`/api/device/storage`) | S-72 (2026-12-26) | Done (2026-12-27, `WhereFilesGoView.swift`; DESIGN.md, "Where files go"): the server's words in Settings and before each send | — |
+| Where files go, by kind (`/api/device/storage`) | S-72 (2026-12-26) | Done (2026-12-27, on one sheet since 2026-12-28, `WhereFilesGoView.swift`; DESIGN.md, "Before anything goes, where it goes"): the server's words before each send | — |
 | A take developed on the server | #47 | Done (step 2: Develop on my server, its progress, the film brought back) | — |
 | A clip rendered through its edit | #46 | Done (step 2: Render on your server, the edit translated, the job followed, the file brought back in the background) | — |
 | A timeline exported on the server | #50, #54 | Done (2026-12-16, `TimelineOnServer.swift`): by the saved timeline's id with the phone's clip edits, or sent whole; pending takes developed first; transforms, overlays and titles where the capabilities say so | — |
