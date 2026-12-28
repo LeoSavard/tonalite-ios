@@ -52,6 +52,9 @@ struct SettingsView: View {
                     NavigationLink { CameraSettingsView() } label: { Text("Camera settings").padding(.horizontal, 12) }
                         .controlButton()
                         .identified("settings.camera")
+                    NavigationLink { PhotoSettingsView() } label: { Text("Photo camera settings").padding(.horizontal, 12) }
+                        .controlButton()
+                        .identified("settings.photoCamera")
                 }
                 LibrarySection()
                 YourServerSection()

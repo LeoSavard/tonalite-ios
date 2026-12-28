@@ -3,6 +3,8 @@
 // Settings → Camera: what a person sets for the camera, from Tonalité NLE's OpenGateLab (its Settings.swift, the part
 // shown from the camera screen), in its words. The lab's settings stay with the test app (docs/ONE-APP.md). From the
 // camera screen (`inCamera`) the same page, without what the screen itself sets; the screen gives it its Done.
+// It is the video camera's: what only the photo camera has is on its own page (PhotoSettingsView.swift; the owner,
+// 2026-12-27). Camera Control is both cameras', and on both.
 
 import Capture
 import RawIngest

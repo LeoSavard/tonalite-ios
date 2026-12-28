@@ -60,7 +60,7 @@ public struct CameraControlsGrid: View {
             .frame(maxWidth: .infinity, minHeight: compact ? 38 : 44)
         }
         .controlButton()
-        .disabled(onSettings == nil || model.state != .standby)
+        .disabled(onSettings == nil || !model.canOpenAgain)
         .accessibilityLabel("Settings")
         .accessibilityHint("Recording, this screen's picture, the developed movie; the camera opens again if they change")
     }
@@ -93,7 +93,9 @@ public struct CameraControlsGrid: View {
 
     private var focusText: String { (c.focus == .auto ? (s.held ? "AF held" : "AF") : String(format: "MF %.2f", s.lensPosition)) }
 
-    private var rateText: String { c.playsAt(model.fps) == model.fps ? "\(model.fps) fps" : "\(model.fps)→\(c.playsAt(model.fps))" }
+    private var rateText: String {
+        c.playsAt(model.fps) == model.fps ? "\(model.fps) fps" : "\(model.fps)→\(c.playsAt(model.fps))"
+    }
 
     private var toolsText: String {
         guard model.monitoring else { return model.previewMode == .developed && model.waveformsOn ? "wave" : "off" }
@@ -268,8 +270,8 @@ public struct CameraControlPanel: View {
                         if v != model.fps { onRate(v) }
                         fold = nil
                     }
-                    .disabled(!canChangeRate || model.state != .standby)
-                    .opacity(canChangeRate && model.state == .standby ? 1 : 0.4)
+                    .disabled(!canChangeRate || !model.canOpenAgain)
+                    .opacity(canChangeRate && model.canOpenAgain ? 1 : 0.4)
                 }
                 folded("plays", "Plays at", c.playbackFps == 0 ? "as recorded" : "\(c.playbackFps) fps") {
                     values([0] + CameraControls.playbackRates, chosen: c.playbackFps, label: { $0 == 0 ? "same" : "\($0)" }) { v in

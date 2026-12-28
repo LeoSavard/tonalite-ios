@@ -30,6 +30,8 @@ enum PhotoOptions {
     static let seriesKey = "photo.series"
     /// The flash (`FlashChoice`).
     static let flashKey = "photo.flash"
+    /// Fast flash (Settings, Camera): the camera kept in iOS's photo format while the flash is On. Off unless set.
+    static let fastFlashKey = "photo.fastFlash"
 }
 
 /// What was set on photo mode's screen, and its last shot, while the app runs: the camera left (for the editor, for video,
@@ -208,11 +210,15 @@ final class PhotoModel {
         cam.onLost = Self.lostHandler(self, cam)
         cam.onBias = Self.biasHandler(self, cam)
         cam.onLens = Self.lensHandler(self, cam)
+        cam.onFastFlash = Self.fastFlashHandler(self, cam)
+        (inPhotoFormat, lightDeclined, lightByItself) = (false, false, false)
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try cam.open() }.value
                 camera = cam
+                cam.setFastFlash(UserDefaults.standard.bool(forKey: PhotoOptions.fastFlashKey))
                 cam.setFlash(flash)
+                previewLight = false
                 if PhotoSession.shared.bias != 0 { cam.setBias(PhotoSession.shared.bias) }
                 let layer = cam.previewLayer()
                 // The whole frame, a panorama's too: as wide as the screen, nothing of it cut off.
@@ -278,6 +284,15 @@ final class PhotoModel {
     }
 
     /// What Camera Control moved, from its queue, into the model (made here for the reason `say` is).
+    /// Fast flash has the camera in iOS's photo format: no frame of ours comes, and the picture is iOS's own preview.
+    private(set) var inPhotoFormat = false
+
+    func setFastFlash(_ on: Bool) { camera?.setFastFlash(on) }
+
+    nonisolated private static func fastFlashHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (Bool) -> Void {
+        { on in Task { @MainActor in if model.camera === cam { model.readied(on) } } }
+    }
+
     nonisolated private static func biasHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (Float) -> Void {
         { [weak model, weak cam] v in Task { @MainActor in if let model, let cam, model.camera === cam { PhotoSession.shared.bias = v } } }
     }
@@ -348,6 +363,53 @@ final class PhotoModel {
     func setFlash(_ f: FlashChoice) {
         flash = f
         camera?.setFlash(f)
+        if f == .off {
+            setPreviewLight(false, byHand: false)
+            (lightDeclined, lightByItself) = (false, false)
+        }
+    }
+
+    /// The preview light (StillCamera.setLight): the phone's light held on, low, to see where the flash will fall and
+    /// to tap what it should focus on. Out each time the camera opens, and with the flash.
+    private(set) var previewLight = false
+
+    /// `byHand`: a tap on the bulb. With fast flash the light comes on by itself while the camera is ready for the
+    /// flash (`readied`); a tap that puts it out then keeps it out, until a tap lights it or the camera opens again.
+    func setPreviewLight(_ on: Bool, byHand: Bool = true) {
+        if byHand {
+            lightDeclined = !on && inPhotoFormat
+            lightByItself = false
+        }
+        guard on != previewLight else { return }
+        previewLight = on
+        #if !targetEnvironment(simulator)
+        guard let cam = camera else { return }
+        Task {
+            let did = await Task.detached { cam.setLight(on) }.value
+            if on, !did, camera === cam {
+                previewLight = false
+                // By itself and refused (the phone too warm): nothing to say, the photo is only slower.
+                if byHand { problem = "The phone keeps its light off for now: it may be too warm." }
+            }
+        }
+        #endif
+    }
+
+    @ObservationIgnored private var lightDeclined = false
+    @ObservationIgnored private var lightByItself = false
+
+    /// Fast flash has the camera ready (or no longer): the light with it, unless a hand put it out or had it on already.
+    private func readied(_ on: Bool) {
+        inPhotoFormat = on
+        if on {
+            if !previewLight, !lightDeclined {
+                setPreviewLight(true, byHand: false)
+                lightByItself = true
+            }
+        } else if lightByItself {
+            setPreviewLight(false, byHand: false)
+            lightByItself = false
+        }
     }
 
     /// The flash as last chosen: it may change while the camera opens.
@@ -699,6 +761,7 @@ struct PhotoModeView: View {
     @AppStorage(PhotoOptions.depthKey) private var depth = true
     @AppStorage(PhotoOptions.seriesKey) private var seriesChoice = ""
     @AppStorage(PhotoOptions.flashKey) private var flashChoice = FlashChoice.off.rawValue
+    @AppStorage(PhotoOptions.fastFlashKey) private var fastFlash = false
     @AppStorage(PanoramaOptions.onKey) private var panoramaOn = false
     @AppStorage(PanoramaOptions.lensKey) private var panoramaLens = CaptureCamera.main.rawValue
     @AppStorage(PanoramaOptions.holdKey) private var hold = true
@@ -714,6 +777,7 @@ struct PhotoModeView: View {
     private var scope: ScopeTool? { session.scope }
     /// What the camera runs, open over the picture.
     @State private var notesOpen = false
+    @State private var settingsOpen = false
     /// Where a tap focused, on the picture, until its mark goes.
     @State private var focused: FocusMark.Place?
     /// The focus slider beside the picture since the last tap, and how many there have been.
@@ -827,6 +891,16 @@ struct PhotoModeView: View {
         .onChange(of: model.state == .taking || model.state == .exposing || model.panorama.taking) { _, on in MergeGate.shared.capturing(on) }
         .onChange(of: scope) { model.watch(scope != nil) }
         .onChange(of: flash) { model.setFlash(flash) }
+        .onChange(of: fastFlash) { model.setFastFlash(fastFlash) }
+        .sheet(isPresented: $settingsOpen) {
+            NavigationStack {
+                PhotoSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { settingsOpen = false }.identified("photo.settings.done") }
+                    }
+            }
+            .preferredColorScheme(.dark)
+        }
         .onChange(of: model.lensMoves) { (focusing, focusTaps) = (true, focusTaps + 1) }
         // Turned end for end the screen's size is the same, and only the island has changed sides.
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
@@ -966,6 +1040,8 @@ struct PhotoModeView: View {
                         .identified("photo.bias")
                         .padding(.top, 4)
                 }
+                // The bulb comes on the flash's far side: the flash's glyph stays where it is (the owner, 2026-12-27).
+                if flashOffered, flash != .off { previewLightButton }
                 if flashOffered { flashButton }
                 Button { notesOpen.toggle() } label: {
                     Image(systemName: notesOpen ? "info.circle.fill" : "info.circle").font(.system(size: 18))
@@ -976,6 +1052,15 @@ struct PhotoModeView: View {
                 .accessibilityLabel("What the camera runs")
                 .accessibilityValue(model.summary)
                 .identified("photo.info")
+                Button { settingsOpen = true } label: {
+                    Image(systemName: "gearshape").font(.system(size: 18))
+                        .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.state == .taking || model.state == .exposing)
+                .accessibilityLabel("Photo camera settings")
+                .identified("photo.settings")
             }
             if notesOpen {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1018,6 +1103,24 @@ struct PhotoModeView: View {
         .identified("photo.flash")
     }
 
+    /// The preview light, with the flash: a switch, the second tap puts it out.
+    private var previewLightButton: some View {
+        Button {
+            model.problem = nil
+            model.setPreviewLight(!model.previewLight)
+        } label: {
+            Image(systemName: model.previewLight ? "lightbulb.fill" : "lightbulb").font(.system(size: 18))
+                .foregroundStyle(model.previewLight ? Color.pick : Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.state == .taking || model.state == .exposing)
+        .accessibilityLabel("Preview light")
+        .accessibilityValue(model.previewLight ? "On" : "Off")
+        .accessibilityHint("Shows where the flash will fall")
+        .identified("photo.flash.light")
+    }
+
     /// What is on, in a line each, its name and then what it does (the owner, 2026-12-25): the mode, then the options lit.
     /// What iOS said as the camera opened is in the app's log.
     private var explained: [(name: String, words: String)] {
@@ -1040,7 +1143,15 @@ struct PhotoModeView: View {
                         : "This iPhone can't measure depth now, so the photo has none."))
         }
         if session.bias != 0 { all.append(("Exposure", String(format: "%+.1f stops from what the camera would choose. Tap it on the picture to go back.", session.bias))) }
-        if flash != .off { all.append(("Flash", flash == .auto ? "Fires when it is dark." : "Fires with every photo.")) }
+        if flash != .off {
+            all.append(("Flash", (flash == .auto ? "Fires when it is dark." : "Fires with every photo.")
+                        + (model.handLens == nil ? " It focuses where you tapped, or by itself." : "")))
+            if model.inPhotoFormat {
+                all.append(("Fast flash", "The camera is ready for the flash" + (model.previewLight ? ", its light on: the photo comes about a second after the shutter." : ". With the light out, the photo takes longer.")
+                            + " The picture here is the iPhone's own meanwhile."))
+            }
+        }
+        if model.previewLight, !model.inPhotoFormat { all.append(("Preview light", "Shows where the flash will fall, and lets you tap what to focus on. The flash itself is brighter.")) }
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
         if model.handLens != nil { all.append(("Focus", "Held where the slider is. Tap the picture, or Auto, to let the camera focus.")) }
         if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }
@@ -1383,8 +1494,8 @@ struct PhotoModeView: View {
                     pick(lens)
                 } label: {
                     VStack(spacing: 1) {
-                        Text(Self.lensFactors[lens] ?? "").font(.system(size: 15, weight: .semibold))
-                        if on { Text(Self.lensName(lens)).font(.caption2) }
+                        Text(CaptureCamera.factors[lens] ?? "").font(.system(size: 15, weight: .semibold))
+                        if on { Text(lens.name).font(.caption2) }
                     }
                     // Narrower than the other chips, as Apple's camera's lens buttons are: 6 points a side.
                     .padding(.horizontal, 6)
@@ -1401,32 +1512,6 @@ struct PhotoModeView: View {
             }
         }
     }
-
-    private static func lensName(_ lens: CaptureCamera) -> String {
-        switch lens {
-        case .ultraWide: "Ultra wide"
-        case .main: "Main"
-        case .telephoto: "Telephoto"
-        }
-    }
-
-    /// Each lens's factor against the main lens, as Apple's camera writes it: from this phone's triple camera (its
-    /// switch-over zoom factors, which StillCamera zooms by, times the factor the system shows the ultra wide's as),
-    /// else the iPhone 17 Pro's (13, 24 and 100 mm: 0.5×, 1×, 4×), as in the simulator.
-    private static let lensFactors: [CaptureCamera: String] = {
-        var factors: [CaptureCamera: Double] = [.ultraWide: 0.5, .main: 1, .telephoto: 4]
-        if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
-            let switches = triple.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue)
-            let shown = Double(triple.displayVideoZoomFactorMultiplier)
-            if switches.count >= 2, shown > 0 {
-                factors = [.ultraWide: shown, .main: switches[0] * shown, .telephoto: switches[switches.count - 1] * shown]
-            }
-        }
-        return factors.mapValues { value in
-            let tenths = (value * 10).rounded() / 10
-            return (tenths == tenths.rounded() ? String(Int(tenths)) : String(format: "%.1f", tenths)) + "×"
-        }
-    }()
 
     /// What the panorama asks for now, in a word or two.
     private var panoramaStatus: String {
@@ -1591,7 +1676,7 @@ struct PhotoModeView: View {
         ZStack {
             Color.black
             if let layer = model.layer {
-                PhotoPreview(layer: layer, colour: model.colour, turned: model.turned, press: press) { p in
+                PhotoPreview(layer: layer, colour: model.inPhotoFormat ? nil : model.colour, turned: model.turned, press: press) { p in
                     // With a menu open the tap closes it, and focuses nothing.
                     if closeMenus() { return }
                     if model.focus(atLayerPoint: p) {

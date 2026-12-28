@@ -518,7 +518,8 @@ struct TakesView: View {
         .fullScreenCover(isPresented: $watching) {
             WorkingScreen(title: "Developing", step: develop.running ? (develop.line.isEmpty ? "Developing" : develop.line) : nil,
                           fraction: develop.running ? develop.fraction : nil,
-                          note: "The screen stays on while the develop runs; keep Tonalité open.") {
+                          note: "The screen stays on while the develop runs; keep Tonalité open. It goes on if you go back.",
+                          back: { watching = false }) {
                 WorkingButton("Back to Takes") { watching = false }
                     .identified("working.back")
             }

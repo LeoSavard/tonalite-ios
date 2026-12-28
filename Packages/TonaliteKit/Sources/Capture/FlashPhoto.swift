@@ -25,6 +25,11 @@ final class FlashPhoto: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Send
         var width: Int, height: Int
         /// When its exposure began, on the host's clock.
         var time: Double
+        /// iOS's own steps, in seconds after the photo was asked for: its lights' sequence begun (it meters and
+        /// focuses by them), the exposure begun, the file handed over. Nil: iOS did not say.
+        var began: Double?
+        var exposed: Double?
+        var handed: Double?
     }
 
     let output = AVCapturePhotoOutput()
@@ -35,6 +40,12 @@ final class FlashPhoto: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Send
     private var taken: Taken?
     private var failure: Error?
     private var fired = false
+    // The host's clock at each of iOS's steps, under `lock`.
+    private var asked = 0.0
+    private var began: Double?
+    private var exposed: Double?
+
+    private static func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
 
     private static func err(_ s: String) -> NSError { NSError(domain: "Tonalite.FlashPhoto", code: 1, userInfo: [NSLocalizedDescriptionKey: s]) }
 
@@ -72,7 +83,10 @@ final class FlashPhoto: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Send
         settings.photoQualityPrioritization = AVCapturePhotoOutput.isBayerRAWPixelFormat(raw) ? .speed : .balanced
         settings.flashMode = .on
         let wait = DispatchSemaphore(value: 0)
-        lock.withLock { (done, taken, failure, fired) = (wait, nil, nil, false) }
+        lock.withLock {
+            (done, taken, failure, fired) = (wait, nil, nil, false)
+            (asked, began, exposed) = (Self.clock(), nil, nil)
+        }
         output.capturePhoto(with: settings, delegate: self)
         guard wait.wait(timeout: .now() + 10) == .success else { throw Self.err("no photo came with the flash") }
         return try lock.withLock {
@@ -84,7 +98,13 @@ final class FlashPhoto: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Send
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, willBeginCaptureFor resolved: AVCaptureResolvedPhotoSettings) {
-        lock.withLock { fired = resolved.isFlashEnabled }
+        let now = Self.clock()
+        lock.withLock { (fired, began) = (resolved.isFlashEnabled, now) }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolved: AVCaptureResolvedPhotoSettings) {
+        let now = Self.clock()
+        lock.withLock { exposed = now }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
@@ -95,8 +115,10 @@ final class FlashPhoto: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Send
         }
         let size = photo.resolvedSettings.rawPhotoDimensions
         let exif = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
+        let now = Self.clock()
         lock.withLock {
-            taken = Taken(dng: dng, fired: fired, exif: exif, width: Int(size.width), height: Int(size.height), time: CMTimeGetSeconds(photo.timestamp))
+            taken = Taken(dng: dng, fired: fired, exif: exif, width: Int(size.width), height: Int(size.height), time: CMTimeGetSeconds(photo.timestamp),
+                          began: began.map { $0 - asked }, exposed: exposed.map { $0 - asked }, handed: now - asked)
         }
     }
 

@@ -206,6 +206,67 @@ light than 1/15 s at ISO 1000: iOS's own judgement (`isFlashScene`) is the photo
 shot's notes say what iOS offered, whether it fired, and how long the frames were away; a photo that could not be taken says why
 on the screen. It works on the owner's phone (2026-12-25).
 
+**Its focus** (the owner, 2026-12-26: "prioritize a manual tap on the screen and fall back to automatic"). The photo
+format takes the camera's focus away, so it is set again in it, in this order: the lens where the slider holds it; else
+the place last tapped (`StillCamera.tapped`), the exposure weighed there too; else the camera's own choice. The last two
+are found by iOS during the flash's first lights, which is when there is light to focus by. The shot's notes say which
+("the flash's focus: …"). After the photo the tapped place is the camera's focus again (it was lost before).
+
+**The preview light** (the same day: "it's difficult to have a preview of the shot with a flash"). A bulb under the
+flash's glyph while the flash is Auto or On (`photo.flash.light`, `StillCamera.setLight`): the phone's light held on at
+30 %, a switch, out each time the camera opens and with the flash. The picture then shows where the flash will fall,
+what will shine back and where its shadows go, and there is light to tap a subject by and for the camera to focus on
+it before the shutter. It is not the flash: one colour, and far weaker, so the picture's brightness with it says
+nothing of the photo's. It goes out for the photo and comes back after. With it on, Auto fires (the room measures
+bright by it).
+
+**Its time** (the same day: "capturing a picture with the flash on is very slow"). Every lit shot's notes time each
+step ("the flash's steps: …") and say the camera's exposure and white before, as the photo is asked for and after.
+Measured on the owner's phone, 2026-12-25 to 27, in the dark: the session's change to iOS's photo format 0.3 s; iOS's
+own lights before the exposure 2.0 to 2.7 s for a camera just arrived in the format; the frames back 0.4 to 0.6 s after
+the photo. From the shutter to the flash 2.5 to 2.8 s. Tried, and what came of it:
+
+- The wait for the camera to meter in the photo format, once until 1.2 s from the shutter, now 0.3 s at most
+  (`-photo.flash.settle <seconds>`): nothing gained in all, iOS's lights are as much longer.
+- The focus held before the shutter (a tap's, found by the preview light): nothing gained; kept, it is the tap's focus.
+- Frames held to 1/30 s in the photo format (`-photo.flash.cap YES`): the files' white wandered (AsShotNeutral is
+  0.544, 1, 0.427 in every photo without it), with or without a wait for the white, and the time was no shorter the
+  second day. Off.
+
+**Fast flash** (the photo camera's settings, `photo.fastFlash`; the owner, 2026-12-27: "a separate option called fast flash,
+toggled in the settings and not set by default for new users, keep our stack whole for now"). With it, while the flash
+is On, the camera stays in iOS's photo format with the photo output in the frames' place (`StillCamera.settleArmed`),
+so the change of format and the camera's settling in it are done before the shutter, and the shutter only asks for
+the photo (`takeArmed`). Meanwhile no 'btp2' frame comes: the screen shows iOS's own preview (our colour layer is taken
+off, `PhotoModel.inPhotoFormat`), the scope stands still, and a shutter or ISO held by hand waits until the frames are
+back. A tap focuses and exposes as ever, the slider holds the lens, the preview light lights. Anything that needs the
+frames (the flash put out, another mode, a series) has them back first (`ensureLive`, `disarm`). Off, nothing of this
+runs.
+
+On Auto it does the same once the room is dark enough for the flash (the owner, 2026-12-27: "have auto mode switch to
+the iOS preview if the auto mode detects a flash is needed"): the room is judged twice a second (`judgeAuto`,
+`roomWants`: the camera's exposure and the stops it falls short of its aim, which it has in either format), dark after
+a second above one and a half times the mark Auto fires from, bright again after two seconds under 0.6 of it; with the
+preview light on it stays dark. A photo taken while the camera is ready fires.
+
+What it gains, on the owner's phone (2026-12-27, 24 photos with it): iOS's lights before the exposure go by how the
+camera is exposing when the photo is asked for, not by how long it has been in the format. A scene it cannot see (1/15 s
+at the format's top ISO, 12096): 2.1 to 2.6 s, 13 of 13. A scene lit by the preview light (ISO 1700 to 2000): 0.95 to
+1.3 s, 8 of 9. Without fast flash the same day: 3.0 to 3.1 s from the shutter, and the light alone, without the camera
+held in the format, 2.5 to 2.8 s. So the two go together (the owner, the same day: fast flash "decides whether the bulb
+turns on automatically or not"): while the camera is held ready, the preview light is lit by itself
+(`PhotoModel.readied`), and put out when the frames come back. A tap on the bulb puts it out and it stays out until a
+tap lights it, the flash is put out or the camera opens again; the photo is then the slower one. A light the phone
+refuses (too warm) is not an error here. On Auto the light makes the room measure brighter: bright again is then judged
+from 0.15 of the mark, and never once the light alone was taken for a bright room (dark again within 6 s of its going
+out: `lightFooled`).
+
+**The photo camera's settings** (the owner, the same day): a gear on the picture, beside the notes' glyph
+(`photo.settings`), opens `PhotoSettingsView` in a sheet; Settings has it too, under the video camera's. It holds what
+only the photo camera has and the screen does not set: fast flash, with what was measured in its words so that a person
+can choose; and Camera Control, which is both cameras' and on both pages. The video camera's page
+(`CameraSettingsView`) has nothing of the photo camera's.
+
 The video camera has the light instead (`CameraControl.setLight`): from 1 to 100 %, out each time the camera opens, and what the
 phone gives when it is too warm for what was asked. iOS offers an app no beam width and no colour for it.
 
