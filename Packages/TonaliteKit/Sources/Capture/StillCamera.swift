@@ -190,6 +190,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Opens the cameras and starts them. Blocks: call it off the main thread.
     public func open() throws {
+        say("photo: opening, lens \(options.lens.label)" + (options.depth ? ", depth" : "") + (options.threeCameras ? ", three cameras" : "") + (options.series ? ", a series" : ""))
         let asked = DispatchSemaphore(value: 0)
         var allowed = false
         AVCaptureDevice.requestAccess(for: .video) { ok in
@@ -297,11 +298,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                              + "at the main camera's exposure and white")
             }
         }
-        say("photo: " + cameras.map(\.label).joined(separator: ", ") + "; depth " + way.rawValue)
+        say("photo: " + cameras.map(\.label).joined(separator: ", ") + "; depth " + way.rawValue + "; " + setup.joined(separator: "; "))
         let main = devices[.main]!
         rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
         attachButton()
+        say("photo: the session starts")
         session.startRunning()
+        say("photo: the session runs: \(session.isRunning)")
         lock.withLock { running = true }
         watchSession()
         if depthWay == .after { watchTurns() }
@@ -2232,7 +2235,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     public func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard var camera = outputs[ObjectIdentifier(output)] else { return }
         let began = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
-        lock.withLock { frameCount += 1 }
+        // The first frame, said once: what it is, for a report of a camera that goes no further (the app's diary).
+        if lock.withLock({ frameCount += 1; return frameCount == 1 }), let pb = CMSampleBufferGetImageBuffer(sb) {
+            let pattern = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any])?["ProResRAW_BayerPattern"]
+            say("photo: first frame, \(camera.label): \(CVPixelBufferGetWidth(pb))×\(CVPixelBufferGetHeight(pb)), "
+                + "\(CVPixelBufferGetBytesPerRow(pb)) bytes a row, Bayer pattern \(pattern.map { "\($0)" } ?? "not said")")
+        }
         if began.isFinite {
             let device = triple ?? devices[camera]
             let exposure = device.map { CMTimeGetSeconds($0.exposureDuration) } ?? 0, iso = device.map { Double($0.iso) } ?? 0

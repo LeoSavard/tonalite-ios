@@ -267,11 +267,14 @@ final class PhotoModel {
                     let r = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
                     rotation = r
                     turned = r.videoRotationAngleForHorizonLevelPreview
-                    layer.connection?.videoRotationAngle = turned
+                    // Asked first: the camera's framework stops the app on an angle a connection does not take.
+                    let takes = layer.connection?.isVideoRotationAngleSupported(turned)
+                    PhotoModel.log("photo: the picture's layer, turned \(turned)°: " + (takes == true ? "taken" : takes == false ? "REFUSED by the connection" : "no connection"))
+                    if takes == true { layer.connection?.videoRotationAngle = turned }
                     rotationWatch = r.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] r, _ in
                         let angle = r.videoRotationAngleForHorizonLevelPreview
                         Task { @MainActor in
-                            self?.layer?.connection?.videoRotationAngle = angle
+                            if let c = self?.layer?.connection, c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
                             self?.turned = angle
                         }
                     }
@@ -289,6 +292,7 @@ final class PhotoModel {
                     panorama.open(lens: lens, fieldOfView: cam.fieldOfView, size: cam.frameSize, camera: cam)
                 }
                 state = .ready
+                PhotoModel.log("photo: ready")
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
                 Self.draw(cam, on: nil, stillScope)
                 // The picture in colour, once its kernels are ready; until then the camera's own shows (`-photo.colour NO`:
@@ -296,7 +300,9 @@ final class PhotoModel {
                 // 44 to 49 of the frames drawn in two seconds shown.
                 guard UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour") else { return }
                 let over = StillMonitor.makeLayer()
+                PhotoModel.log("photo: the colour picture is being made ready")
                 let m = await Self.monitor(on: over)
+                PhotoModel.log("photo: the colour picture: " + (m == nil ? "none" : "ready"))
                 if let m, camera === cam {
                     monitor = m
                     showLook()
