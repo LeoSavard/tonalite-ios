@@ -187,6 +187,8 @@ public final class CameraModel: ObservableObject {
     @Published public var fps = 30
     /// The lens the camera was opened with.
     @Published public var lens = CaptureCamera.main
+    /// What stopped the camera when it did not start, as the camera said it.
+    @Published public var failure: String?
     /// Whether the camera may be opened again with other settings: between takes, and when it did not start, so that
     /// a lens or a rate it refused can be changed without leaving the screen (the owner, 2026-12-27).
     public var canOpenAgain: Bool {
@@ -263,6 +265,7 @@ public final class CameraModel: ObservableObject {
                 try r.open()
                 let range = r.biasRange
                 DispatchQueue.main.async { [self] in
+                    failure = nil
                     // Closed while the camera was starting: let it go at once.
                     if closing {
                         work.async {
@@ -307,6 +310,8 @@ public final class CameraModel: ObservableObject {
                     self.state = .failed(why.contains("frames a second") ? why
                         : lens == .main ? "The camera didn't start. Leave it and open it again."
                         : "The \(lens.label) camera didn't start. Choose another lens, or leave and open it again.")
+                    // What stopped it, as the camera said it: small under the message, for a report of it.
+                    self.failure = why.contains("frames a second") ? nil : why
                 }
             }
         }
@@ -946,7 +951,14 @@ public struct CameraView: View {
             .overlay {
                 switch model.state {
                 case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
-                case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).padding().overPicture()
+                case .failed(let why):
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(why).font(.subheadline).foregroundStyle(Color.danger)
+                        if let detail = model.failure {
+                            Text(detail).font(.caption).foregroundStyle(Color.fg2).identified("camera.failure")
+                        }
+                    }
+                    .padding().overPicture()
                 default: EmptyView()
                 }
             }
