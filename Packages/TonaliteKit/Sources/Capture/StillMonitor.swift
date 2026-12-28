@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Photo mode's picture in colour: the sensor's frames as the video camera's screen draws them (SensorMonitor, in the
-// look chosen there), on a layer over the camera's own preview, which in 'btp2' is flat and grey ("I would like the
-// photo camera to show the colours too rather than the flat image", the owner, 2026-12-24). The camera's own stays
+// Photo mode's picture in colour: the sensor's frames developed as the editor develops the photo (Render's LiveDevelop),
+// with the look chosen on the camera ("a preview of […] what a developed frame would look like", the owner, 2026-12-27;
+// until then, as the video camera's screen draws them), on a layer over the camera's own preview, which in 'btp2' is flat
+// and grey ("I would like the photo camera to show the colours too rather than the flat image", the owner, 2026-12-24).
+// The camera's own stays
 // under it: it is what shows until the first of ours, and what says where a point of the frame is on the screen. Ours
 // covers nothing until it has something to show: its layer is clear until it is drawn on, and faint until the screen
 // has shown a frame of it that is not black (the first version, black behind and drawn by the video camera's
@@ -13,9 +15,9 @@
 import CoreVideo
 import Foundation
 import Metal
-import MetalKernels
 import QuartzCore
 import RawIngest
+import Render
 
 public final class StillMonitor: @unchecked Sendable {
     /// Its layer on the way from the main thread to `init`, which only keeps it.
@@ -23,7 +25,7 @@ public final class StillMonitor: @unchecked Sendable {
 
     /// The picture, as the sensor reads it: the view turns it.
     public let layer: CAMetalLayer
-    private let kernels: Kernels
+    private let live: LiveDevelop
     private let say: @Sendable (String) -> Void
     /// Where a drawn frame waits for the screen: never on the camera's queue, which a full screen would hold up.
     private let screen = DispatchQueue(label: "still.screen", qos: .userInteractive)
@@ -36,20 +38,20 @@ public final class StillMonitor: @unchecked Sendable {
     private var sized = false
     private var said: Set<String> = []
     private var size = (width: 0, height: 0)
+    /// What the look has cost since it was chosen: the frames drawn with it, their time on the GPU, those let go meanwhile.
+    private var spent = (frames: 0, seconds: 0.0, skipped: 0)
     // On the frames' queue.
-    private var monitor: SensorMonitor?
     private var slot = 0
-    private var failed = false
 
     /// The layer to give `init`. Made on the main thread, whose loop hands its changes to the screen: made on a
     /// background thread, as the first two versions were, it was drawn thirty times in two seconds and shown never
     /// (measured on the owner's phone, 2026-12-24).
     @MainActor public static func makeLayer() -> Layer {
         let layer = CAMetalLayer()
+        // As the editor's view (PhotoRenderer.attach): what is drawn is the editor's picture.
         layer.pixelFormat = .rgba16Float
-        layer.colorspace = CGColorSpace(name: CGColorSpace.itur_2100_HLG)
+        layer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
         layer.wantsExtendedDynamicRangeContent = true
-        layer.edrMetadata = CAEDRMetadata.hlg
         layer.framebufferOnly = false
         layer.contentsGravity = .resize
         layer.maximumDrawableCount = 3
@@ -62,10 +64,35 @@ public final class StillMonitor: @unchecked Sendable {
 
     /// Nil where there is no GPU. Compiles the kernels: call it off the main thread. `say`: the log, each line once.
     public init?(on made: Layer, say: @escaping @Sendable (String) -> Void) {
-        guard let device = MTLCreateSystemDefaultDevice(), let k = try? Kernels(device: device),
-              (try? k.prepare(SensorMonitor.kernelNames)) != nil else { return nil }
-        (kernels, self.say, layer) = (k, say, made.layer)
+        do {
+            live = try LiveDevelop(gpu: GPU())
+        } catch {
+            say("photo: the colour preview: no kernels: \(error)")
+            return nil
+        }
+        (self.say, layer) = (say, made.layer)
     }
+
+    /// The GPU, for what a look brings to it (a LUT's table).
+    public var gpu: GPU { live.gpu }
+
+    /// What the frames are developed with from the next one on; from any thread.
+    public func show(look: LiveDevelop.Look) {
+        live.look = look
+        lock.withLock { spent = (0, 0, 0) }
+    }
+
+    /// What the look costs, in words, for the notes of the photo taken with it: known on the phone alone. Nil before its
+    /// first second.
+    public var cost: String? {
+        let s = lock.withLock { spent }
+        guard s.frames >= 30 else { return nil }
+        return String(format: "the look on the screen: %.1f ms on the GPU a frame, %d of %d frames let go", s.seconds / Double(s.frames) * 1000,
+                      s.skipped, s.frames + s.skipped)
+    }
+
+    /// How much brighter than SDR white the screen can show now.
+    public func screen(headroom: Double) { live.headroom = headroom }
 
     private func once(_ line: String) {
         if lock.withLock({ said.insert(line).inserted }) { say("photo: the colour preview: " + line) }
@@ -73,7 +100,15 @@ public final class StillMonitor: @unchecked Sendable {
 
     /// One frame, on the frames' queue. Skipped while two are still on the GPU.
     public func draw(_ pb: CVPixelBuffer) {
-        guard !failed, lock.withLock({ !ended && inFlight < 2 }) else { return }
+        guard lock.withLock({ () -> Bool in
+            if !ended, inFlight >= 2 { spent.skipped += 1 }
+            return !ended && inFlight < 2
+        }) else { return }
+        // Thirty frames a second of textures and command buffers: let go at each, not when the queue pleases.
+        autoreleasepool { develop(pb) }
+    }
+
+    private func develop(_ pb: CVPixelBuffer) {
         var attachments = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any]) ?? [:]
         for (k, v) in (CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any]) ?? [:] { attachments[k] = v }
         let frame: Btp2Frame
@@ -83,33 +118,35 @@ public final class StillMonitor: @unchecked Sendable {
         } catch {
             return once("a frame it cannot draw: \(error)")
         }
-        if monitor == nil {
-            guard let m = try? SensorMonitor(kernels: kernels, frame: frame) else {
-                failed = true
-                return once("no monitor for \(frame.width) × \(frame.height)")
-            }
-            m.waveforms = false
-            // The video camera's look, as last chosen there.
-            m.look = SensorMonitor.Look(rawValue: UserDefaults.standard.integer(forKey: "monitor.look")) ?? .hlg
-            monitor = m
-            lock.withLock { size = (frame.width, frame.height) }
-            let drawn = CGSize(width: m.width, height: m.height)
-            let device = kernels.device
+        let first = lock.withLock { () -> Bool in
+            guard size == (0, 0) else { return false }
+            size = (frame.width, frame.height)
+            return true
+        }
+        // Another lens's frame in a size of its own (three cameras, one after another): not drawn.
+        guard lock.withLock({ size == (frame.width, frame.height) }) else { return }
+        guard let words = words(pb, frame), let cmd = live.gpu.queue.makeCommandBuffer() else { return once("a frame the GPU cannot read") }
+        let slot = slot
+        self.slot = (slot + 1) % LiveDevelop.slots
+        let said = LiveDevelop.Frame(width: frame.width, height: frame.height, black: frame.black, white: frame.white,
+                                     cameraToXYZ: frame.cameraToXYZ, gain: frame.gain)
+        guard live.encode(into: cmd, words: words, frame: said, slot: slot) else {
+            if first { lock.withLock { size = (0, 0) } }
+            return once("no room for \(frame.width) × \(frame.height)")
+        }
+        let image = live.images[slot]
+        if first {
+            let (drawn, device) = (CGSize(width: image.width, height: image.height), live.gpu.device)
             DispatchQueue.main.async { [self] in
                 (layer.device, layer.drawableSize) = (device, drawn)
                 lock.withLock { sized = true }
             }
         }
-        // Another lens's frame in a size of its own (three cameras, one after another): not drawn.
-        guard let monitor, lock.withLock({ size == (frame.width, frame.height) }) else { return }
-        guard let words = words(pb, frame), let cmd = kernels.queue.makeCommandBuffer() else { return once("a frame the GPU cannot read") }
-        let slot = slot
-        self.slot = (slot + 1) % monitor.images.count
-        monitor.encode(cmd, words: words, frame: frame, slot: slot)
         lock.withLock { inFlight += 1 }
         cmd.addCompletedHandler { [self] c in
-            // The camera's buffer held until the monitor has read it.
+            // The camera's buffer held until the frame has been read.
             _ = (pb, words)
+            lock.withLock { (spent.frames, spent.seconds) = (spent.frames + 1, spent.seconds + c.gpuEndTime - c.gpuStartTime) }
             let go = lock.withLock { () -> Bool in
                 inFlight -= 1
                 guard c.status == .completed, !ended, sized, !showing else { return false }
@@ -118,9 +155,9 @@ public final class StillMonitor: @unchecked Sendable {
             }
             if c.status != .completed { once("the GPU failed: \(c.error.map { "\($0)" } ?? "no reason given")") }
             guard go else { return }
-            let dark = monitor.figures(slot: slot).dark
+            let dark = live.dark(slot: slot)
             screen.async { [self] in
-                autoreleasepool { show(monitor.images[slot], dark: dark) }
+                autoreleasepool { show(image, dark: dark) }
                 lock.withLock { showing = false }
             }
         }
@@ -131,7 +168,7 @@ public final class StillMonitor: @unchecked Sendable {
     private func show(_ image: MTLTexture, dark: Double) {
         guard !lock.withLock({ ended }) else { return }
         guard let to = layer.nextDrawable(), to.texture.width == image.width, to.texture.height == image.height,
-              let cmd = kernels.queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else { return once("the screen gave no room for a frame") }
+              let cmd = live.gpu.queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else { return once("the screen gave no room for a frame") }
         blit.copy(from: image, to: to.texture)
         blit.endEncoding()
         #if !targetEnvironment(simulator)  // which has neither this nor a camera
@@ -170,14 +207,16 @@ public final class StillMonitor: @unchecked Sendable {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: f.wordsPerRow, height: f.height, mipmapped: false)
         d.usage = [.shaderRead]
         d.storageMode = .shared
-        if f.firstRow == 0 {
+        // Bound as it is only where its rows are a multiple of 16 bytes: Metal stops the app at any other, as it would at the
+        // front camera's standing frames, 3024 sensels in 4536 bytes a row (docs/SENSORS.md).
+        if f.firstRow == 0, CVPixelBufferGetBytesPerRow(pb) % 16 == 0 {
             guard let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else { return nil }
-            return kernels.device.makeTexture(descriptor: d, iosurface: surface, plane: 0)
+            return live.gpu.device.makeTexture(descriptor: d, iosurface: surface, plane: 0)
         }
-        // Read from its second row (`Btp2Frame.firstRow`): copied, a surface being bound whole.
+        // Such rows, or a frame read from its second (`Btp2Frame.firstRow`; a surface is bound whole): copied.
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(pb), let t = kernels.device.makeTexture(descriptor: d) else { return nil }
+        guard let base = CVPixelBufferGetBaseAddress(pb), let t = live.gpu.device.makeTexture(descriptor: d) else { return nil }
         let row = CVPixelBufferGetBytesPerRow(pb)
         t.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0, withBytes: base + f.firstRow * row, bytesPerRow: row)
         return t

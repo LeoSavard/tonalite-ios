@@ -67,14 +67,23 @@ public final class HazeMapKernel {
     /// Encodes the haze map of the frame `region` was made from, under `whiteBalance`, into `commands`. Nil if the
     /// GPU has no memory for it.
     public func encode(into commands: MTLCommandBuffer, region: RegionMap, whiteBalance: Matrix3) -> HazeTexture? {
+        encode(into: commands, region: region, whiteBalance: whiteBalance, scratch: nil)
+    }
+
+    /// The same, with `scratch`'s textures taken up again, as `LocalMapKernel`'s.
+    func encode(into commands: MTLCommandBuffer, region: RegionMap, whiteBalance: Matrix3, scratch: MapScratch?) -> HazeTexture? {
+        func texture(_ label: String, _ w: Int, _ h: Int) -> MTLTexture? {
+            scratch.map { $0.texture(device, width: w, height: h, label: label, format: .rgba32Float) }
+                ?? LocalMapKernel.texture(device, width: w, height: h, label: label)
+        }
         let small = region.small
         let (w, h) = (small.width, small.height)
         let width = Int(region.frame.x), height = Int(region.frame.y)
-        guard let a = LocalMapKernel.texture(device, width: w, height: h, label: "haze a"),
-              let b = LocalMapKernel.texture(device, width: w, height: h, label: "haze b"),
-              let coarse = LocalMapKernel.texture(device, width: w, height: h, label: "haze coarse"),
-              let map = LocalMapKernel.texture(device, width: w, height: h, label: "haze map"),
-              let airlight = LocalMapKernel.texture(device, width: 1, height: 1, label: "airlight"),
+        guard let a = texture("haze a", w, h),
+              let b = texture("haze b", w, h),
+              let coarse = texture("haze coarse", w, h),
+              let map = texture("haze map", w, h),
+              let airlight = texture("airlight", 1, 1),
               let encoder = commands.makeComputeCommandEncoder()
         else { return nil }
         encoder.label = "haze map"

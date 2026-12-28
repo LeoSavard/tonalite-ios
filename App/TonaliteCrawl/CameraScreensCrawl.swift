@@ -107,7 +107,7 @@ final class CameraScreensCrawl: XCTestCase {
             let picture = app.otherElements["photo.picture"].firstMatch.frame
             XCTAssertGreaterThan(picture.height, screen.height * 0.9, "the picture is \(picture.size) of \(screen.size)")
             XCTAssertGreaterThan(picture.width, picture.height * 1.3, "the picture stands upright in a screen that lies")
-            for id in ["photo.panorama", "photo.threeCameras", "photo.depth", "photo.shutterSpeed", "photo.iso", "photo.scopes", "photo.series", "camera.shutter",
+            for id in ["photo.panorama", "photo.threeCameras", "photo.depth", "photo.shutterSpeed", "photo.iso", "photo.look", "photo.scopes", "photo.series", "camera.shutter",
                        "camera.mode.video", "camera.close"] {
                 let f = app.buttons[id].frame
                 XCTAssertTrue(app.buttons[id].isHittable && screen.contains(f), "\(id) is not to be reached at \(f)")
