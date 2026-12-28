@@ -58,6 +58,8 @@ final class Takes: CameraHost, @unchecked Sendable {
         print(line, terminator: "")
         #endif
         lock.withLock { log += line }
+        // And into the app's diary, kept whatever happens next (Diagnostics.swift).
+        Diagnostics.note(s)
     }
 
     func runFolder(_ what: String, in parent: URL?) throws -> URL {

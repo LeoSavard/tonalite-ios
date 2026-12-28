@@ -26,10 +26,12 @@ if [ -n "${CI_BUILD_NUMBER:-}" ]; then
     sed -i '' "s/CURRENT_PROJECT_VERSION = [^;]*;/CURRENT_PROJECT_VERSION = $CI_BUILD_NUMBER;/" Tonalite.xcodeproj/project.pbxproj
 fi
 
-# A tag vX.Y.Z is version X.Y.Z; any other build keeps the project's.
+# A tag vX.Y.Z is version X.Y.Z; any other build keeps the project's. A letter after it (v0.2.8b, the owner,
+# 2026-12-28) is another build of the same version: Apple takes numbers alone as a version, and tells the builds
+# apart by the build number above.
 case "${CI_TAG:-}" in
     v[0-9]*.[0-9]*.[0-9]*)
-        version="${CI_TAG#v}"
+        version="$(printf '%s' "${CI_TAG#v}" | sed 's/[a-z]*$//')"
         sed -i '' "s/MARKETING_VERSION = [^;]*;/MARKETING_VERSION = $version;/" Tonalite.xcodeproj/project.pbxproj
         echo "Version $version, from the tag $CI_TAG"
         ;;

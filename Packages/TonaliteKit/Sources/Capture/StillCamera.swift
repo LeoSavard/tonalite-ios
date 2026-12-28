@@ -172,8 +172,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             .filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == btp2 }
             .filter { !multi || $0.isMultiCamSupported }
             .filter { !depth || !$0.supportedDepthDataFormats.isEmpty }
-            .sorted { area($0) > area($1) }
+            // The largest first; of two as large (the front camera's lying and standing frames), the lying one, as
+            // every other camera's frames are and as the picture on the screen takes them (Recorder does the same).
+            .sorted { (area($0), width($0)) > (area($1), width($1)) }
     }
+
+    private static func width(_ f: AVCaptureDevice.Format) -> Int32 { CMVideoFormatDescriptionGetDimensions(f.formatDescription).width }
 
     /// The largest depth map of `format`, in 16-bit floats if it has them.
     private static func largestDepth(_ format: AVCaptureDevice.Format) -> AVCaptureDevice.Format? {

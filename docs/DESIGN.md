@@ -1059,6 +1059,35 @@ and once again after an update that changes the list (`CreditsView.swift`, `Cred
   `/third-party-notices`, `/licence`, which answer without a session), fetched when opened. Absent or failing: not
   shown. Read through `ServerClient.credits`; `ContractTests` reads `contract/server/credits.json`.
 
+## Report a problem (the owner, 2026-12-28)
+
+The owner, away from the Mac with a front camera that would not start: "a remote reporting feature … a file … that
+contains the logs you would be pulling. I can then send that file from wherever I am … sent as diagnostics for beta
+testers, not just me." The app sends nothing itself: it keeps a diary, and makes one text file on demand, which the
+person sends as they like.
+
+- **The diary** (`Library/Diary.swift`, plain Swift): a text file in Application Support/Diagnostics, one line a
+  thing said, each written before the call returns so that a crash keeps what came before it. At a megabyte it starts
+  again, the file before kept: two megabytes at most. Anything may write to it (`Diagnostics.note`, from any queue);
+  the cameras' own words already do (`Takes.say`), and the app's starts, its going to the background and coming back.
+  Never an address, a token, a name of a person or a place.
+- **What stopped the app** (`App/Tonalite/Diagnostics.swift`): an exception nobody catches writes its name, its reason
+  and its stack into the diary (the camera's framework throws them for a setting a camera lacks); a trap writes its
+  signal and its stack with what a signal's handler may use, then goes on as it would have, so iOS still makes its own
+  report; and iOS's account of a crash or a hang (MetricKit, given at the next start) is kept as it comes, the last
+  five. A start after the app did not close by itself says so.
+- **The report** (Settings → Report a problem): the build, the phone's model and iOS, its room, heat and memory; the
+  diary's last 400 kB; iOS's last three crash accounts; the camera's last four runs (`log.txt`, the start and the end
+  of `events.jsonl`) and what the phone's cameras offer (`cameras.json`). Written as
+  Documents/Diagnostics/Tonalite-report-<date>.txt (Files: On My iPhone, Tonalité, Diagnostics; the last three kept)
+  and handed to the share sheet. The paired server's address and token and the phone's name are taken out of whatever
+  names them. No photo, video, sound or place is ever in it.
+- A stack in the diary is in the build's own symbols and offsets; an iOS account's is in addresses, read with the
+  build's dSYM (Xcode Cloud keeps a release's).
+
+`DiaryTests` (the file, its turning over, the report's text); `ReportCrawl` stops the app on purpose both ways and
+reads the next report. No web counterpart: the server has its logs.
+
 ## Open questions for the owner
 
 - The app's public name and bundle identifier (placeholder: `com.leosavard.tonalite`).

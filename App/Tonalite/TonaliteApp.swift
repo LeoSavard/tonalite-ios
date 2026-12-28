@@ -31,6 +31,8 @@ struct TonaliteApp: App {
     @State private var credits = false
 
     init() {
+        // First: the diary, and what writes into it if the app stops (Diagnostics.swift).
+        Diagnostics.shared.begin()
         // The camera opens on a photo, not on the panorama it was left in, after the app starts again (the owner,
         // 2026-12-24). Turned on, Panorama stays on until then.
         UserDefaults.standard.removeObject(forKey: PanoramaOptions.onKey)
@@ -90,6 +92,7 @@ struct TonaliteApp: App {
                     TimelineSync.shared.listen()
                 }
                 .onChange(of: phase) { _, now in
+                    Diagnostics.shared.scene(active: now == .active, background: now == .background)
                     if now == .active { PanoramaSender.shared.resume() }
                     if now == .active {
                         TimelineSync.shared.setActive(true)
