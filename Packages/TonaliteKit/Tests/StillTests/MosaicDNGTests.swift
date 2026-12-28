@@ -266,7 +266,9 @@ private func grey(_ w: Int, _ h: Int, level: Float = 0.18, black: Float = 256, w
     // 0 is what the ultra wide and telephoto say (docs/PHOTO-MODE.md).
     #expect(ShotWriter.pattern(bayer: 3) == [2, 1, 1, 0])
     #expect(ShotWriter.pattern(bayer: 0) == [0, 1, 1, 2])
-    #expect(ShotWriter.pattern(bayer: 1) == nil && ShotWriter.pattern(bayer: 2) == nil, "unseen: refused")
+    // CoreVideo's numbers for the other two (docs/SENSORS.md): no camera of ours has given one, and neither is refused.
+    #expect(ShotWriter.pattern(bayer: 1) == [1, 0, 2, 1] && ShotWriter.pattern(bayer: 2) == [1, 2, 0, 1])
+    #expect(ShotWriter.pattern(bayer: 4) == nil, "no Bayer pattern")
 }
 
 @Test func aLongExposureIsItsFramesMeanAndTheirSumsBrightness() throws {

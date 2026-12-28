@@ -36,8 +36,8 @@ the video mode or the takes page and it's not obvious that the process takes two
 into a film. **Develop**, on a tile, on a take's page or for every take, opens a sheet (`DevelopSheet.swift`), as Export does for
 a photo: the two steps, the first ticked; where, if your server can develop it too; the film's size, format and rate, and whether
 the recording goes after, each remembered; about how large the film will be; and Develop in the bar. The same settings are in
-Settings → Camera, "Developing" (`DevelopOptions`), those for a test folded under More. The camera says "Take 1 recorded · develop
-it in Videos" for a few seconds after a take, and Home how many takes are left to develop, under Videos.
+Settings → Camera, "Developing" (`DevelopOptions`), those for a test folded under More. The camera says "Recorded · develop it in Videos" for a
+few seconds after a take (or how many takes wait there, when more than one), and Home how many takes are left to develop, under Videos.
 
 A **timeline** (`App/Tonalite/VideoEditor.swift`) is the web's page on a phone, in its words:
 

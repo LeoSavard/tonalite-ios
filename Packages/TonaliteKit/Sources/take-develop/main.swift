@@ -244,11 +244,12 @@ func fill(_ t: MTLTexture, _ bytes: Data, _ f: Btp2Frame) -> RawDeveloper.Input 
     precondition(bytes.count >= frameBytes(f))
     bytes.withUnsafeBytes { b in
         if sensels == nil {
-            t.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0, withBytes: b.baseAddress!, bytesPerRow: f.bytesPerRow)
+            t.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0,
+                      withBytes: b.baseAddress! + f.firstRow * f.bytesPerRow, bytesPerRow: f.bytesPerRow)
         } else {
             let rowBytes = f.width * 2
             t.replace(region: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0,
-                      withBytes: b.baseAddress! + f.origin.y * rowBytes + f.origin.x * 2, bytesPerRow: rowBytes)
+                      withBytes: b.baseAddress! + (f.firstRow + f.origin.y) * rowBytes + f.origin.x * 2, bytesPerRow: rowBytes)
         }
     }
     return sensels == nil ? .btp2(t) : .sensels(t)

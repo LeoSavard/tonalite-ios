@@ -104,6 +104,10 @@ struct WorkingScreen<Done: View>: View {
     var failed: String?
     /// Under the bar: what is left as it is (the camera is off, the files stay).
     var note: String = "The camera is off. The screen stays on until this ends; keep Tonalité open."
+    /// The way back while it works, where the work goes on without this screen (a develop); nil, none: the work is
+    /// this screen's, and leaving would lose it (the owner, 2026-12-27: "there is no way back from the dark rendering
+    /// screens").
+    var back: (() -> Void)?
     /// What to do once it has ended: open the result, go back.
     @ViewBuilder let done: () -> Done
 
@@ -160,6 +164,19 @@ struct WorkingScreen<Done: View>: View {
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .overlay(alignment: .topLeading) {
+            if let back, working {
+                Button(action: back) {
+                    Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly)
+                        .font(.system(size: 20, weight: .semibold)).foregroundStyle(Working.text)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("The work goes on")
+                .identified("working.leave")
+                .padding(.leading, 12).padding(.top, 8)
+            }
+        }
         .background(Working.ground.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .statusBarHidden()

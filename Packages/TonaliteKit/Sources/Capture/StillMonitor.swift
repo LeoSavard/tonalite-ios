@@ -214,8 +214,17 @@ public final class StillMonitor: @unchecked Sendable {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: f.wordsPerRow, height: f.height, mipmapped: false)
         d.usage = [.shaderRead]
         d.storageMode = .shared
-        guard let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else { return nil }
-        return live.gpu.device.makeTexture(descriptor: d, iosurface: surface, plane: 0)
+        if f.firstRow == 0 {
+            guard let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else { return nil }
+            return live.gpu.device.makeTexture(descriptor: d, iosurface: surface, plane: 0)
+        }
+        // Read from its second row (`Btp2Frame.firstRow`): copied, a surface being bound whole.
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb), let t = live.gpu.device.makeTexture(descriptor: d) else { return nil }
+        let row = CVPixelBufferGetBytesPerRow(pb)
+        t.replace(region: MTLRegionMake2D(0, 0, f.wordsPerRow, f.height), mipmapLevel: 0, withBytes: base + f.firstRow * row, bytesPerRow: row)
+        return t
     }
 }
 #endif

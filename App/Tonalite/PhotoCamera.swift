@@ -1543,8 +1543,8 @@ struct PhotoModeView: View {
                     pick(lens)
                 } label: {
                     VStack(spacing: 1) {
-                        Text(Self.lensFactors[lens] ?? "").font(.system(size: 15, weight: .semibold))
-                        if on { Text(Self.lensName(lens)).font(.caption2) }
+                        Text(CaptureCamera.factors[lens] ?? "").font(.system(size: 15, weight: .semibold))
+                        if on { Text(lens.name).font(.caption2) }
                     }
                     // Narrower than the other chips, as Apple's camera's lens buttons are: 6 points a side.
                     .padding(.horizontal, 6)
@@ -1561,32 +1561,6 @@ struct PhotoModeView: View {
             }
         }
     }
-
-    private static func lensName(_ lens: CaptureCamera) -> String {
-        switch lens {
-        case .ultraWide: "Ultra wide"
-        case .main: "Main"
-        case .telephoto: "Telephoto"
-        }
-    }
-
-    /// Each lens's factor against the main lens, as Apple's camera writes it: from this phone's triple camera (its
-    /// switch-over zoom factors, which StillCamera zooms by, times the factor the system shows the ultra wide's as),
-    /// else the iPhone 17 Pro's (13, 24 and 100 mm: 0.5×, 1×, 4×), as in the simulator.
-    private static let lensFactors: [CaptureCamera: String] = {
-        var factors: [CaptureCamera: Double] = [.ultraWide: 0.5, .main: 1, .telephoto: 4]
-        if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
-            let switches = triple.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue)
-            let shown = Double(triple.displayVideoZoomFactorMultiplier)
-            if switches.count >= 2, shown > 0 {
-                factors = [.ultraWide: shown, .main: switches[0] * shown, .telephoto: switches[switches.count - 1] * shown]
-            }
-        }
-        return factors.mapValues { value in
-            let tenths = (value * 10).rounded() / 10
-            return (tenths == tenths.rounded() ? String(Int(tenths)) : String(format: "%.1f", tenths)) + "×"
-        }
-    }()
 
     /// What the panorama asks for now, in a word or two.
     private var panoramaStatus: String {

@@ -275,6 +275,7 @@ public final class CameraControl {
         }
         defer { cam.unlockForConfiguration() }
         let held = lock.withLock { exposureHeld }
+        metered = nil
         let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
         let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
         var note: [String: Any] = [:]
@@ -295,13 +296,13 @@ public final class CameraControl {
             cam.setExposureModeCustom(duration: duration(CMTimeGetSeconds(cam.exposureDuration), capped: true), iso: i, completionHandler: nil)
             note["exposure"] = ["shutter": "from the meter", "iso": Double(i)]
         }
-        // Either held by hand: a step five times a second, which meters the other if it is the camera's, and holds
+        // Either held by hand: a step every frame, which meters the other if it is the camera's, and holds
         // what is held by hand there. On the phone (2026-12-12) a shutter and an ISO set as the session opened were
         // the camera's own a second later, the mode still custom: set once, they do not stay.
         let byHand = shutter != nil || fixedISO != nil
         if byHand, meter == nil {
             let t = DispatchSource.makeTimerSource(queue: queue)
-            t.schedule(deadline: .now() + 0.2, repeating: 0.2)
+            t.schedule(deadline: .now() + 0.2, repeating: stepEvery)
             t.setEventHandler { [weak self] in self?.step() }
             t.resume()
             meter = t
@@ -339,34 +340,64 @@ public final class CameraControl {
         log("controls", note)
     }
 
-    /// One step five times a second, while the shutter or the ISO is held by hand: the one held by hand set again if
-    /// the camera has moved from it; the other, if it is the camera's, moved towards the meter's target by at most a
-    /// stop, a little short of it so that it settles rather than hunts.
+    /// The time between steps: a frame's (a sixtieth of a second at most often). Five a second, each of up to a stop,
+    /// were seen as steps in the picture as the light changed (the owner, filming, 2026-12-27).
+    private var stepEvery: Double { 1 / Double(min(max(fps, 24), 60)) }
+    /// The part of what the meter asks for that a step gives, and the most a step moves, in stops: three times the
+    /// offset a second, three stops a second at most. The meter answers about six frames late (measured, below): a
+    /// larger share would overshoot and swing.
+    private var stepGain: Double { 3 * stepEvery }
+    private var stepMost: Double { 3 * stepEvery }
+    /// What the metered one (the ISO beside a shutter held by hand, or the shutter beside an ISO) was last set to: the
+    /// step goes on from this, not from what the camera says it has. The camera's own figure is some frames behind what
+    /// was asked: stepping from it asked the same thing again for six frames, then jumped, and wavered by a twelfth
+    /// of a stop every third frame between (a take of 2026-12-27, frame by frame: the owner saw it as flicker).
+    /// nil: to be read from the camera once (the controls changed, the camera given back, the mode lost).
+    private var metered: Double?
+
+    /// One step a frame, while the shutter or the ISO is held by hand: the one held by hand set again
+    /// if the camera has moved from it; the other, if it is the camera's, moved a small part of the way to the meter's
+    /// target, so that it glides there rather than steps, and settles rather than hunts.
     private func step() {
         let (c, held) = lock.withLock { (controls, exposureHeld) }
-        guard !held, !away else { return }
+        guard !held, !away else { return metered = nil }
         let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
         let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
         guard shutter != nil || fixedISO != nil else { return }
         let nowDuration = cam.exposureDuration, nowISO = cam.iso
+        let modeOff = cam.exposureMode != .custom
+        if modeOff { metered = nil }
         var wantDuration = shutter ?? nowDuration
         var wantISO = fixedISO ?? nowISO
-        let offset = Double(cam.exposureTargetOffset)
-        if offset.isFinite, abs(offset) > 0.12 {
-            let factor = pow(2, max(-1, min(1, -offset * 0.6)))
-            if shutter != nil, fixedISO == nil { wantISO = iso(nowISO * Float(factor)) }
-            if shutter == nil, fixedISO != nil { wantDuration = duration(CMTimeGetSeconds(nowDuration) * factor, capped: true) }
+        var meteredOff = false
+        if (shutter == nil) != (fixedISO == nil) {
+            let before = metered ?? (fixedISO == nil ? Double(nowISO) : CMTimeGetSeconds(nowDuration))
+            var next = before
+            let offset = Double(cam.exposureTargetOffset)
+            if offset.isFinite, abs(offset) > 0.02 {
+                next = before * pow(2, max(-stepMost, min(stepMost, -offset * stepGain)))
+            }
+            // Within what the camera allows: held at an end, it does not wind up beyond it.
+            if fixedISO == nil {
+                wantISO = iso(Float(next))
+                next = Double(wantISO)
+            } else {
+                wantDuration = duration(next, capped: true)
+                next = CMTimeGetSeconds(wantDuration)
+            }
+            meteredOff = metered == nil || next != before
+            metered = next
         }
+        // The one held by hand is off when the camera has left it by 2 %.
         let moved = { (now: Double, want: Double) in abs(now - want) > want * 0.02 }
-        let durationOff = moved(CMTimeGetSeconds(nowDuration), CMTimeGetSeconds(wantDuration))
-        let isoOff = moved(Double(nowISO), Double(wantISO))
-        let modeOff = cam.exposureMode != .custom
-        guard durationOff || isoOff || modeOff else { return }
+        let durationOff = shutter != nil && moved(CMTimeGetSeconds(nowDuration), CMTimeGetSeconds(wantDuration))
+        let isoOff = fixedISO != nil && moved(Double(nowISO), Double(wantISO))
+        guard durationOff || isoOff || modeOff || meteredOff else { return }
         guard (try? cam.lockForConfiguration()) != nil else { return }
         defer { cam.unlockForConfiguration() }
         cam.setExposureModeCustom(duration: wantDuration, iso: wantISO, completionHandler: nil)
         // What was held by hand and found moved, written down once a second at most, with what was found.
-        guard (shutter != nil && durationOff) || (fixedISO != nil && isoOff) || modeOff else { return }
+        guard durationOff || isoOff || modeOff else { return }
         drifts += 1
         guard Date().timeIntervalSince(lastDriftNote) >= 1 else { return }
         lastDriftNote = Date()
@@ -394,6 +425,7 @@ public final class CameraControl {
     func restore(_ settled: @escaping (Double) -> Void) {
         queue.async { [self] in
             away = false
+            metered = nil
             let (c, exposure, focus, white) = lock.withLock { (controls, exposureHeld, focusHeld, takeWhiteBalance) }
             guard (try? cam.lockForConfiguration()) != nil else { return settled(CACurrentMediaTime()) }
             let group = DispatchGroup(), last = Latest()
