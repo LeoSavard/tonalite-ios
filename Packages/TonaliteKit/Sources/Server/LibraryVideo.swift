@@ -272,6 +272,14 @@ public struct ServerClipDocument: Codable, Equatable, Sendable {
         try c.encode(tree)
     }
 
+    /// What a save sends (the server's S-75): not `steadyBudget`, its own (the web's Most enlargement), which it keeps where
+    /// a save leaves it out and would take an older one back from here; nor `clamped`, an answer's word about a save.
+    var sent: ServerClipDocument {
+        var t = tree
+        (t["steadyBudget"], t["clamped"]) = (nil, nil)
+        return ServerClipDocument(tree: t)
+    }
+
     private func present(_ key: String) -> JSONValue? { tree[key].flatMap { $0.isNull ? nil : $0 } }
 
     /// The server's still the grade is made on: a photo's asset key there.
@@ -470,7 +478,7 @@ extension ServerClient {
         var request = libraryRequest(server, "video/clips/\(key)/edit", token: token)
         request.httpMethod = "PUT"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(edit)
+        request.httpBody = try JSONEncoder().encode(edit.sent)
         return try await decode(video(request, timeout: 60))
     }
 

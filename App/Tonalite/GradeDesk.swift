@@ -109,7 +109,8 @@ final class GradeDesk {
         guard EditorModel.current?.grading != target.history else { return }
         self.target = nil
         try? FileManager.default.removeItem(at: frames)
-        guard let made = try? store?.load(target.history)?.current, let (key, was) = now(target), !Grade.same(made, was) else { return }
+        // In the sliders' ranges, as the server keeps it once it is there: an older grade may not be.
+        guard let made = (try? store?.load(target.history)?.current)?.inRange, let (key, was) = now(target), !Grade.same(made, was) else { return }
         let none = Grade.isNone(made)
         switch target {
         case .clip:
