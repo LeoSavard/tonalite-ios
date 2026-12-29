@@ -107,6 +107,24 @@ public enum Report {
         secrets.filter { $0.count >= 4 }.reduce(text) { $0.replacingOccurrences(of: $1, with: "[removed]") }
     }
 
+    /// The names of sound devices taken out of a text: headphones and microphones are named by their owner ("Ana's
+    /// AirPods"), and the camera's notes say which one was recorded and heard. Their kind stays (the owner's report of
+    /// 2026-12-28 held the name of their headphones).
+    public static func withoutSoundNames(_ text: String) -> String {
+        let rules: [(String, String)] = [
+            // "from NAME (Kind, 2 channels) to NAME (Kind, 2 channels)", also several, comma separated
+            (#"(?<=from |to |channels\), )[^(\n]+? \((\w+), (\d+) channels\)"#, "a device ($1, $2 channels)"),
+            (#"microphone: (?!iOS's choice)[^\n]+? (asked for|refused)"#, "microphone: a device $1"),
+            (#"sound: [^\n]+? (disconnected|silent): recording [^\n"]+"#, "sound: a device $1: recording another"),
+            (#"("kind":"microphone"[^\n]*?"to":)"[^"]*""#, "$1\"a device\""),
+            (#""from":"[^"]*"(?=[^\n]*"kind":"microphone")"#, "\"from\":\"a device\""),
+        ]
+        return rules.reduce(text) { t, rule in
+            guard let re = try? NSRegularExpression(pattern: rule.0) else { return t }
+            return re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: rule.1)
+        }
+    }
+
     /// The report's text: a first line saying what it is, the facts one a line, then the parts.
     public static func text(facts: [(String, String)], parts: [Part], secrets: [String] = []) -> String {
         var out = "Tonalité for iPhone: a report of a problem. No photo, no video, no place, no account.\n\n"
@@ -116,6 +134,6 @@ public enum Report {
             out += p.text
             if !p.text.hasSuffix("\n") { out += "\n" }
         }
-        return without(secrets, in: out)
+        return without(secrets, in: withoutSoundNames(out))
     }
 }

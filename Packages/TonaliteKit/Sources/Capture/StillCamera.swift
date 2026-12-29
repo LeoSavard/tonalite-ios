@@ -74,6 +74,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var lidar: AVCaptureDevice?
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var shapeWait = ShapeWait()
+    /// Held from the open to the session's stop: the video camera waits for it (CameraHandover.swift).
+    private var hold: CameraHandover.Hold?
     private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
     /// How the phone turns, read while a map may follow a frame: by it the map is turned back to the frame's view.
     private let motion = MotionLog()
@@ -191,6 +193,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Opens the cameras and starts them. Blocks: call it off the main thread.
     public func open() throws {
+        hold = CameraHandover.Hold()
         say("photo: opening, lens \(options.lens.label)" + (options.depth ? ", depth" : "") + (options.threeCameras ? ", three cameras" : "") + (options.series ? ", a series" : ""))
         let asked = DispatchSemaphore(value: 0)
         var allowed = false
@@ -754,9 +757,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         arming.async { [weak self] in self?.watchAuto() }
         for o in lock.withLock({ observers }) { NotificationCenter.default.removeObserver(o) }
         lock.withLock { observers = [] }
+        let began = CACurrentMediaTime()
         session.stopRunning()
         for out in videoOutputs { out.setSampleBufferDelegate(nil, queue: nil) }
         depthOut.setDelegate(nil, callbackQueue: nil)
+        say(String(format: "photo: the session stopped in %.0f ms", (CACurrentMediaTime() - began) * 1000))
+        hold = nil
     }
 
     // MARK: Exposure by hand

@@ -265,6 +265,11 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             movie.audio = .none
         }
         kernels = try Kernels(device: metal)
+        // The photo camera, just left, may still be letting go of this lens (CameraHandover.swift).
+        let handed = CameraHandover.waitUntilFree()
+        if handed.waited > 0.05 || !handed.free {
+            say(String(format: "waited %.0f ms for the photo camera to let go", handed.waited * 1000) + (handed.free ? "" : ": it still holds on"))
+        }
 
         guard let cam = settings.camera.device else {
             throw err("no \(settings.camera.label) camera on this phone")

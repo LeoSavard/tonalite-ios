@@ -180,6 +180,8 @@ public final class CameraModel: ObservableObject {
     @Published public var aspect: CGFloat = 4216.0 / 3016.0
     /// The preview's turn on screen, in degrees, for how the interface is held.
     @Published public var turn = 90
+    /// The camera's frames stand: they come already turned a quarter, upright with the phone upright.
+    @Published public var framesStand = false
     @Published public var mark: (point: CGPoint, held: Bool)?
     /// The shutter, ISO, white balance, focus, orientation and playback rate, as the screen has set them.
     @Published public var controls = CameraControls()
@@ -280,6 +282,8 @@ public final class CameraModel: ObservableObject {
                     }
                     (record, dir, biasRange) = (r, d, range)
                     aspect = r.outputSize.width / r.outputSize.height
+                    // The front camera's frames stand, upright as the phone is held upright (FrameShape.swift).
+                    framesStand = r.outputSize.width < r.outputSize.height
                     if settings.shownPreview == .camera {
                         // As the sensor reads it, like ours: the view turns it for how the phone is held.
                         let l = r.previewLayer()
@@ -631,6 +635,8 @@ public final class PreviewSurface: UIView {
     public var onTurn: ((Int) -> Void)?
     /// The front camera's picture: turned and mirrored as that side asks.
     public var front = false
+    /// Its frames stand, already upright with the phone upright: turned a quarter less.
+    public var framesStand = false
     /// A point of the frame (0 to 1, as the sensor reads it), where it was tapped in this view, and whether to hold.
     public var onFocus: ((CGPoint, CGPoint, Bool) -> Void)?
     public var onReset: (() -> Void)?
@@ -663,6 +669,7 @@ public final class PreviewSurface: UIView {
         default: t = 90
         }
         if front, t % 180 == 0 { t = (t + 180) % 360 }
+        if framesStand { t = (t + 270) % 360 }
         if t != turn {
             turn = t
             let report = onTurn
@@ -723,6 +730,7 @@ public struct PreviewView: UIViewRepresentable {
     public func updateUIView(_ v: PreviewSurface, context: Context) {
         if v.layerToShow !== shown { v.layerToShow = shown }
         v.front = model.lens == .front
+        v.framesStand = model.framesStand
         v.shutter?.isEnabled = !(model.listening && model.headphones != nil)
         v.setNeedsLayout()
     }
