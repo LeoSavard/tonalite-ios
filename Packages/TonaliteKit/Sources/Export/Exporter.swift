@@ -3,7 +3,7 @@
 // Renders an edit at full size into a HEIC for Photos: an SDR picture (Display P3, 8-bit) that every viewer shows,
 // with an HDR gain map that brighter screens use to show the highlights above SDR white. The same develop step as
 // the screen, run twice: at headroom 1 for the SDR picture and at `hdrHeadroom` for the HDR one; Core Image works
-// out the gain map from the pair.
+// out the gain map from the pair. Every step of an edit and their order are EditPasses.swift's, as a graded film's.
 
 #if canImport(CoreImage) && canImport(Metal) && canImport(ImageIO)
 import ColorScience
@@ -79,16 +79,7 @@ public final class Exporter: @unchecked Sendable {
 
     private let gpu: GPU
     private let decoder: ImageDecoder
-    private let develop: DevelopKernel
-    private let localMap: LocalMapKernel
-    private let hazeMap: HazeMapKernel
-    private let densityMap: DensityMapKernel
-    private let detail: DetailKernel
-    private let lens: LensKernel
-    private let retouch: RetouchKernel
-    private let depthPass: DepthKernel
-    private let masks: MaskKernel
-    private let warp: WarpKernel
+    private let passes: EditPasses
     private let context: CIContext
     private let linearRec2020 = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
@@ -104,16 +95,7 @@ public final class Exporter: @unchecked Sendable {
     public init(gpu: GPU) throws {
         self.gpu = gpu
         decoder = ImageDecoder(gpu: gpu)
-        develop = try DevelopKernel(gpu: gpu)
-        localMap = try LocalMapKernel(gpu: gpu)
-        hazeMap = try HazeMapKernel(gpu: gpu)
-        densityMap = try DensityMapKernel(gpu: gpu)
-        detail = try DetailKernel(gpu: gpu)
-        lens = try LensKernel(gpu: gpu)
-        retouch = try RetouchKernel(gpu: gpu)
-        depthPass = try DepthKernel(gpu: gpu)
-        masks = try MaskKernel(gpu: gpu)
-        warp = try WarpKernel(gpu: gpu)
+        passes = try EditPasses(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linearRec2020,
             .workingFormat: CIFormat.RGBAh,
@@ -142,13 +124,11 @@ public final class Exporter: @unchecked Sendable {
         let models = textures(models, for: recipe)
         let look = try look(recipe, lut)
         let distance = self.distance(depth, airlight, recipe, decoded)
-        // Developed into Display P3, the space the HEIC is written in.
-        let sdr = try developed(
-            decoded, recipe, headroom: 1, profile: profile, models: models, look: look, stock: stock, slide: slide,
+        // Developed into Display P3, the space the HEIC is written in, for an SDR screen and for an HDR one.
+        let made = try developed(
+            decoded, recipe, headrooms: [1, Self.hdrHeadroom], profile: profile, models: models, look: look, stock: stock, slide: slide,
             distance: distance, display: .displayP3)
-        let hdr = try developed(
-            decoded, recipe, headroom: Self.hdrHeadroom, profile: profile, models: models, look: look, stock: stock,
-            slide: slide, distance: distance, display: .displayP3)
+        let (sdr, hdr) = (made[0], made[1])
 
         let properties = Self.carriedProperties(from: source)
         let options: [CIImageRepresentationOption: Any] = [.hdrImage: hdr]
@@ -172,9 +152,9 @@ public final class Exporter: @unchecked Sendable {
         // Developed into the file's own space (sRGB, Display P3 or Rec. 2020), as the server's export develops into
         // its `DisplaySpace`: the gamut the picture is held to is the file's.
         let image = try developed(
-            decoded, recipe, headroom: 1, profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut),
+            decoded, recipe, headrooms: [1], profile: profile, models: textures(models, for: recipe), look: try look(recipe, lut),
             stock: stock, slide: slide, distance: distance(depth, airlight, recipe, decoded), opaque: settings.format != .tiff,
-            display: settings.colorSpace.display)
+            display: settings.colorSpace.display)[0]
             .settingProperties(Self.carriedProperties(from: source))
         guard let space = CGColorSpace(name: settings.colorSpace.cgName) else { throw ExportError.encodeFailed }
         switch settings.format {
@@ -188,9 +168,6 @@ public final class Exporter: @unchecked Sendable {
         }
     }
 
-    /// The photo developed for `headroom` into `display`, then through the edit's crop, straighten, keystone and turns
-    /// (the warp, as Tonalité's export runs it after the develop), as a Core Image image (the right way up, tagged with
-    /// `display`'s linear space).
     /// The model masks the recipe's layers read, as textures.
     private func textures(_ models: [String: ModelMask], for recipe: EditRecipe) -> [String: MTLTexture] {
         var out: [String: MTLTexture] = [:]
@@ -211,141 +188,63 @@ public final class Exporter: @unchecked Sendable {
     private func distance(
         _ depth: DepthMap?, _ airlight: SIMD3<Double>?, _ recipe: EditRecipe, _ decoded: DecodedImage
     ) -> (map: MTLTexture, airlight: SIMD3<Double>)? {
-        guard DepthParams.wanted(recipe), let depth, let map = depthPass.texture(depth),
-              let airlight = airlight ?? depthPass.airlight(of: decoded.texture, map: depth)
+        guard DepthParams.wanted(recipe), let depth, let map = passes.depth.texture(depth),
+              let airlight = airlight ?? passes.depth.airlight(of: decoded.texture, map: depth)
         else { return nil }
         return (map, airlight)
     }
 
+    /// The photo developed for each of `headrooms` into `display`, then through the edit's crop, straighten, keystone and
+    /// turns (the warp, as Tonalité's export runs it after the develop), as Core Image images (the right way up, tagged with
+    /// `display`'s linear space). What comes before the develop is done once, for all of them (EditPasses.swift), and the
+    /// photo as decoded is written over: a 48 MP export has two textures of its size, and one more for each picture
+    /// after the first.
     private func developed(
-        _ decoded: DecodedImage, _ recipe: EditRecipe, headroom: Double, profile: LensProfile? = nil, models: [String: MTLTexture] = [:],
+        _ decoded: DecodedImage, _ recipe: EditRecipe, headrooms: [Double], profile: LensProfile? = nil, models: [String: MTLTexture] = [:],
         look: (lut: LookLut, table: LookTable)? = nil, stock: StockModel? = nil, slide: SlideStock? = nil,
         distance: (map: MTLTexture, airlight: SIMD3<Double>)? = nil, opaque: Bool = true, display: DevelopPack.Display
-    ) throws -> CIImage {
-        var source = decoded.texture
+    ) throws -> [CIImage] {
         let d = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float, width: source.width, height: source.height, mipmapped: false)
+            pixelFormat: .rgba16Float, width: decoded.texture.width, height: decoded.texture.height, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]
         d.storageMode = .private
-        guard var texture = gpu.device.makeTexture(descriptor: d),
-              let commands = gpu.queue.makeCommandBuffer()
-        else { throw ExportError.noTexture }
-        texture.label = "export, headroom \(headroom)"
-        // The spots first of all, as Tonalité's engine runs them, into the second texture, which then takes the
-        // decoded one's place.
-        if !recipe.spots.isEmpty {
-            let frame = SIMD2(source.width, source.height)
-            if retouch.encode(into: commands, source: source, destination: texture, spots: recipe.spots.map { PixelSpot($0, frame: frame) }) {
-                swap(&source, &texture)
+        func texture(_ label: String) throws -> MTLTexture {
+            guard let t = gpu.device.makeTexture(descriptor: d) else { throw ExportError.noTexture }
+            t.label = label
+            return t
+        }
+        var given = EditPasses.Given(asShot: decoded.asShot, isRAW: decoded.isRAW, display: display)
+        (given.camera, given.balance, given.opaque, given.profile, given.models) = (decoded.camera, decoded.balance, opaque, profile, models)
+        (given.look, given.stock, given.slide, given.distance) = (look, stock, slide, distance)
+        // The noise is the decoded photo's, as the screen measures it: the spots change nothing of it.
+        if EditPasses.needsNoise(recipe, models: Set(models.keys)) { given.noise = passes.noise(of: decoded.texture) }
+        let spare = try texture("export")
+        guard var commands = gpu.queue.makeCommandBuffer() else { throw ExportError.noTexture }
+        let ready = passes.prepare(into: commands, source: decoded.texture, spare: spare, recipe: recipe, given: given)
+        var made: [MTLTexture] = []
+        for (i, headroom) in headrooms.enumerated() {
+            if i > 0 {
+                // A run of its own on the GPU: a 48 MP photo's two in one would hold it long.
+                commands.commit()
+                guard let next = gpu.queue.makeCommandBuffer() else { throw ExportError.noTexture }
+                commands = next
             }
-        }
-        // The lens correction, worked out ahead of its pass: the mask layers go through it, and Sharpening and noise
-        // read them first.
-        var maskLens: LensModel.Params?
-        var lensParams: LensModel.Params?
-        if let lens = recipe.lens, let profile {
-            let frame = SIMD2(source.width, source.height)
-            let effective = LensModel.effective(profile, lens, aspect: Double(frame.x) / Double(max(frame.y, 1)))
-            if effective.flags != 0 {
-                lensParams = LensModel.Params(effective, center: profile.center, frame: frame)
-                maskLens = MaskRaster.lens(effective, center: profile.center, frameWidth: frame.x, frameHeight: frame.y)
-            }
-        }
-        let parameters = DevelopParameters(
-            recipe, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, stock: stock, slide: slide,
-            sensor: decoded.camera, balance: decoded.balance, opaque: opaque, display: display)
-        // Sharpening and noise reduction at full size, before the develop, as Tonalité's export runs them: into
-        // the second texture, which then takes the decoded one's place (the develop writes over the decode, which
-        // is not needed again), so a 48 MP export needs no third picture in memory. A mask layer's own sharpness and
-        // noise reduction are added where its mask is (`DetailStrength`): the masks are the develop's, read at the
-        // same place in this frame, before the lens correction moves it, as on the web; a colour range, which the
-        // develop judges on the frame after these passes, judges the photo before them here.
-        let detailLayers = DetailStrength.layers(recipe.masks, models: Set(models.keys))
-        let layered = detailLayers.contains { $0 != nil }
-        var layerMasks: MTLTexture?
-        if let detail = recipe.detail ?? (layered ? Detail() : nil), !DetailStrength.most(detail, detailLayers).isNoop {
-            // The noise is the decoded photo's, as the screen measures it: the spots are not in `source` until
-            // `commands` runs, and change nothing of the noise.
-            let noise = DetailStrength.most(detail, detailLayers).denoises
-                ? self.detail.noise(of: decoded.texture, queue: gpu.queue) : nil
-            var detailMasks: DetailMasks?
-            if layered {
-                layerMasks = masks.encode(
-                    into: commands, layers: recipe.masks, frame: SIMD2(source.width, source.height), source: source,
-                    whiteBalance: parameters.whiteBalance, models: models, lens: maskLens)
-                detailMasks = layerMasks.map {
-                    DetailMasks(texture: $0, layers: detailLayers, origin: .zero, frame: SIMD2(Float(source.width), Float(source.height)))
-                }
-            }
-            if self.detail.encode(
-                into: commands, source: source, destination: texture, detail: detail, noise: noise, masks: detailMasks) {
-                swap(&source, &texture)
-            }
-        }
-        // The develop's masks are these, unless a colour range has the frame after these passes to judge.
-        if recipe.masks.contains(where: { $0.mask == MaskLayer.colorKind }) { layerMasks = nil }
-        // Then the lens correction and the defringe, as Tonalité's engine orders them, each into the free texture.
-        if let lensParams {
-            self.lens.encodeRemap(into: commands, source: source, destination: texture, params: lensParams)
-            swap(&source, &texture)
-        }
-        if let defringe = recipe.defringe, !defringe.isZero {
-            self.lens.encodeDefringe(
-                into: commands, source: source, destination: texture, defringe: defringe, longEdge: max(source.width, source.height))
-            swap(&source, &texture)
-        }
-        // Then lens blur and haze by distance, last before the develop as Tonalité's engine orders them: the depth map
-        // through the lens correction and refined to this frame's edges, then the effects into the free texture.
-        if let distance {
-            let frame = SIMD2(source.width, source.height)
-            let masksSize = MaskRaster.size(frameWidth: frame.x, frameHeight: frame.y)
-            if let params = DepthParams(recipe, airlight: distance.airlight, frame: frame),
-               let map = depthPass.encodeRefine(
-                into: commands, photo: source, depth: distance.map, frame: frame, lens: maskLens,
-                lensFrame: SIMD2(masksSize.width, masksSize.height)),
-               depthPass.encode(into: commands, source: source, destination: texture, depth: map, params: params) {
-                swap(&source, &texture)
-            }
-        }
-        // Texture, Clarity, Dehaze and Highlights by region read the frame they develop, at full size, as Tonalité's
-        // export does.
-        let region = parameters.needsLocalMap || parameters.needsHazeMap ? localMap.encode(into: commands, source: source) : nil
-        let haze = parameters.needsHazeMap
-            ? region.flatMap { hazeMap.encode(into: commands, region: $0, whiteBalance: parameters.whiteBalance) } : nil
-        // A developer's adjacency reads the frame it develops, at full size, as Tonalité's export does.
-        let density = densityMap.encode(into: commands, source: source, parameters: parameters)
-        // The mask layers, their masks made for the frame developed (at most `MaskRaster.longEdge` across, read
-        // through a linear filter at full size): a colour range judges that frame, and what is placed on the picture
-        // before the lens (gradients, strokes, the models' masks) goes through the correction it went through.
-        var maskReading: (textures: MaskTextures, origin: SIMD2<Float>, size: SIMD2<Float>)?
-        let layers = MaskParameters(
-            recipe, global: parameters, asShot: decoded.asShot, headroom: headroom, isRAW: decoded.isRAW, models: Set(models.keys))
-        if !layers.isEmpty, let m = layerMasks ?? masks.encode(
-            into: commands, layers: recipe.masks, frame: SIMD2(source.width, source.height), source: source,
-            whiteBalance: parameters.whiteBalance, models: models, lens: maskLens) {
-            maskReading = (MaskTextures(texture: m, parameters: layers), .zero, SIMD2(Float(source.width), Float(source.height)))
-        }
-        develop.encode(
-            into: commands, source: source, destination: texture, parameters: parameters, region: region, haze: haze,
-            density: density, masks: maskReading, look: look)
-        var output = texture
-        if let geometry = recipe.geometry, !geometry.isIdentity {
-            guard let warped = WarpKernel.output(for: texture, geometry: geometry, on: gpu.device) else {
+            let to = i == 0 ? ready.free : try texture("export, headroom \(headroom)")
+            guard let t = passes.develop(into: commands, ready, destination: to, recipe: recipe, given: given, headroom: headroom) else {
                 throw ExportError.noTexture
             }
-            warped.label = "export, warped"
-            warp.encode(into: commands, source: texture, destination: warped, geometry: geometry)
-            output = warped
+            made.append(t)
         }
         commands.commit()
         commands.waitUntilCompleted()
-        guard let linear = Self.linear(display), let image = CIImage(mtlTexture: output, options: [.colorSpace: linear]) else {
-            throw ExportError.noTexture
+        guard let linear = Self.linear(display) else { throw ExportError.noTexture }
+        return try made.map {
+            guard let image = CIImage(mtlTexture: $0, options: [.colorSpace: linear]) else { throw ExportError.noTexture }
+            // Metal's rows run top to bottom, Core Image's bottom to top.
+            let upright = image.oriented(.downMirrored)
+            // The kernel's colour is not multiplied by its opacity, which Core Image takes a picture's to be.
+            return !opaque && recipe.channels?.isTransparent == true ? upright.premultiplyingAlpha() : upright
         }
-        // Metal's rows run top to bottom, Core Image's bottom to top.
-        let upright = image.oriented(.downMirrored)
-        // The kernel's colour is not multiplied by its opacity, which Core Image takes a picture's to be.
-        return !opaque && recipe.channels?.isTransparent == true ? upright.premultiplyingAlpha() : upright
     }
 
     /// The original's metadata that still describes the edit: capture details (Exif, GPS, IPTC, TIFF), but not its

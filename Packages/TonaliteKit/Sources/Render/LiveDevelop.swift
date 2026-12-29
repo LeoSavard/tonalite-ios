@@ -218,6 +218,8 @@ public final class LiveDevelop: @unchecked Sendable {
 /// commands that write and read them. A film's grade takes them up too, a set for each of its layers (Export's VideoGrade.swift).
 public final class MapScratch {
     private var kept: [String: MTLTexture] = [:]
+    /// What the mask layers' texture was last made for, where it does not depend on the picture (`MaskKernel`).
+    var masksFor: (layers: [MaskLayer], frame: SIMD2<Int>)?
 
     public init() {}
 
@@ -225,6 +227,15 @@ public final class MapScratch {
         if let t = kept[label], t.width == width, t.height == height, t.pixelFormat == format { return t }
         let t = LocalMapKernel.texture(device, width: width, height: height, label: label, format: format)
         kept[label] = t
+        return t
+    }
+
+    /// A texture of `slices` slices.
+    func slices(_ device: MTLDevice, width: Int, height: Int, count: Int, label: String, format: MTLPixelFormat) -> MTLTexture? {
+        if let t = kept[label], t.width == width, t.height == height, t.arrayLength == count, t.pixelFormat == format { return t }
+        let t = MaskKernel.slices(device, width: width, height: height, count: count, format: format)
+        kept[label] = t
+        masksFor = nil
         return t
     }
 }
