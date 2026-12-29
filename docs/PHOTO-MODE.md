@@ -354,8 +354,14 @@ compensation set by hand is set again too: they were lost, and the next photo wa
 numbers. The session's diary says when each was `restored`, and from which frame it was `settledFrom`.
 
 **The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
-top, near at the foot with the nearest the lens goes. It leaves after 4 s; moved, the focus is by hand until Auto or another tap.
-In video another tap only moves where the camera exposes, as before, while the focus is by hand.
+top, near at the foot with the nearest the lens goes. **Auto** stands at its far end and **Lock** at its near one, one of them lit
+(the owner, 2026-12-28: "a lock button in place of the auto button […] The auto button would move to the other end of the slider. I
+don't want to lock focus and exposure at the same time"). On Auto it leaves after 4 s. Lock holds the lens where the camera found the
+focus, once it has stopped (`Capture/FocusLock.swift`); a finger on the slider locks it too, where it leaves it. Locked, it stays on
+the picture, and a tap there sets where the camera exposes and leaves the focus: in photo as in video, where it was so already (in
+photo such a tap gave the focus back to the camera until then). Auto, or Lock again, gives it back, on the place last tapped. In
+photo the camera opens on Auto; in video a locked focus is kept with the other controls. A long press on the picture in video still
+holds focus and exposure both.
 
 **Held sideways** (the owner, 2026-12-25: a picture no larger than a stamp; then "not making great use of the extra space to the
 right"), the picture lies as the sensor does and takes the height, the controls in a column at the hand's edge: the modes and the

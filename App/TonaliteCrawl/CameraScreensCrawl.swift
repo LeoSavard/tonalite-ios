@@ -45,15 +45,28 @@ final class CameraScreensCrawl: XCTestCase {
         app.buttons["photo.info"].tap()
         // A tap on the picture brings the focus slider at the thumb's edge; moved, it stays, with Auto; let be, it goes.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35)).tap()
-        let slider = app.descendants(matching: .any)["focus.slider"].firstMatch, auto = app.buttons["focus.auto"]
+        let slider = app.descendants(matching: .any)["focus.slider"].firstMatch, auto = app.buttons["focus.auto"], lock = app.buttons["focus.lock"]
         XCTAssertTrue(slider.waitForExistence(timeout: 3), "a tap brought no focus slider")
         XCTAssertGreaterThan(slider.frame.midX, app.frame.width * 0.8, "it is not at the edge")
+        // Auto over it, Lock under it (the owner, 2026-12-28). Locked, it stays, through a tap on the picture too; Lock again lets go.
+        XCTAssertTrue(auto.isSelected && !lock.isSelected, "the camera's own focus is not what is lit")
+        XCTAssertLessThan(auto.frame.maxY, lock.frame.minY - 150, "Auto and Lock are not at the slider's two ends")
+        keep(app, "the focus slider, on Auto")
+        lock.tap()
+        XCTAssertTrue(lock.isSelected && !auto.isSelected, "Lock is not lit")
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        XCTAssertTrue(slider.exists, "locked, it left")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)).tap()
+        XCTAssertTrue(lock.isSelected, "a tap on the picture unlocked the focus")
+        keep(app, "the focus slider, locked")
+        lock.tap()
+        XCTAssertTrue(auto.isSelected && !lock.isSelected, "Lock again did not let go")
         let knob = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         knob.press(forDuration: 0.05, thenDragTo: knob.withOffset(CGVector(dx: 0, dy: 60)))
-        XCTAssertTrue(auto.waitForExistence(timeout: 3), "moved, the focus is not by hand")
-        XCTAssertTrue((slider.value as? String ?? "").hasSuffix("by hand"), "\(slider.value ?? "")")
+        XCTAssertTrue(lock.isSelected, "moved, the focus is not locked")
+        XCTAssertTrue((slider.value as? String ?? "").hasSuffix("locked"), "\(slider.value ?? "")")
         RunLoop.current.run(until: Date().addingTimeInterval(5))
-        XCTAssertTrue(slider.exists, "by hand, it left")
+        XCTAssertTrue(slider.exists, "moved by hand, it left")
         keep(app, "the focus slider")
         auto.tap()
         let until = Date().addingTimeInterval(8)
@@ -126,6 +139,22 @@ final class CameraScreensCrawl: XCTestCase {
                 XCTAssertGreaterThan(edge, screen.width - 40, "an empty strip at the right")
             }
             keep(app, "photo mode, turned \(side)")
+            // The focus slider, with Auto and Lock at its ends, stands within the picture's height.
+            app.otherElements["photo.picture"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)).tap()
+            let auto = app.buttons["focus.auto"], lock = app.buttons["focus.lock"]
+            XCTAssertTrue(auto.waitForExistence(timeout: 3), "a tap brought no focus slider")
+            keep(app, "the focus slider, turned \(side)")
+            for (name, button) in [("Auto", auto), ("Lock", lock)] {
+                let f = button.frame
+                XCTAssertTrue(picture.contains(f), "\(name) at \(f) does not fit the picture at \(picture)")
+            }
+            // Reached by a finger: Lock, then Auto.
+            lock.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(lock.isSelected, "Lock does not answer, turned \(side)")
+            auto.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(auto.isSelected, "Auto does not answer, turned \(side)")
+            XCTAssertTrue(auto.isHittable && lock.isHittable, "something lies over Auto or Lock, turned \(side)")
+            XCTAssertTrue(auto.waitForNonExistence(timeout: 10), "on Auto, the slider stays")
         }
         app.buttons["photo.series"].tap()
         XCTAssertTrue(app.buttons["photo.hdr"].waitForExistence(timeout: 3) && app.buttons["photo.hdr"].isHittable, "Mode's menu is out of reach")

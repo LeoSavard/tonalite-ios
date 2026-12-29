@@ -867,6 +867,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     /// with `hold`, then hold both where they settle.
     public func focus(at point: CGPoint, hold: Bool = false) { cameraControl?.focus(at: point, hold: hold) }
 
+    /// Where the lens is now, and whether the camera is still looking for the focus; nil until it is open.
+    public var lens: (position: Float, moving: Bool)? { cameraControl?.lens }
+
     public func setBias(_ stops: Float) { cameraControl?.setBias(stops) }
 
     /// Told that Camera Control moved the compensation, or the lens, which the screen's controls then set (HardwareButton.swift). Set

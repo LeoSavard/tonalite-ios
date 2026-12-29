@@ -649,11 +649,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     /// Focus and expose the main camera at `point` (0 to 1 across and down the frame as the sensor reads it).
-    /// `exposing`: the exposure chosen there too; false leaves it as it is held.
-    public func focus(at point: CGPoint, exposing: Bool = true) {
-        lock.withLock { (handLens, tapped) = (nil, point) }
+    /// `exposing`: the exposure chosen there too; false leaves it as it is held. `focusing`: false, with the focus locked,
+    /// leaves the lens where it is.
+    public func focus(at point: CGPoint, exposing: Bool = true, focusing: Bool = true) {
+        if focusing { lock.withLock { (handLens, tapped) = (nil, point) } }
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
-        if dev.isFocusPointOfInterestSupported, dev.isFocusModeSupported(.continuousAutoFocus) {
+        if focusing, dev.isFocusPointOfInterestSupported, dev.isFocusModeSupported(.continuousAutoFocus) {
             dev.focusPointOfInterest = point
             dev.focusMode = .continuousAutoFocus
         }
@@ -722,6 +723,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         refocus()
         if let hand = lock.withLock({ handExposed }) { expose(seconds: hand.seconds, iso: hand.iso) }
     }
+
+    /// Where the lens is now, and whether the camera is still looking for the focus.
+    public var lens: (position: Float, moving: Bool)? { devices[.main].map { ($0.lensPosition, $0.isAdjustingFocus) } }
 
     /// Where the lens is now, and the nearest it focuses in centimetres, where iOS says it.
     public var lensNow: (position: Float, nearest: Int?)? {

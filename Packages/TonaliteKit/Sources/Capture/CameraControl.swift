@@ -495,6 +495,9 @@ public final class CameraControl {
 
     public var biasRange: ClosedRange<Float> { cam.minExposureTargetBias...cam.maxExposureTargetBias }
 
+    /// Where the lens is now, and whether the camera is still looking for the focus.
+    public var lens: (position: Float, moving: Bool) { (cam.lensPosition, cam.isAdjustingFocus) }
+
     // MARK: Focus and exposure where the screen is tapped
 
     /// Focus (unless it is held by hand) and expose at `point` (0 to 1 across and down the frame as the sensor reads

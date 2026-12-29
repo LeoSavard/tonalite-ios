@@ -150,8 +150,10 @@ The first files of Usage recording: the owner's own two days, 654 touches, most 
   a panorama is under way, nor on a photo that is zoomed or under a tool.*
 - **Back in the cameras stands 45 points higher than on every other screen** (beside the island), and coming from the editor two
   taps in a row fell under it. *Done: the ground around it, to the corner and down to the picture, goes back too (`BackArea`); the button is as it was.*
-- **A develop watched dims after 8 seconds**, and was touched every 9, ten times in a row, to stay readable. *Asked.*
-- **A pinch on the camera's picture**, three times, does nothing. *Asked: the next lens.*
+- **A develop watched dims after 8 seconds**, and was touched every 9, ten times in a row. It read as a screen that goes dark too
+  soon; it was not that. *Left at 8 seconds (the owner, 2026-12-28).* A file says what fingers did, not why: ask.
+- **A pinch on the camera's picture**, three times, does nothing. *Left so (the owner, 2026-12-28): a lens takes long to open, so one is
+  not changed on the fly.*
 - **The lens was changed in the camera's Settings** until the lens buttons came, and never since.
 - What is iOS's own (its bars' buttons, menus, pickers) has no name in the files: 123 of 418 taps.
 

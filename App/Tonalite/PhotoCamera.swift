@@ -234,7 +234,8 @@ final class PhotoModel {
         state = .starting
         notes = []
         lost = nil
-        handLens = nil
+        lockTask?.cancel()
+        (handLens, lockingFocus) = (nil, false)
         #if targetEnvironment(simulator)
         if let lens = panoramaLens {
             summary = "Stand-in camera: a made-up world all around, the \(lens.label) lens"
@@ -351,7 +352,8 @@ final class PhotoModel {
         { [weak model, weak cam] v in
             Task { @MainActor in
                 guard let model, let cam, model.camera === cam else { return }
-                model.handLens = v
+                model.lockTask?.cancel()
+                (model.handLens, model.lockingFocus) = (v, false)
                 model.lensMoves += 1
             }
         }
@@ -764,17 +766,39 @@ final class PhotoModel {
         // On the black above or below the picture: no place of the frame.
         guard (0...1).contains(point.x), (0...1).contains(point.y) else { return false }
         let exposing = panorama.plan == nil
-        (focusedAt, handLens) = (point, nil)
-        Task.detached { cam.focus(at: point, exposing: exposing) }
+        // Lock is meant for the focus found before this tap: it holds that, not the next one.
+        if lockingFocus { focus(lens: cam.lens?.position ?? lensNow.position) }
+        // Locked, the focus stays, and the tap is for the exposure.
+        let focusing = handLens == nil
+        focusedAt = point
+        Task.detached { cam.focus(at: point, exposing: exposing, focusing: focusing) }
         return true
     }
 
-    /// The lens where a hand put it; nil, the camera's own focus. The slider beside the picture (Capture's FocusSlider).
+    /// The lens where a hand put it, or Lock held it; nil, the camera's own focus. The slider beside the picture (Capture's
+    /// FocusSlider).
     private(set) var handLens: Float?
+    /// Lock was tapped, and the lens has not stopped yet.
+    private(set) var lockingFocus = false
+    @ObservationIgnored private var lockTask: Task<Void, Never>?
+    var focusLocked: Bool { handLens != nil || lockingFocus }
     private(set) var lensNow: (position: Float, nearest: Int?) = (0.5, nil)
     @ObservationIgnored private var focusedAt = CGPoint(x: 0.5, y: 0.5)
 
+    /// The focus held where the camera finds it, the exposure left alone (Capture's FocusLock).
+    func lockFocus() {
+        guard !focusLocked else { return }
+        lockingFocus = true
+        lockTask = Task { [weak self] in
+            let at = await FocusLock.settled { self?.camera?.lens }
+            guard let self, !Task.isCancelled else { return }
+            focus(lens: at ?? lensNow.position)
+        }
+    }
+
     func focus(lens: Float?) {
+        lockTask?.cancel()
+        lockingFocus = false
         handLens = lens
         guard let cam = camera else { return }
         let point = focusedAt
@@ -1219,7 +1243,7 @@ struct PhotoModeView: View {
         }
         if model.previewLight, !model.inPhotoFormat { all.append(("Preview light", "Shows where the flash will fall, and lets you tap what to focus on. The flash itself is brighter.")) }
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
-        if model.handLens != nil { all.append(("Focus", "Held where the slider is. Tap the picture, or Auto, to let the camera focus.")) }
+        if model.handLens != nil { all.append(("Focus", "Locked where the slider is. A tap sets the exposure alone; Auto unlocks it.")) }
         if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }
         return all
     }
@@ -1820,8 +1844,8 @@ struct PhotoModeView: View {
 
     /// At the thumb's edge of the picture, after a tap that focused.
     private var focusSlider: some View {
-        FocusSlider(lens: model.handLens ?? model.lensNow.position, byHand: model.handLens != nil, nearest: model.lensNow.nearest, tap: focusTaps,
-                    set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, gone: { focusing = false })
+        FocusSlider(lens: model.handLens ?? model.lensNow.position, locked: model.focusLocked, nearest: model.lensNow.nearest, tap: focusTaps,
+                    set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, lock: { model.lockFocus() }, gone: { focusing = false })
             .padding(8)
             .task {
                 while !Task.isCancelled {

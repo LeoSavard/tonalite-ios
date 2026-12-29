@@ -501,6 +501,8 @@ public final class CameraModel: ObservableObject {
     }
 
     public func focus(at point: CGPoint, shownAt where_: CGPoint, hold: Bool) {
+        // Lock is meant for the focus found before this tap: it holds that, not the next one.
+        if lockingFocus { focus(lens: record?.lens?.position ?? status.lensPosition) }
         record?.focus(at: point, hold: hold)
         (focusedAt, focusTaps, focusing) = (point, focusTaps + 1, true)
         mark = (where_, hold)
@@ -515,8 +517,26 @@ public final class CameraModel: ObservableObject {
     public private(set) var focusTaps = 0
     private var focusedAt = CGPoint(x: 0.5, y: 0.5)
 
+    /// Lock was tapped, and the lens has not stopped yet.
+    @Published public private(set) var lockingFocus = false
+    private var lockTask: Task<Void, Never>?
+    public var focusLocked: Bool { controls.focus == .manual || lockingFocus }
+
+    /// The focus held where the camera finds it, the exposure left alone (FocusLock.swift).
+    public func lockFocus() {
+        guard !focusLocked else { return }
+        lockingFocus = true
+        lockTask = Task { @MainActor [weak self] in
+            let at = await FocusLock.settled { self?.record?.lens }
+            guard let self, !Task.isCancelled else { return }
+            focus(lens: at ?? status.lensPosition)
+        }
+    }
+
     /// The lens by hand, or by itself again where it was last tapped.
     public func focus(lens: Float?) {
+        lockTask?.cancel()
+        lockingFocus = false
         var c = controls
         if let lens { (c.focus, c.lensPosition) = (.manual, lens) } else { c.focus = .auto }
         setControls(c)
@@ -924,10 +944,10 @@ public struct CameraView: View {
             }
             .overlay(alignment: controlsOnLeft ? .leading : .trailing) {
                 if model.focusing, open == nil {
-                    let byHand = model.controls.focus == .manual
-                    FocusSlider(lens: byHand ? model.controls.lensPosition : model.status.lensPosition, byHand: byHand,
+                    FocusSlider(lens: model.controls.focus == .manual ? model.controls.lensPosition : model.status.lensPosition, locked: model.focusLocked,
                                 nearest: model.status.nearest > 0 ? model.status.nearest : nil, tap: model.focusTaps,
-                                set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, gone: { model.focusing = false })
+                                set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, lock: { model.lockFocus() },
+                                gone: { model.focusing = false })
                         .padding(8)
                 }
             }
