@@ -215,9 +215,11 @@ public final class LiveDevelop: @unchecked Sendable {
 
 /// Textures a map's kernels take up again from one picture to the next of the same size, by their labels: a map made for
 /// each of the camera's frames would otherwise allocate its own thirty times a second. One queue's: Metal orders the
-/// commands that write and read them.
-final class MapScratch {
+/// commands that write and read them. A film's grade takes them up too, a set for each of its layers (Export's VideoGrade.swift).
+public final class MapScratch {
     private var kept: [String: MTLTexture] = [:]
+
+    public init() {}
 
     func texture(_ device: MTLDevice, width: Int, height: Int, label: String, format: MTLPixelFormat) -> MTLTexture? {
         if let t = kept[label], t.width == width, t.height == height, t.pixelFormat == format { return t }

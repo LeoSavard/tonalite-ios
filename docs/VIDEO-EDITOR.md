@@ -500,6 +500,27 @@ written back as HLG. A test on the Mac's GPU exports a grey HLG movie cut in two
 brighter: the first comes out within 3 % of its source, the second twice as bright, and the file is tagged HLG
 (`Tests/RenderTests/StorylineTests.swift`).
 
+**What a grade draws** (2026-12-29; read in `FrameGrader.develop` against `Exporter.developed`, a photo's). Grade opens the whole
+photo editor, but a film's frame goes through only the develop itself, not the passes a photo has before and after it. The owner,
+grading a clip: "The editor allows all the tools that a photo editor features, including crop, rotation, depth, etc. Obviously, many
+of those do not work", and "In an ideal world, I would want all the visual changes applicable to an image to also be available for
+video, and not just our own in-app raw video."
+
+| Tool | On a film | What it needs |
+|---|---|---|
+| Light, Curve, Tone rendering, White balance, Mixer, Grading, LUT, black and white with its stocks, grain | drawn | |
+| Texture, Clarity, Dehaze | drawn since 2026-12-29 | kept with the grade and never drawn until then: the map they read was made for Highlights by region alone. `FilmGradeTests` holds each tool to the photo's |
+| Crop and straighten, turns, perspective | not drawn | the photo's warp after the develop, for each frame, and one answer to how it sits with the timeline's own Transform |
+| Sharpening and noise | not drawn | the photo's pass before the develop; the noise measured once for a clip. Its cost a frame on the phone is to measure |
+| Defringe | not drawn | the photo's pass |
+| Retouch (spots) | not drawn | the photo's pass; right only where the camera and the subject hold still, or for dust |
+| Colour film stocks | not drawn (the film's plain curves instead) | the stock handed to the grader, as black and white's are |
+| Masks drawn by hand, by colour or by light | not drawn | the photo's masks; one drawn by hand stays where it was put as the picture moves |
+| Masks of people, the sky, the subject; lens blur and haze by distance | not drawn | a mask or a depth map for every frame: found ahead of playing, on the phone or the server, and steady from one frame to the next |
+| Lens correction | not drawn | a film does not say its lens; our own takes do |
+
+What a tool draws is the same whatever the clip: a film from another camera goes through the same develop as our own takes.
+
 *The crash on playing and exporting a graded clip (2026-12-15).* The owner: the app died at once playing the 14 s
 take, graded, and on export; the ungraded 18 s take played. The phone kept no report (a kill by the system, signal
 9). With `devicectl device process launch --console` and `-steady.log YES`, `GradeCompositor` prints each frame's
