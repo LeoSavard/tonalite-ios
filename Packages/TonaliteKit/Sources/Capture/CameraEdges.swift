@@ -26,10 +26,13 @@ public enum CameraEdges {
         return e
     }
 
-    /// Held sideways, the phone's top, and the island with it, at the screen's left: so when the Home indicator's edge is at the right.
-    @MainActor static var topAtLeft: Bool {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.effectiveGeometry.interfaceOrientation == .landscapeRight
+    /// How the screen is held now.
+    @MainActor static var held: UIInterfaceOrientation {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.effectiveGeometry.interfaceOrientation ?? .portrait
     }
+
+    /// Held sideways, the phone's top, and the island with it, at the screen's left: so when the Home indicator's edge is at the right.
+    @MainActor static var topAtLeft: Bool { held == .landscapeRight }
 
     /// How far in the sound's level stands, held sideways, from the end of the screen opposite the controls (the owner, 2026-12-28:
     /// "put it on the end of the screen opposite the controls"): beside the island where that end is the phone's top; at the

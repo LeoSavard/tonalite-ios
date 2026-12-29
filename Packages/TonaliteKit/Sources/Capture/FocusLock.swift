@@ -8,6 +8,17 @@
 import Foundation
 
 public enum FocusLock {
+    /// What the chip at the foot of the video picture says is held, each held by itself: the exposure by a long press on the
+    /// picture, the focus by Lock.
+    public static func held(exposure: Bool, focus: Bool) -> String? {
+        switch (exposure, focus) {
+        case (true, true): "AE, AF held"
+        case (true, false): "AE held"
+        case (false, true): "AF held"
+        case (false, false): nil
+        }
+    }
+
     /// Where the lens is once it has stopped moving, or after `tries` looks of 20 ms at it, a second in all; nil without one,
     /// or called off meanwhile.
     @MainActor

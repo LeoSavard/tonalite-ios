@@ -6,7 +6,7 @@
 // mosaic, the sensor's frame through the monitor (NLECapture's SensorMonitor), in a look (HLG, or a standard-range
 // picture), with zebras or false colour judged by the sensels, its waveforms in stops under the sensor's clip with
 // middle grey marked, and the share of the frame clipped; recording developed, the output developed small. Tap to
-// focus and expose there, hold to keep both where they settle, double-tap to go back to the
+// focus and expose there, hold to keep the exposure where it settles, double-tap to go back to the
 // centre; exposure compensation; record and stop. Two layouts: the full one, the picture as large as it fits over a
 // grid of the controls, each two taps deep as in Final Cut Camera (CameraControlsView.swift), the tools among them
 // (the waveform, zebras or false colour, the look; the chosen one tapped again is off), the settings as a sheet; and the monitoring
@@ -552,7 +552,8 @@ public final class CameraModel: ObservableObject {
         var c = controls
         if let lens { (c.focus, c.lensPosition) = (.manual, lens) } else { c.focus = .auto }
         setControls(c)
-        if lens == nil { record?.focus(at: focusedAt) }
+        // The focus alone: an exposure held by a long press stays held.
+        if lens == nil { record?.focus(at: focusedAt, exposing: false) }
     }
 
     /// The controls changed on the screen: the camera follows at once, and the next take is turned and plays as they
@@ -591,7 +592,8 @@ public final class CameraModel: ObservableObject {
     }
 
     public func resetFocus() {
-        record?.focus(at: CGPoint(x: 0.5, y: 0.5))
+        focusedAt = CGPoint(x: 0.5, y: 0.5)
+        record?.focus(at: focusedAt)
         mark = nil
     }
 
@@ -729,6 +731,9 @@ public struct PreviewView: UIViewRepresentable {
     /// mirrored (the owner's phone, 2026-12-29).
     public let front: Bool
     public let framesStand: Bool
+    /// How the screen is held: turned straight from one side to the other it keeps its size, so iOS lays nothing again by itself,
+    /// and the picture stayed as it was, upside down (the owner's phone, 2026-12-29).
+    public let held: UIInterfaceOrientation
     /// The volume buttons are the sound's, heard in headphones, and not the shutter's.
     public let volumeIsSound: Bool
 
@@ -955,7 +960,7 @@ public struct CameraView: View {
     private var preview: some View {
         let side = model.turn % 180 != 0
         return PreviewView(model: model, shown: model.shownLayer, front: model.lens == .front, framesStand: model.framesStand,
-                           volumeIsSound: model.listening && model.headphones != nil)
+                           held: CameraEdges.held, volumeIsSound: model.listening && model.headphones != nil)
             .identified("camera.picture")
             .aspectRatio(side ? 1 / model.aspect : model.aspect, contentMode: .fit)
             // A tap on the picture beside an open menu closes it, and focuses nothing (the owner, 2026-12-24: "I want the
@@ -1019,7 +1024,9 @@ public struct CameraView: View {
         HStack(spacing: 6) {
             if model.state == .recording { Circle().fill(Color.danger).frame(width: 10, height: 10) }
             Text(recordLabel).font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Color.fg)
-            if model.status.held { Text("AE/AF held").font(.footnote).foregroundStyle(Color.pick) }
+            if let held = FocusLock.held(exposure: model.status.exposurePressed, focus: model.status.held) {
+                Text(held).font(.footnote).foregroundStyle(Color.pick).identified("camera.held")
+            }
             if model.monitoring, let e = model.status.exposure {
                 // The sensor's own: the share of the frame clipped, in amber once it is more than a trace.
                 Text(clipText(e.clipped)).font(.footnote.monospacedDigit())

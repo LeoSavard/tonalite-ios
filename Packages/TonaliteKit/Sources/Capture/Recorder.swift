@@ -890,8 +890,11 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     public var biasRange: ClosedRange<Float> { cameraControl?.biasRange ?? -2...2 }
 
     /// Focus and expose at `point` (0 to 1 across and down the frame as the sensor reads it), and keep doing so there;
-    /// with `hold`, then hold both where they settle.
-    public func focus(at point: CGPoint, hold: Bool = false) { cameraControl?.focus(at: Self.sensorPoint(point, framesStand: outputSize.width < outputSize.height), hold: hold) }
+    /// with `hold`, then hold the exposure where it settles (the focus has its own lock).
+    /// Not `exposing`: the focus alone.
+    public func focus(at point: CGPoint, hold: Bool = false, exposing: Bool = true) {
+        cameraControl?.focus(at: Self.sensorPoint(point, framesStand: outputSize.width < outputSize.height), hold: hold, exposing: exposing)
+    }
 
     /// A place in the frame as it comes, as the camera wants it: across and down its sensor lying, the phone's top to
     /// the left. Every camera's frames are that but the front one's, which stand, upright with the phone upright
@@ -1024,10 +1027,13 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         /// The meter's offset from its target, in stops; the white balance now, and the lens.
         public var offset: Float = 0, kelvin: Float = 0, tint: Float = 0, lensPosition: Float = 0
         public var exposureHeld = false
+        /// The exposure held by a long press on the picture.
+        public var exposurePressed = false
         /// Bytes free where the takes go (-1 unknown), and why the last take stopped itself, if it did.
         public var freeBytes = -1
         public var stopped: String?
         public var whiteBalanceLocked = false
+        /// The focus locked, or set by hand.
         public var held = false
         /// The light: the camera has one, the phone allows it now, how bright it is.
         public var hasLight = false, lightAllowed = false, light: Float = 0
@@ -1054,7 +1060,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         if let r = cameraControl?.reading() {
             (s.iso, s.exposureMs, s.bias, s.offset) = (r.iso, r.exposureSeconds * 1000, r.bias, r.offset)
             (s.kelvin, s.tint, s.lensPosition) = (r.kelvin, r.tint, r.lensPosition)
-            (s.whiteBalanceLocked, s.held, s.exposureHeld) = (r.whiteBalanceHeld, r.focusHeld, r.exposureHeld)
+            (s.whiteBalanceLocked, s.held, s.exposureHeld, s.exposurePressed) = (r.whiteBalanceHeld, r.focusHeld, r.exposureHeld, r.exposurePressed)
             (s.hasLight, s.lightAllowed, s.light) = (r.hasLight, r.lightAllowed, r.light)
             s.nearest = r.nearest
         }

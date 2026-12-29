@@ -173,6 +173,8 @@ public final class CameraControl {
         public var lensPosition: Float = 0
         public var whiteBalanceHeld = false
         public var exposureHeld = false
+        /// The exposure held by a long press, the shutter and the ISO not by hand both.
+        public var exposurePressed = false
         public var focusHeld = false
         /// The light: whether the camera has one, whether the phone allows it now (not when it is too hot), and how bright it is.
         public var hasLight = false
@@ -197,7 +199,6 @@ public final class CameraControl {
     // Under `lock`.
     private var controls: CameraControls
     private var exposureHeld = false
-    private var focusHeld = false
     private var takeWhiteBalance = false
     /// The last white balance the camera gave (`whiteNow`); daylight before any.
     private var lastWhite: (kelvin: Float, tint: Float) = (5500, 0)
@@ -305,9 +306,12 @@ public final class CameraControl {
         switch (shutter, fixedISO) {
         case (nil, nil):
             // The cap is set in the camera's own exposure mode, then held there if a long press held it.
-            if cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
-            cam.activeMaxExposureDuration = longest.map { duration(CMTimeGetSeconds($0)) } ?? .invalid
-            if held, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
+            // Held there already, it is left as it is: another control changed (the focus locked, the white balance).
+            if !(held && cam.exposureMode == .locked) {
+                if cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
+                cam.activeMaxExposureDuration = longest.map { duration(CMTimeGetSeconds($0)) } ?? .invalid
+                if held, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
+            }
             note["exposure"] = "the camera's" + (longest.map { String(format: ", 1/%.0f s at most", 1 / CMTimeGetSeconds($0)) } ?? "")
         case let (s?, i?):
             cam.setExposureModeCustom(duration: s, iso: i, completionHandler: nil)
@@ -349,7 +353,7 @@ public final class CameraControl {
 
         switch c.focus {
         case .auto:
-            if !lock.withLock({ focusHeld }), cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
+            if cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
             note["focus"] = "the camera's"
         case .manual:
             if cam.isLockingFocusWithCustomLensPositionSupported {
@@ -453,7 +457,7 @@ public final class CameraControl {
         queue.async { [self] in
             away = false
             metered = nil
-            let (c, exposure, focus, white) = lock.withLock { (controls, exposureHeld, focusHeld, takeWhiteBalance) }
+            let (c, exposure, white) = lock.withLock { (controls, exposureHeld, takeWhiteBalance) }
             guard (try? cam.lockForConfiguration()) != nil else { return settled(CACurrentMediaTime()) }
             let group = DispatchGroup(), last = Latest()
             func wait() -> (CMTime) -> Void {
@@ -475,9 +479,9 @@ public final class CameraControl {
                 cam.setWhiteBalanceModeLocked(with: .init(redGain: min(max(g.redGain, 1), top), greenGain: min(max(g.greenGain, 1), top),
                                                           blueGain: min(max(g.blueGain, 1), top)), completionHandler: wait())
             }
-            if c.focus == .manual || focus, cam.isLockingFocusWithCustomLensPositionSupported, let lens = c.focus == .manual ? c.lensPosition : kept?.lens {
+            if c.focus == .manual, cam.isLockingFocusWithCustomLensPositionSupported {
                 // Not waited for: the lens takes its time, and the picture may be seen meanwhile.
-                cam.setFocusModeLocked(lensPosition: min(max(lens, 0), 1), completionHandler: nil)
+                cam.setFocusModeLocked(lensPosition: min(max(c.lensPosition, 0), 1), completionHandler: nil)
             }
             // The light goes out with the camera.
             if lightAsked > 0, cam.torchMode == .off {
@@ -528,11 +532,13 @@ public final class CameraControl {
     // MARK: Focus and exposure where the screen is tapped
 
     /// Focus (unless it is held by hand) and expose at `point` (0 to 1 across and down the frame as the sensor reads
-    /// it), and keep doing so there; with `hold`, then hold both where they settle.
-    public func focus(at point: CGPoint, hold: Bool = false) {
+    /// it), and keep doing so there; with `hold`, then hold the exposure where it settles, and the exposure alone: the
+    /// focus has a lock of its own (FocusLock.swift; the owner, 2026-12-28: "I don't want to lock focus and exposure at
+    /// the same time"). Not `exposing`: the focus alone, and the exposure as it is, held or not.
+    public func focus(at point: CGPoint, hold: Bool = false, exposing: Bool = true) {
         queue.async { [self] in
             let c = lock.withLock { () -> CameraControls in
-                (exposureHeld, focusHeld) = (false, false)
+                if exposing { exposureHeld = false }
                 return controls
             }
             guard (try? cam.lockForConfiguration()) != nil else { return }
@@ -540,21 +546,19 @@ public final class CameraControl {
                 if cam.isFocusPointOfInterestSupported { cam.focusPointOfInterest = point }
                 if cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
             }
-            if cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
-            let cameraExposes = c.shutter == .auto && c.iso == 0
+            if exposing, cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
+            let cameraExposes = exposing && c.shutter == .auto && c.iso == 0
             if cameraExposes, cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
             cam.unlockForConfiguration()
-            log("control", ["focus": [point.x, point.y], "hold": hold])
-            guard hold else { return }
-            // Held once the camera has had a moment to focus and expose there.
+            log("control", ["focus": [point.x, point.y], "hold": hold, "exposing": exposing])
+            guard hold, exposing else { return }
+            // Held once the camera has had a moment to expose there.
             queue.asyncAfter(deadline: .now() + 1) { [self] in
                 guard (try? cam.lockForConfiguration()) != nil else { return }
-                if c.focus == .auto, cam.isFocusModeSupported(.locked) { cam.focusMode = .locked }
                 if cameraExposes, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
                 cam.unlockForConfiguration()
-                lock.withLock { (exposureHeld, focusHeld) = (true, c.focus == .auto) }
-                log("control", ["held": true, "lens": cam.lensPosition, "iso": cam.iso,
-                                "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000])
+                lock.withLock { exposureHeld = true }
+                log("control", ["held": "exposure", "iso": cam.iso, "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000])
             }
         }
     }
@@ -634,7 +638,8 @@ public final class CameraControl {
         lock.withLock {
             r.whiteBalanceHeld = c.whiteBalance == .kelvin || takeWhiteBalance
             r.exposureHeld = exposureHeld || (c.shutter != .auto && c.iso > 0)
-            r.focusHeld = focusHeld || c.focus == .manual
+            r.exposurePressed = exposureHeld && !(c.shutter != .auto && c.iso > 0)
+            r.focusHeld = c.focus == .manual
         }
         return r
     }

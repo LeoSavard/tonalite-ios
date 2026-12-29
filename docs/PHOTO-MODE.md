@@ -360,8 +360,10 @@ don't want to lock focus and exposure at the same time"). On Auto it leaves afte
 focus, once it has stopped (`Capture/FocusLock.swift`); a finger on the slider locks it too, where it leaves it. Locked, it stays on
 the picture, and a tap there sets where the camera exposes and leaves the focus: in photo as in video, where it was so already (in
 photo such a tap gave the focus back to the camera until then). Auto, or Lock again, gives it back, on the place last tapped. In
-photo the camera opens on Auto; in video a locked focus is kept with the other controls. A long press on the picture in video still
-holds focus and exposure both.
+photo the camera opens on Auto; in video a locked focus is kept with the other controls. A long press on the picture in video
+exposes there and holds the exposure alone, which the chip at the foot says ("AE held"; "AF held" for a locked focus, "AE, AF held" for
+both, each held by itself); it focuses there as a tap does. Another tap, or two for the centre, lets the exposure go; the focus put
+back on Auto leaves it held.
 
 **Held sideways** (the owner, 2026-12-25: a picture no larger than a stamp; then "not making great use of the extra space to the
 right"), the picture lies as the sensor does and takes the height, the controls in a column at the hand's edge: the modes and the

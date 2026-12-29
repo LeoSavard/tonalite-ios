@@ -407,6 +407,36 @@ final class CameraScreensCrawl: XCTestCase {
         }
     }
 
+    /// Held sideways, then turned right over to the other side, the video picture is upright each time, with a back lens and with the
+    /// front one (the owner's phone, 2026-12-29: the front picture was upside down on one of the two sides). The screen keeps its
+    /// size from one side to the other, so nothing but the turn itself says that the picture must be laid again.
+    @MainActor
+    func testThePictureIsUprightOnBothSides() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteVideoScreen", "-camera.mode", "video", "-handedness", "right"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        XCTAssertTrue(app.buttons["camera.close"].waitForExistence(timeout: 15), "the camera did not open")
+        let shown = app.descendants(matching: .any)["camera.picture"].firstMatch
+        let lit = NSPredicate(format: "selected == true")
+        // The main lens last: it is kept from one run to the next.
+        for (lens, left, right, up) in [("front", "turned 90, mirrored", "turned 270, mirrored", "turned 0, mirrored"),
+                                        ("main", "turned 0", "turned 180", "turned 90")] {
+            app.buttons["camera.lens.\(lens)"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.\(lens)"])], timeout: 10),
+                           .completed, "a touch on the \(lens) lens's button did not choose it")
+            for (side, name, laid) in [(UIDeviceOrientation.landscapeLeft, "left", left), (.landscapeRight, "right", right),
+                                       (.landscapeLeft, "left again", left), (.portrait, "upright", up)] {
+                XCUIDevice.shared.orientation = side
+                RunLoop.current.run(until: Date().addingTimeInterval(2))
+                keep(app, "video, the \(lens) lens, turned \(name)")
+                XCTAssertEqual(shown.value as? String, laid, "\(lens), turned \(name): how the picture is laid")
+            }
+        }
+    }
+
     /// Monitoring on, then off: the settings' grid goes and a waveform is in its place, and nothing else moves by a point (the
     /// owner, 2026-12-26: "the ui swaps sides in monitoring, and the view also becomes smaller. I would like the ui to stay
     /// put").

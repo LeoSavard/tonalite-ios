@@ -41,3 +41,10 @@ struct FocusLockTests {
         #expect(await task.value == nil)
     }
 }
+
+@Test func theExposureAndTheFocusAreSaidHeldEachByItself() {
+    #expect(FocusLock.held(exposure: false, focus: false) == nil)
+    #expect(FocusLock.held(exposure: true, focus: false) == "AE held")
+    #expect(FocusLock.held(exposure: false, focus: true) == "AF held")
+    #expect(FocusLock.held(exposure: true, focus: true) == "AE, AF held")
+}
