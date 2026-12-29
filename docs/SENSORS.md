@@ -73,6 +73,15 @@ What the phone said (its `cameras.json`, an iPhone 17 Pro on iOS 26, 2026-12-27)
 turned round. Video records its lying 4224 × 3024 frames, as every other camera's are, turned as the phone is held; the
 screen's picture is mirrored, the movie is not. No LiDAR on that side, no light, no flash. Photo: one lens, no depth.
 
+**Its frames are cut to a ratio (found 2026-12-28, from a report of v0.2.8b).** That first cut started in neither
+camera. The sensor is square, and iOS 26 cuts its frames to a "dynamic aspect ratio" that is not the format's: with
+the 4224 × 3024 format active the frames came 3024 × 4224, in rows of 4608 bytes (3024 sensels fill 4536), Bayer
+pattern 0. `Btp2Frame` refused rows longer than their sensels. Now: the camera is asked for the ratio of its format
+(`askForFramesOfItsFormat`, Capture/FrameShape.swift), the frames that still come in the old shape are let go for up to
+1.5 s, and a frame with padded rows is read (the texture is `wordsPerRow` wide; every reader already took its rows
+from their start). The run's notes say the ratios offered, the one asked and what came (`frameShape`). Not yet seen on
+the phone: which way up the picture is, and that its colours are right.
+
 ## Where the people are: `people.csv` (2026-12-28)
 
 The first half of our own framing path. Beside a take, `PeopleLog` (Capture/People.swift) writes what the camera's own

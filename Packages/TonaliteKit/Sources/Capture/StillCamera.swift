@@ -73,6 +73,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private let depthOut = AVCaptureDepthDataOutput()
     private var lidar: AVCaptureDevice?
     private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var shapeWait = ShapeWait()
     private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
     /// How the phone turns, read while a map may follow a frame: by it the map is turned back to the frame's view.
     private let motion = MotionLog()
@@ -289,6 +290,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 guard let dev = devices[c], let f = Self.rawFormats(dev, multi: false).first(where: { Self.holds($0, 30) }),
                       (try? dev.lockForConfiguration()) != nil else { continue }
                 dev.activeFormat = f
+                _ = dev.askForFramesOfItsFormat()
                 dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
                 dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
                 dev.unlockForConfiguration()
@@ -585,6 +587,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             let format = held[steps[i]]
             try dev.lockForConfiguration()
             dev.activeFormat = format
+            // A camera that cuts its frames to a ratio (the front one): the format's own, lying (FrameShape.swift).
+            if let note = dev.askForFramesOfItsFormat() { say("photo: \(c.label): \(note)") }
             let each = CMTime(value: 1, timescale: CMTimeScale(rate))
             dev.activeVideoMinFrameDuration = each
             // One camera: the exposure may stretch to 1/15 s in the dark rather than the ISO climbing. Several
@@ -2241,6 +2245,20 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             say("photo: first frame, \(camera.label): \(CVPixelBufferGetWidth(pb))×\(CVPixelBufferGetHeight(pb)), "
                 + "\(CVPixelBufferGetBytesPerRow(pb)) bytes a row, Bayer pattern \(pattern.map { "\($0)" } ?? "not said")")
         }
+        // A camera that cuts its frames to a ratio (the front one), not yet at the one asked for: let go, for a moment
+        // (FrameShape.swift).
+        if let pb = CMSampleBufferGetImageBuffer(sb), let dev = devices[camera], triple == nil, began.isFinite,
+           !dev.activeFormat.supportedDynamicAspectRatios.isEmpty {
+            let wanted = CMVideoFormatDescriptionGetDimensions(dev.activeFormat.formatDescription)
+            let (wide, high) = (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb))
+            let (taken, first) = lock.withLock { () -> (Bool, Bool) in
+                let before = shapeWait.letGo
+                let taken = shapeWait.takes(width: wide, height: high, wanted: wanted, at: began)
+                return (taken, !taken && before == 0)
+            }
+            if first { say("photo: \(camera.label): frames of \(wide)×\(high) where the format is \(wanted.width)×\(wanted.height): let go until they are") }
+            guard taken else { return }
+        }
         if began.isFinite {
             let device = triple ?? devices[camera]
             let exposure = device.map { CMTimeGetSeconds($0.exposureDuration) } ?? 0, iso = device.map { Double($0.iso) } ?? 0
@@ -2468,6 +2486,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             guard (try? device.lockForConfiguration()) != nil else { return }
             defer { device.unlockForConfiguration() }
             device.activeFormat = format
+            _ = device.askForFramesOfItsFormat()
             device.activeVideoMinFrameDuration = shortest
             device.activeVideoMaxFrameDuration = longest
         }

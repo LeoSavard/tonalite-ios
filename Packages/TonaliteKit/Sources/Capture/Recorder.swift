@@ -86,6 +86,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private var writer: HLGMovieWriter?
     private var movie = MovieFormat()
     private var captureSize = CMVideoDimensions(width: 0, height: 0)
+    private var shapeWait = ShapeWait()
+    private var shapeSaid = false
     private var latest: Btp2Frame?
     /// The latest frame, held until the developer has been profiled on it.
     private var sample: (Btp2Frame, CVPixelBuffer)?
@@ -338,6 +340,11 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         try cam.lockForConfiguration()
         cam.activeFormat = format
+        // A camera that cuts its frames to a ratio (the front one): the format's own, lying (FrameShape.swift).
+        if let note = cam.askForFramesOfItsFormat() {
+            say("\(settings.camera.label) camera: \(note)")
+            events.write("frameShape", ["note": note])
+        }
         let frame = CMTime(value: 1, timescale: CMTimeScale(fps))
         cam.activeVideoMinFrameDuration = frame
         cam.activeVideoMaxFrameDuration = frame
@@ -1169,6 +1176,24 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             }
             return
         }
+        // Not yet of the shape asked for (FrameShape.swift): let go, for a moment.
+        let (wide, high) = (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb))
+        let shaped = lock.withLock { () -> (taken: Bool, said: Bool) in
+            let taken = shapeWait.takes(width: wide, height: high, wanted: captureSize,
+                                        at: CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)))
+            let say = !shapeSaid && (!taken || wide != Int(captureSize.width) || high != Int(captureSize.height))
+            if say { shapeSaid = true }
+            return (taken, say)
+        }
+        if shaped.said {
+            let c = video.connection(with: .video)
+            let note = "a frame of \(wide)×\(high), \(CVPixelBufferGetBytesPerRow(pb)) bytes a row, where the format is "
+                + "\(captureSize.width)×\(captureSize.height); the connection turns \(c.map { "\($0.videoRotationAngle)" } ?? "?")°"
+                + ", mirrored \(c.map { "\($0.isVideoMirrored)" } ?? "?")" + (shaped.taken ? "; taken as it is" : "; let go")
+            events.write("frameShape", ["note": note])
+            say("camera: \(note)")
+        }
+        guard shaped.taken else { return }
         var attachments = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any]) ?? [:]
         for (k, v) in (CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any]) ?? [:] { attachments[k] = v }
         var info: Btp2Frame?
