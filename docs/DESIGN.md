@@ -1002,7 +1002,8 @@ page in docs/PEER.md P-34:
   `muted`; Cut's `Gain.swift`, the web's `gain.ts`): heard on top of its clip's own (the clip page's `volumeDB`,
   wherever the clip is used), silent where either is muted, the sum not clamped. A split copies it to both halves, a
   sound separated starts with its clip's, a clip brought back takes its one sound's, a move between a lane and the
-  storyline keeps it. The timeline's Level slider, under the timing row, sets the chosen pieces' (Off one step under
+  storyline keeps it. The timeline's Level slider, upright between the level meter and the tracks while a piece with sound is
+  chosen (the owner, 2026-12-29, as the web's; its place is kept, so the tracks don't move), sets the chosen pieces' (Off one step under
   −40 dB; several chosen move by as much as the first, each kept in range), noting the clip's own ("File −6 dB"); one
   step of Undo once let go. **Heard while dragged** (the owner, 2026-12-22, S-30: "should be heard whilst sliding", as
   the web's live timeline is): the composition knows each sound stretch's piece (`StorylineComposition.Level.piece`),

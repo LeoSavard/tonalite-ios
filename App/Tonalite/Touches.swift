@@ -18,9 +18,10 @@ extension View {
     func goesBack(bySwipe on: Bool, perform back: @escaping () -> Void) -> some View { backSwipe(on, perform: back) }
 }
 
-/// One finger moving sideways. A touch that starts moving up or down fails it at once, and the scroll view it sits in
-/// (which waits for it) scrolls.
-struct HorizontalPan: UIGestureRecognizerRepresentable {
+/// One finger moving sideways, or, `upright`, up and down. A touch that starts moving the other way fails it at once, and the
+/// scroll view it sits in (which waits for it) scrolls.
+struct AxisPan: UIGestureRecognizerRepresentable {
+    var upright = false
     /// The finger's position, and where it came down, in the view's own space.
     var changed: (_ location: CGPoint, _ start: CGPoint) -> Void
     var ended: () -> Void
@@ -32,7 +33,7 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
         return pan
     }
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(upright: upright) }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         switch recognizer.state {
@@ -52,12 +53,15 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var start = CGPoint.zero
+        let upright: Bool
 
-        /// Sideways, or not at all.
+        init(upright: Bool) { self.upright = upright }
+
+        /// Along its axis, or not at all.
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             guard let pan = gesture as? UIPanGestureRecognizer else { return true }
             let t = pan.translation(in: pan.view)
-            return abs(t.x) > abs(t.y)
+            return upright ? abs(t.y) > abs(t.x) : abs(t.x) > abs(t.y)
         }
 
         /// The sheet's scrolling waits until this has failed: a vertical swipe scrolls, a sideways one moves the
