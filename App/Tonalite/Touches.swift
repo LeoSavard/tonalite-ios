@@ -7,9 +7,16 @@
 // - every touch anywhere, seen but never taken: fine mode ends when the person moves on to something else, as the
 //   web's slider listens for any pointer down outside it.
 
+import Capture
 import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
+
+extension View {
+    /// Goes back at a swipe from the screen's left edge while `on` (Capture's BackSwipe.swift). Here so that the app's other
+    /// files need not import Capture, whose style has names of its own.
+    func goesBack(bySwipe on: Bool, perform back: @escaping () -> Void) -> some View { backSwipe(on, perform: back) }
+}
 
 /// One finger moving sideways. A touch that starts moving up or down fails it at once, and the scroll view it sits in
 /// (which waits for it) scrolls.

@@ -330,7 +330,8 @@ that leaves open is at the end ("Not tried on the phone").
 **With the video camera's** (the owner, 2026-12-25). Both screens go to the display's edges. The way back is in one place, beside
 the Dynamic Island (`Capture/CameraEdges.swift`); each has the other's button at the end of the shutter's row, whose controls share
 the shutter's middle. Video's level of sound stands in the middle of the grey over the picture, "Standby" and the take's time at the
-foot of the picture, the monitoring view behind a glyph beside the light's. **Mode** is Single, HDR or Burst, one always lit, and is
+foot of the picture, the monitoring view behind a glyph beside the light's. The way back answers in the screen's corner and down to
+the picture, and a swipe from the left edge does the same (`BackSwipe`), but while something is being taken. **Mode** is Single, HDR or Burst, one always lit, and is
 not there with Three cameras. What is set by hand (the shutter, the ISO, the histogram, video's compensation, waveform and monitoring
 view) and the last shot are kept while the app runs (`PhotoSession`, `CameraMemory`). **Back from the editor**, for a photo opened
 from the camera, is the camera (`HomeNavigation.backToCamera`). The info glyph says what is on, its name and then what it does; what

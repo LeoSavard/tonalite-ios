@@ -833,6 +833,7 @@ public struct CameraView: View {
                 .padding(.leading, edges.leading).padding(.trailing, edges.trailing)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(turning ? 0 : 1)
+                if leavesEasily { BackArea { model.close { dismiss() } } }
                 closeOrStop.padding(.leading, CameraEdges.backLeading).padding(.top, CameraEdges.backTop).opacity(turning ? 0 : 1)
             }
             .background(TurnWatcher { now in
@@ -840,6 +841,7 @@ public struct CameraView: View {
                 withAnimation(now ? nil : .easeOut(duration: 0.2)) { turning = now }
             })
             .frame(width: full.width, height: full.height)
+            .backSwipe(leavesEasily) { model.close { dismiss() } }
             .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
@@ -1092,6 +1094,10 @@ public struct CameraView: View {
 
     /// The column's width held sideways: two small chips side by side.
     static let sideWidth: CGFloat = 164
+
+    /// A swipe from the edge, or a tap beside the way back, closes the camera: not while it records, whose take that would
+    /// end, nor for a plan.
+    private var leavesEasily: Bool { script == nil && model.state != .recording && model.state != .busy }
 
     /// Back to Home, or a plan's Stop.
     @ViewBuilder private var closeOrStop: some View {

@@ -31,4 +31,19 @@ public enum CameraEdges {
     /// The foot of the island or the notch, where there is one, from which free ground begins.
     public static func islandFoot(_ edges: EdgeInsets) -> CGFloat { edges.top >= 40 ? edges.top - 10 : 0 }
 }
+
+/// The ground around the cameras' way back, which goes back too: from the screen's corner down to the picture, laid under the
+/// button, at the corner. Every other screen has its own some 45 points lower, and a thumb coming from there taps under this
+/// one: twice in a row, in the owner's own use (28 December 2026). Nothing else stands there. The button itself is as it was,
+/// for VoiceOver too: a shape given to its label moved its frame in one camera and did nothing in the other.
+public struct BackArea: View {
+    let back: () -> Void
+
+    public init(perform back: @escaping () -> Void) { self.back = back }
+
+    public var body: some View {
+        Color.clear.frame(width: 64, height: 84).contentShape(Rectangle()).onTapGesture(perform: back)
+            .identified("camera.close.around").accessibilityHidden(true)
+    }
+}
 #endif

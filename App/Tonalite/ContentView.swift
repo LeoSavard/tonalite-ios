@@ -234,16 +234,28 @@ struct ContentView: View {
         clean = on
     }
 
+    /// Home, or the camera the photo was opened from.
+    private func goBack() {
+        let camera = navigation.backToCamera
+        navigation.backToCamera = false
+        // The camera is over Home when Home is back.
+        if camera { navigation.camera = true }
+        model.closePhoto()
+    }
+
+    /// A swipe from the left edge of the photo goes back only where a finger there has nothing else to do: not zoomed or
+    /// looking around, no tool that is used on the photo, no loupe to take along, no split's line.
+    private var swipesBack: Bool {
+        editing && !model.viewport.isZoomed && !model.looking && !model.loupeOn && !model.split && !cropping && !retouching && !masking
+            && !model.painting && !model.pickingWhite && !model.pickingBase && !model.pickingFocus
+    }
+
     // MARK: Top bar
 
     private var topBar: some View {
         HStack(spacing: 4) {
             Button(navigation.backToCamera ? "Back to the camera" : "Back to Tonalité", systemImage: "chevron.backward") {
-                let camera = navigation.backToCamera
-                navigation.backToCamera = false
-                // The camera is over Home when Home is back.
-                if camera { navigation.camera = true }
-                model.closePhoto()
+                goBack()
             }
                 .controlButton(.quiet)
             // The previous and next photo of the list it was opened from (the web's 5980102).
@@ -334,6 +346,7 @@ struct ContentView: View {
             activity
         }
         .clipped()
+        .goesBack(bySwipe: swipesBack) { goBack() }
         .onChange(of: cropping, initial: true) { _, on in model.cropping = on }
         .onChange(of: retouching, initial: true) { _, on in model.retouching = on }
         .onChange(of: masking, initial: true) { _, on in model.masking = on }

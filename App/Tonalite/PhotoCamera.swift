@@ -901,9 +901,11 @@ struct PhotoModeView: View {
                     if panoramaOn { panoramaScreen(edges, wide: wide) } else { photoScreen(edges, wide: wide) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if leavesEasily { BackArea { dismiss() } }
                 closeButton.padding(.leading, CameraEdges.backLeading).padding(.top, CameraEdges.backTop)
             }
             .frame(width: full.width, height: full.height)
+            .backSwipe(leavesEasily) { dismiss() }
             .ignoresSafeArea()
             .onChange(of: wide, initial: true) { sideways = wide }
         }
@@ -1387,6 +1389,10 @@ struct PhotoModeView: View {
         model.stop()
         start()
     }
+
+    /// A swipe from the edge, or a tap beside the way back, closes the camera: not while a photo is taken, nor with a
+    /// panorama begun, which the phone is being turned for.
+    private var leavesEasily: Bool { model.state != .taking && model.state != .exposing && model.panorama.isEmpty }
 
     private var closeButton: some View {
         Button { dismiss() } label: {
