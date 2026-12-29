@@ -24,6 +24,15 @@ final class ServerJobs {
         case render(clip: String)
         /// A timeline, by its id (TimelineOnServer.swift).
         case timeline(project: String)
+
+        /// For the diary, which names none of them.
+        var word: String {
+            switch self {
+            case .develop: "a take developed"
+            case .render: "a clip rendered"
+            case .timeline: "a timeline exported"
+            }
+        }
     }
 
     enum State: Equatable { case queued, running, downloading, done, failed }
@@ -162,6 +171,7 @@ final class ServerJobs {
     private func add(_ job: Job) {
         jobs.removeAll { $0.kind == job.kind && !$0.isActive }
         jobs.append(job)
+        Diagnostics.note("server job \(job.id): \(job.kind.word), asked")
         Downloads.askToNotify()
         poll(job.id)
     }
@@ -171,7 +181,9 @@ final class ServerJobs {
         body(&jobs[i])
     }
 
-    private func fail(_ id: String, _ why: String) {
+    /// `diary`: what kind of thing stopped it, for the diary: the server's own sentence may name a file.
+    private func fail(_ id: String, _ why: String, diary: String) {
+        Diagnostics.note("server job \(id): \(diary)")
         update(id) { $0.state = .failed; $0.error = why }
         polls[id] = nil
     }
@@ -183,7 +195,7 @@ final class ServerJobs {
             var misses = 0
             while !Task.isCancelled {
                 guard let self else { return }
-                guard let (server, token) = self.paired else { self.fail(id, "The server was unpaired."); return }
+                guard let (server, token) = self.paired else { self.fail(id, "The server was unpaired.", diary: "the server was unpaired"); return }
                 do {
                     let j = try await self.client.job(server: server, token: token, id: id)
                     misses = 0
@@ -192,18 +204,19 @@ final class ServerJobs {
                     case .running: self.update(id) { $0.state = .running; $0.done = j.done ?? 0; $0.stage = j.stage }
                     case .done:
                         self.update(id) { $0.state = .downloading; $0.done = 0; $0.bytes = j.bytes }
+                        Diagnostics.note("server job \(id): made" + (j.bytes.map { ", \(DiaryWords.size($0)) to bring back" } ?? ""))
                         self.download(id)
                         return
                     case .failed:
-                        self.fail(id, j.error ?? "the server's job stopped")
+                        self.fail(id, j.error ?? "the server's job stopped", diary: "it failed on the server" + (j.stage == "develop" ? ", developing its takes" : "") + "; the server's log says why")
                         return
                     }
                 } catch let error as ServerError where error.unpaired {
-                    self.fail(id, "\(error)")
+                    self.fail(id, "\(error)", diary: Diagnostics.why(error))
                     return
                 } catch {
                     misses += 1
-                    if misses >= 5 { self.fail(id, "\(error)"); return }
+                    if misses >= 5 { self.fail(id, "\(error)", diary: "asked five times, " + Diagnostics.why(error)); return }
                 }
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -237,8 +250,14 @@ final class ServerJobs {
         update(id) { $0.done = fraction }
     }
 
-    fileprivate func ended(_ id: String, error: String?) {
-        if let error { fail(id, error) } else { update(id) { $0.state = .done; $0.done = 1 } }
+    /// `error`: what the screen says, and what the diary does.
+    fileprivate func ended(_ id: String, error: (shown: String, diary: String)?) {
+        if let error {
+            fail(id, error.shown, diary: error.diary)
+        } else {
+            Diagnostics.note("server job \(id): its film is on the phone")
+            update(id) { $0.state = .done; $0.done = 1 }
+        }
         polls[id] = nil
         Task { await TakesModel.shared.refresh() }
     }
@@ -271,22 +290,22 @@ final class ServerJobs {
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
             guard let id = downloadTask.taskDescription, let destination = Self.forget(id) else { return }
             let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-            var problem: String?
+            var problem: (shown: String, diary: String)?
             if (200..<300).contains(status) {
                 do {
                     try? FileManager.default.removeItem(at: destination)
                     try FileManager.default.moveItem(at: location, to: destination)
                 } catch {
-                    problem = "Couldn’t keep the film: \(error.localizedDescription)"
+                    problem = ("Couldn’t keep the film: \(error.localizedDescription)", "its film could not be kept: \(Diagnostics.why(error))")
                 }
             } else {
-                problem = "Your server answered \(status) for the film."
+                problem = ("Your server answered \(status) for the film.", "the server answered \(status) for its film")
             }
             let why = problem
             Task { @MainActor in ServerJobs.shared.ended(id, error: why) }
             let content = UNMutableNotificationContent()
             content.title = why == nil ? "Back from your server" : "Your server’s film didn’t come back"
-            content.body = why ?? destination.lastPathComponent
+            content.body = why?.shown ?? destination.lastPathComponent
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "server-job-\(id)", content: content, trigger: nil))
         }
 
@@ -300,7 +319,7 @@ final class ServerJobs {
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
             guard let error, let id = task.taskDescription else { return }
             _ = Self.forget(id)
-            let why = "Couldn’t bring the film back: \(error.localizedDescription)"
+            let why = ("Couldn’t bring the film back: \(error.localizedDescription)", "its film did not come back: \(Diagnostics.why(error))")
             Task { @MainActor in ServerJobs.shared.ended(id, error: why) }
         }
 

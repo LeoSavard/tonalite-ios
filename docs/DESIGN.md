@@ -1069,8 +1069,12 @@ person sends as they like.
 - **The diary** (`Library/Diary.swift`, plain Swift): a text file in Application Support/Diagnostics, one line a
   thing said, each written before the call returns so that a crash keeps what came before it. At a megabyte it starts
   again, the file before kept: two megabytes at most. Anything may write to it (`Diagnostics.note`, from any queue);
-  the cameras' own words already do (`Takes.say`), and the app's starts, its going to the background and coming back.
-  Never an address, a token, a name of a person or a place.
+  the cameras' own words already do (`Takes.say`: the shots, the look on the camera's screen and what it costs, the
+  develops, the merges), and the app's starts, its going to the background and coming back; the sends to the server
+  (how many, how large, how long, what stopped them), the server's jobs, whether the server answers, the drive (there
+  or gone, chosen, files moved to it) and an export that fails. Never an address, a token, a name of a person or a
+  place, nor a name a person may have given: a photo's, a preset's, a timeline's, a drive's. So a failure is said by its
+  kind and number (`DiaryWords.why`), not by the screen's sentence, which may quote a file or an address.
 - **What stopped the app** (`App/Tonalite/Diagnostics.swift`): an exception nobody catches writes its name, its reason
   and its stack into the diary (the camera's framework throws them for a setting a camera lacks); a trap writes its
   signal and its stack with what a signal's handler may use, then goes on as it would have, so iOS still makes its own

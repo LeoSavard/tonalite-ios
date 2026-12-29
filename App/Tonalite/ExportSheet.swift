@@ -224,6 +224,7 @@ struct ExportSheet: View {
             do {
                 url = try await model.exportFile(settings)
             } catch {
+                Diagnostics.note("export: failed: \(Diagnostics.why(error))")
                 phase = .failed("Couldn’t export: \(error.localizedDescription)")
                 return
             }
@@ -248,6 +249,7 @@ struct ExportSheet: View {
             phase = .done(url, addedToPhotos: true)
         } catch {
             let reason = error is PhotoLibraryError ? "\(error)" : error.localizedDescription
+            Diagnostics.note("export: made, but not added to Photos: \(Diagnostics.why(error))")
             afterward = "Exported, but couldn’t add it to Photos: \(reason)"
             phase = .done(url, addedToPhotos: false)
         }

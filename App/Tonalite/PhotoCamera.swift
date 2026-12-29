@@ -161,7 +161,9 @@ final class PhotoModel {
         let preset = PhotoLook.chosen
         lookTask = Task {
             let look = await PhotoLook.drawn(preset, on: monitor.gpu)
-            if !Task.isCancelled { monitor.show(look: look) }
+            guard !Task.isCancelled else { return }
+            Takes.shared.say("photo: the look: " + PhotoLook.words(preset, look) + (monitor.cost.map { "; before it, \($0)" } ?? ""))
+            monitor.show(look: look)
         }
         #endif
     }
@@ -401,6 +403,7 @@ final class PhotoModel {
         #if !targetEnvironment(simulator)
         lookTask?.cancel()
         screenTask?.cancel()
+        if let cost = monitor?.cost { PhotoModel.log("photo: closing; " + cost) }
         monitor?.end()
         monitor = nil
         #endif

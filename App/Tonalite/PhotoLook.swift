@@ -40,6 +40,11 @@ enum PhotoLook {
         return .init(recipe, table: table, stock: stock, slide: slide)
     }
 
+    /// The look chosen, for the app's log: a preset's name is the person's, and isn't said.
+    @MainActor static func words(_ preset: Preset?, _ look: LiveDevelop.Look) -> String {
+        preset == nil ? "Developed" : "a preset, " + look.words
+    }
+
     /// Kept with the shot in `folder`; nothing for Developed. A look that cannot be written leaves the photo as it was
     /// taken: never a reason to lose it.
     /// `cost`, what drawing it took on this phone, goes with the shot's notes.

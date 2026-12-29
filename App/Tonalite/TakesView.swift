@@ -276,6 +276,7 @@ final class TakesModel {
         for t in chosen ?? takes { await queue.add(t.folder) }
         await readMarks()
         sending = true
+        Diagnostics.note("send: takes, " + (asked ? "asked" : "by itself"))
         if asked, startContinued(title: "Sending \(chosen.map { $0.count == 1 ? $0[0].name : "\($0.count) takes" } ?? "your takes")") {
             return
         }
@@ -339,7 +340,7 @@ final class TakesModel {
         task?.task.progress.totalUnitCount = total
         let counted = Counted()
         do {
-            try await queue.run(client: ServerClient(), server: paired.server, token: paired.token) { p in
+            try await queue.run(client: ServerClient(), server: paired.server, token: paired.token, progress: { p in
                 let done = counted.update(p)
                 if let task {
                     task.task.progress.completedUnitCount = min(done, total)
@@ -349,7 +350,7 @@ final class TakesModel {
                     TakesModel.shared.progress = p
                     await TakesModel.shared.readMarks()
                 }
-            }
+            }, diary: { Diagnostics.note("send: " + $0) })
         } catch {
             notice = "Your server no longer knows this phone: pair it again in Settings → Your server."
         }

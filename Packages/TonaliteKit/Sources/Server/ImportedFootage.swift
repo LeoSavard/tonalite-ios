@@ -169,27 +169,46 @@ public actor ImportedQueue {
     /// queue keeps its place; run it again later), the task being cancelled (the same), or the server's refusal (kept
     /// as the video's `problem`). `inImmich`: the server sends footage to Immich (`footage.inImmich`), so each video's
     /// SHA-1 is asked about first. A video handed to Immich is followed for up to `immichWait`, then on the next run.
-    /// Throws only when the device is no longer paired.
+    /// Throws only when the device is no longer paired. `diary`: how each video went, for the app's diary: no name in it.
     public func run(client: ServerClient, server: URL, token: String, inImmich: Bool,
-                    immichWait: Duration = .seconds(60),
-                    progress: (@Sendable (Progress) -> Void)? = nil) async throws {
-        for key in entries.filter({ !$0.isOnServer }).map(\.key) {
+                    immichWait: Duration = .seconds(60), progress: (@Sendable (Progress) -> Void)? = nil,
+                    diary: (@Sendable (String) -> Void)? = nil) async throws {
+        let waiting = entries.filter { !$0.isOnServer }
+        for (k, e) in waiting.enumerated() {
+            let key = e.key, began = Date()
+            let what = "file \(k + 1) of \(waiting.count)"
+            diary?("\(what): " + (e.handing ? "with the server, on its way to Immich" : "\(DiaryWords.size(e.size - e.sent)) to go"))
             update(key) { $0.problem = nil }
             do {
                 try await send(key, client: client, server: server, token: token, inImmich: inImmich,
                                immichWait: immichWait, progress: progress)
+                diary?("\(what): \(outcome(key)), \(DiaryWords.seconds(since: began))")
             } catch let e as ServerError where e.unpaired {
+                diary?("\(what): \(DiaryWords.why(e))")
                 save()
                 throw e
             } catch ServerError.unreachable(let why) where !Task.isCancelled {
+                diary?("\(what): \(DiaryWords.why(ServerError.unreachable(why))), after \(DiaryWords.seconds(since: began))")
                 update(key) { $0.problem = "Couldn’t reach your server: \(why)" }
                 return
             } catch where Task.isCancelled || error is CancellationError {
+                diary?("\(what): stopped after \(DiaryWords.seconds(since: began))")
                 save()
                 return
             } catch {
+                diary?("\(what): " + (error is NotHere ? "its file is not on the phone" : DiaryWords.why(error)))
                 update(key) { $0.problem = "\(error)" }
             }
+        }
+    }
+
+    /// Where a video stands after its turn, for the diary.
+    private func outcome(_ key: String) -> String {
+        guard let e = entry(key) else { return "no longer queued" }
+        return switch e.held {
+        case .inImmich?, .sentToImmich?: "in Immich"
+        case .filed?: "filed on the server"
+        default: e.handing ? "with the server, on its way to Immich" : e.problem == nil ? "not sent" : "not on the server yet"
         }
     }
 

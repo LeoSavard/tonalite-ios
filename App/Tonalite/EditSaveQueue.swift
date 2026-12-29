@@ -100,6 +100,7 @@ final class EditSaveQueue {
                 guard let self else { return nil }
                 self.pending.remove(key)
                 self.persist()
+                Diagnostics.note("an edit that waited for the server: \(Diagnostics.why(error))")
                 EditorModel.current?.retriedSaveRefused(key: key, error: error)
                 self.schedule()
                 return nil

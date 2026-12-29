@@ -32,6 +32,18 @@ public final class LiveDevelop: @unchecked Sendable {
 
         /// A new photo as the editor opens it.
         public static let developed = Look(EditRecipe())
+
+        /// What it names beside its sliders and whether that was found, for the app's log: no name in it.
+        public var words: String {
+            var out: [String] = []
+            if recipe.lut != nil { out.append(table == nil ? "its LUT not there" : "a LUT") }
+            if recipe.monochrome?.stock != nil {
+                out.append(stock == nil ? "its stock not there" : "a stock")
+            } else if let id = recipe.film?.stock, !id.isEmpty, recipe.monochrome == nil {
+                out.append(slide == nil ? "its colour stock not there" : "a colour stock")
+            }
+            return out.isEmpty ? "sliders alone" : out.joined(separator: ", ")
+        }
     }
 
     /// What a frame says of itself (`Btp2Frame`), its first sensel blue.
