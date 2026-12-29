@@ -190,6 +190,7 @@ public final class FrameGrader: @unchecked Sendable {
     private let gpu: GPU
     private let develop: DevelopKernel
     private let localMap: LocalMapKernel
+    private let hazeMap: HazeMapKernel
     private let densityMap: DensityMapKernel
     private let context: CIContext
     private let lock = NSLock()
@@ -219,6 +220,7 @@ public final class FrameGrader: @unchecked Sendable {
         self.gpu = gpu
         develop = try DevelopKernel(gpu: gpu)
         localMap = try LocalMapKernel(gpu: gpu)
+        hazeMap = try HazeMapKernel(gpu: gpu)
         densityMap = try DensityMapKernel(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linear, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false, .name: "Tonalité grade",
@@ -259,6 +261,8 @@ public final class FrameGrader: @unchecked Sendable {
     /// returned when the next frame's were made (2026-12-15, the owner's graded take; at playback speed they were).
     /// A pair a layer (`slot`: the storyline's 0, each overlay above it the next), at the size it is graded at.
     private var kept: [Int: (source: MTLTexture, out: MTLTexture)] = [:]
+    /// What Texture, Clarity, Dehaze and Highlights by region read of the frame, a layer's textures kept as its pair is.
+    private var maps: [Int: MapScratch] = [:]
     /// The frames composed so far, and the one each slot's textures were last used for. A slot no frame has used for
     /// `idleFrames` gives its textures back: a stretch of many graded layers, once played, was paid for until the app
     /// closed (eight layers' textures still held with one layer showing: the memory check, 2026-12-18). Not at once:
@@ -272,6 +276,7 @@ public final class FrameGrader: @unchecked Sendable {
         used[slot] = composed
         if let k = kept[slot], k.source.width == w, k.source.height == h { return k }
         kept[slot] = nil
+        maps[slot] = nil
         developedFor[slot] = nil
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
         // Core Image renders the frame into `source` (a render target, then) and reads the develop's `out`.
@@ -339,7 +344,9 @@ public final class FrameGrader: @unchecked Sendable {
                        let kept = CIImage(mtlTexture: out, options: [.colorSpace: linear]) {
                         image = kept.oriented(.downMirrored)
                     } else {
-                        image = try develop(image, recipe: recipe, headroom: colour.headroom, source: source, out: out)
+                        let scratch = maps[slot] ?? MapScratch()
+                        maps[slot] = scratch
+                        image = try develop(image, recipe: recipe, headroom: colour.headroom, source: source, out: out, scratch: scratch)
                         developedFor[slot] = piece.developed
                     }
                 }
@@ -355,6 +362,7 @@ public final class FrameGrader: @unchecked Sendable {
         composed += 1
         for (slot, last) in used where composed - last > Self.idleFrames {
             kept[slot] = nil
+            maps[slot] = nil
             developedFor[slot] = nil
             used[slot] = nil
         }
@@ -382,7 +390,8 @@ public final class FrameGrader: @unchecked Sendable {
         return try develop(frame, recipe: recipe, headroom: headroom, source: source, out: out)
     }
 
-    private func develop(_ frame: CIImage, recipe: EditRecipe, headroom: Double, source: MTLTexture, out: MTLTexture) throws -> CIImage {
+    private func develop(_ frame: CIImage, recipe: EditRecipe, headroom: Double, source: MTLTexture, out: MTLTexture,
+                         scratch: MapScratch? = nil) throws -> CIImage {
         let extent = frame.extent.integral
         let w = Int(extent.width), h = Int(extent.height)
         guard let commands = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("commands") }
@@ -397,10 +406,15 @@ public final class FrameGrader: @unchecked Sendable {
         let parameters = DevelopParameters(
             recipe, asShot: WhitePoint.d65, headroom: headroom, isRAW: false, stock: stock, display: .rec2020)
         let look = recipe.lut.flatMap { l in looks[l.id].map { (lut: l, table: $0) } }
-        let region = parameters.regional > 0 ? localMap.encode(into: commands, source: source) : nil
+        // Texture, Clarity, Dehaze and Highlights by region read the frame they develop, as an exported photo's do. The map was
+        // made for the last alone, so the first three were kept with a film's grade and never drawn (the owner, 2026-12-29:
+        // "The clarity and dehaze edits […] don't seem to have stuck").
+        let region = parameters.needsLocalMap || parameters.needsHazeMap ? localMap.encode(into: commands, source: source, scratch: scratch) : nil
+        let haze = parameters.needsHazeMap
+            ? region.flatMap { hazeMap.encode(into: commands, region: $0, whiteBalance: parameters.whiteBalance, scratch: scratch) } : nil
         let density = densityMap.encode(into: commands, source: source, parameters: parameters)
         develop.encode(
-            into: commands, source: source, destination: out, parameters: parameters, region: region, density: density,
+            into: commands, source: source, destination: out, parameters: parameters, region: region, haze: haze, density: density,
             look: look)
         commands.commit()
         commands.waitUntilCompleted()
