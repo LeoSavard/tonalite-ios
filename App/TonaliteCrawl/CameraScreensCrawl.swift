@@ -336,9 +336,20 @@ final class CameraScreensCrawl: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.telephoto"])], timeout: 10),
                        .completed, "a touch on the telephoto's button did not choose it")
         keep(app, "video mode, the telephoto chosen")
-        app.buttons["camera.lens.main"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.main"])], timeout: 10),
-                       .completed, "a touch on the main lens's button did not choose it")
+        // The front lens, whose frames stand where the others' lie: its picture has the same place on the screen, upright, and so
+        // has the main lens's after it (the owner's phone, 2026-12-29: chosen with the camera open, it lay on its side).
+        let shown = app.descendants(matching: .any)["camera.picture"].firstMatch
+        for lens in ["front", "main"] {
+            app.buttons["camera.lens.\(lens)"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.\(lens)"])], timeout: 10),
+                           .completed, "a touch on the \(lens) lens's button did not choose it")
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            keep(app, "video mode, the \(lens) lens chosen")
+            // Turned as its frames need, and the front one as a mirror shows it.
+            XCTAssertEqual(shown.value as? String, lens == "front" ? "turned 0, mirrored" : "turned 90", "\(lens): how the picture is laid")
+            XCTAssertEqual(shown.frame.height, picture.height, accuracy: 3, "\(lens): the picture is \(shown.frame.size), not \(picture.size)")
+            XCTAssertEqual(shown.frame.width, picture.width, accuracy: 3, "\(lens): the picture is \(shown.frame.size), not \(picture.size)")
+        }
         XCTAssertTrue(app.buttons["Settings"].firstMatch.isEnabled, "the camera's settings cannot be opened")
         photo.tap()
         XCTAssertTrue(shutter.waitForExistence(timeout: 15), "photo mode did not come")

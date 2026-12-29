@@ -241,6 +241,10 @@ public final class CameraModel: ObservableObject {
         #if targetEnvironment(simulator)
         // No microphone is read there: a level that stands still, so that the meter has its place on the screen.
         levels = [(-24, -11), (-27, -13)]
+        // Nor is there a camera: the picture's place is the one the lens's frames have on the phone, once it has opened.
+        DispatchQueue.main.async { [self] in
+            (aspect, framesStand) = settings.camera == .front ? (3018.0 / 4218.0, true) : (4216.0 / 3016.0, false)
+        }
         #endif
         self.lab = lab
         previewMode = settings.shownPreview
@@ -670,6 +674,10 @@ public final class PreviewSurface: UIView {
         }
         if front, t % 180 == 0 { t = (t + 180) % 360 }
         if framesStand { t = (t + 270) % 360 }
+        #if targetEnvironment(simulator)
+        // How the picture is laid, for the tests: there is none there to look at.
+        accessibilityValue = "turned \(t)\(front ? ", mirrored" : "")"
+        #endif
         if t != turn {
             turn = t
             let report = onTurn
@@ -716,6 +724,13 @@ public struct PreviewView: UIViewRepresentable {
     /// The layer to show, passed in rather than read from the model: SwiftUI updates a view whose inputs change, and
     /// the camera's own preview layer arrives after the view is made (with only the model, it stayed black).
     public let shown: CALayer
+    /// The front camera's, and whether its frames stand: passed in for the same reason. Read from the model, they were not
+    /// looked at again when the lens was changed with the camera open, and the front picture lay on its side, small and not
+    /// mirrored (the owner's phone, 2026-12-29).
+    public let front: Bool
+    public let framesStand: Bool
+    /// The volume buttons are the sound's, heard in headphones, and not the shutter's.
+    public let volumeIsSound: Bool
 
     public func makeUIView(context: Context) -> PreviewSurface {
         let v = PreviewSurface()
@@ -729,9 +744,8 @@ public struct PreviewView: UIViewRepresentable {
 
     public func updateUIView(_ v: PreviewSurface, context: Context) {
         if v.layerToShow !== shown { v.layerToShow = shown }
-        v.front = model.lens == .front
-        v.framesStand = model.framesStand
-        v.shutter?.isEnabled = !(model.listening && model.headphones != nil)
+        (v.front, v.framesStand) = (front, framesStand)
+        v.shutter?.isEnabled = !volumeIsSound
         v.setNeedsLayout()
     }
 }
@@ -940,7 +954,8 @@ public struct CameraView: View {
     /// and what clips, and false colour's key.
     private var preview: some View {
         let side = model.turn % 180 != 0
-        return PreviewView(model: model, shown: model.shownLayer)
+        return PreviewView(model: model, shown: model.shownLayer, front: model.lens == .front, framesStand: model.framesStand,
+                           volumeIsSound: model.listening && model.headphones != nil)
             .identified("camera.picture")
             .aspectRatio(side ? 1 / model.aspect : model.aspect, contentMode: .fit)
             // A tap on the picture beside an open menu closes it, and focuses nothing (the owner, 2026-12-24: "I want the
