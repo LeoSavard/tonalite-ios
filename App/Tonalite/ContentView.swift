@@ -129,6 +129,10 @@ struct ContentView: View {
             .background(Color.ground.ignoresSafeArea())
             // The tool last chosen in each group, which the strip opens it on (the web's 5980102).
             .onChange(of: tool) { _, t in t.group.lastTool = t }
+            // A film's frame opened on a tool a film has not: on the first of its group.
+            .onChange(of: model.grading != nil) { _, film in
+                if film, !tool.onFilm { tool = tool.group.opens(onFilm: true) }
+            }
             .onChange(of: selection) { _, item in
                 guard let item else { return }
                 selection = nil
@@ -531,7 +535,7 @@ struct ContentView: View {
     // MARK: Tool strip
 
     private func strip(vertical: Bool) -> some View {
-        ToolStrip(tool: $tool, toolsHidden: $toolsHidden, clean: $clean, vertical: vertical)
+        ToolStrip(tool: $tool, toolsHidden: $toolsHidden, clean: $clean, vertical: vertical, onFilm: model.grading != nil)
     }
 }
 
@@ -653,7 +657,7 @@ struct ToolSheet: View {
                         WhitePickButton(model: model).padding(.vertical, -8)
                     }
                 }
-                if tool.group.tools.count > 1 { tabs }
+                if offered.count > 1 { tabs }
             }
             .padding(.horizontal, 16)
             .padding(.top, side ? 8 : 0)
@@ -731,9 +735,12 @@ struct ToolSheet: View {
         }
     }
 
+    /// The group's tools, on a photo or on a film's frame.
+    private var offered: [Tool] { tool.group.tools(onFilm: model.grading != nil) }
+
     private var tabRow: some View {
         HStack(spacing: 4) {
-            ForEach(tool.group.tools) { t in
+            ForEach(offered) { t in
                 let on = t == tool
                 Button { tool = t } label: {
                     Text(t.label)
@@ -807,16 +814,18 @@ struct ToolStrip: View {
     @Binding var toolsHidden: Bool
     @Binding var clean: Bool
     let vertical: Bool
+    /// A film's frame is graded: only what its grade draws (`Tool.onFilm`).
+    let onFilm: Bool
 
     var body: some View {
         let current = toolsHidden || clean ? nil : tool.group
-        let items = ForEach(ToolGroup.allCases) { g in
+        let items = ForEach(ToolGroup.allCases.filter { !$0.tools(onFilm: onFilm).isEmpty }) { g in
             let on = current == g
             Button {
                 if on {
                     toolsHidden = true
                 } else {
-                    if tool.group != g { tool = g.lastTool }
+                    if tool.group != g { tool = g.opens(onFilm: onFilm) }
                     toolsHidden = false
                     clean = false
                 }

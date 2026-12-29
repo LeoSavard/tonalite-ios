@@ -107,9 +107,10 @@ final class ClipModel {
         if timeline.project.items.first?.key != key || timeline.project.length != clip.duration {
             timeline.project = Self.alone(key, in: library)
         }
-        // In the clip's own shape, upright as turned (a portrait take is shown portrait), its long side a new
-        // timeline's (3840), so the viewer's picture is as fine as it was.
-        if let size = await Self.upright(clip.url, turns: library.turns[key] ?? 0), size.width > 0, size.height > 0 {
+        // In the clip's own shape, upright as turned (a portrait take is shown portrait) and as its grade crops it, its
+        // long side a new timeline's (3840), so the viewer's picture is as fine as it was.
+        if let whole = await Self.upright(clip.url, turns: library.turns[key] ?? 0), whole.width > 0, whole.height > 0 {
+            let size = Grade.size(of: (Double(whole.width), Double(whole.height)), grade: Grade.drawn(piece: nil, clip: edit.grade))
             let long = Double(Project.create(name: "").width), k = long / Double(max(size.width, size.height))
             let w = max(16, Int((size.width * k / 2).rounded()) * 2), h = max(16, Int((size.height * k / 2).rounded()) * 2)
             if timeline.project.width != w || timeline.project.height != h { (timeline.project.width, timeline.project.height) = (w, h) }

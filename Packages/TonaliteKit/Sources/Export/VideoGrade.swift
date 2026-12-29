@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The video editor's colour-grading pass (the owner, 2026-12-13: "use the tonality editor as a colour grading pass"):
-// each frame of a graded clip goes through the photo editor's develop (Render's DevelopKernel, Develop.metal), with
-// the clip's recipe, as an exported photo does (Exporter.swift, `developed`). A frame arrives in its own colour (HLG
+// each frame of a graded clip goes through the photo editor's steps with
+// the clip's recipe, as an exported photo does (EditPasses.swift). A frame arrives in its own colour (HLG
 // from the phone's develop, or SDR), Core Image turns it into the editor's working space, linear Rec. 2020 with 1 the
 // reference white, the develop renders it for an HLG screen's headroom (1000 cd/m² over 203, ITU-R BT.2408), and Core
 // Image writes it back as HLG. A clip with no grade passes through untouched. A grade's LUT and black-and-white stock
 // render from their files, which the app hands the grader (`provide`), as a photo's do through the renderer; without
-// them the grade renders as a photo's edit does without its files (no look; the stock as panchromatic film).
+// them the grade renders as a photo's edit does without its files (no look; the stock as panchromatic film). The steps are an exported photo's own (EditPasses.swift); what a film has no part in (its lens's
+// profile, the masks from models, depth) the editor does not offer on one (the app's Tool.swift, `onFilm`).
 
 #if canImport(Metal) && canImport(AVFoundation)
 import AVFoundation
@@ -188,10 +189,8 @@ public final class FrameGrader: @unchecked Sendable {
     public static let hlgHeadroom = 1000.0 / 203.0
 
     private let gpu: GPU
-    private let develop: DevelopKernel
-    private let localMap: LocalMapKernel
-    private let hazeMap: HazeMapKernel
-    private let densityMap: DensityMapKernel
+    /// An exported photo's steps, in its order.
+    private let passes: EditPasses
     private let context: CIContext
     private let lock = NSLock()
     private let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
@@ -218,16 +217,13 @@ public final class FrameGrader: @unchecked Sendable {
 
     public init(gpu: GPU) throws {
         self.gpu = gpu
-        develop = try DevelopKernel(gpu: gpu)
-        localMap = try LocalMapKernel(gpu: gpu)
-        hazeMap = try HazeMapKernel(gpu: gpu)
-        densityMap = try DensityMapKernel(gpu: gpu)
+        passes = try EditPasses(gpu: gpu)
         context = CIContext(mtlCommandQueue: gpu.queue, options: [
             .workingColorSpace: linear, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false, .name: "Tonalité grade",
         ])
     }
 
-    /// The stocks and LUTs the grades name, by id: a stock's model, a LUT's table on the GPU.
+    /// The stocks and LUTs the grades name, by id: a stock's model, a LUT's table on the GPU. (A colour stock is a RAW's alone.)
     private var stocks: [String: StockModel] = [:]
     private var looks: [String: LookTable] = [:]
 
@@ -256,42 +252,61 @@ public final class FrameGrader: @unchecked Sendable {
         return (recipe.lut.map { looks[$0.id] != nil } ?? true) && (recipe.monochrome?.stock.map { stocks[$0] != nil } ?? true)
     }
 
-    /// The frame's textures, kept from frame to frame while the size holds: made anew for each frame, a 3840-wide
+    /// A layer's textures, kept from frame to frame while the size holds: made anew for each frame, a 3840-wide
     /// export grew the app by 170 MB a frame until the system killed it at 3.4 GB, a frame's two textures not yet
     /// returned when the next frame's were made (2026-12-15, the owner's graded take; at playback speed they were).
     /// A pair a layer (`slot`: the storyline's 0, each overlay above it the next), at the size it is graded at.
-    private var kept: [Int: (source: MTLTexture, out: MTLTexture)] = [:]
-    /// What Texture, Clarity, Dehaze and Highlights by region read of the frame, a layer's textures kept as its pair is.
-    private var maps: [Int: MapScratch] = [:]
-    /// The frames composed so far, and the one each slot's textures were last used for. A slot no frame has used for
+    private final class Slot {
+        let source: MTLTexture
+        let out: MTLTexture
+        /// What the steps read of the frame, the masks and the cropped picture.
+        let scratch = MapScratch()
+        /// What was developed last, and where it is.
+        var developed: Developed?
+        var result: MTLTexture?
+        /// The noise of the clip it is graded for (`Developed.item`): measured on the first of its frames seen, since a read-back and
+        /// a measurement for each frame would not keep up with playing, and a clip's noise does not change from frame to frame.
+        var noise: (item: String, noise: DetailNoise?)?
+        /// The frame it was last used for.
+        var used = 0
+
+        init(source: MTLTexture, out: MTLTexture) { (self.source, self.out) = (source, out) }
+    }
+    private var slots: [Int: Slot] = [:]
+    /// The frames composed so far. A slot no frame has used for
     /// `idleFrames` gives its textures back: a stretch of many graded layers, once played, was paid for until the app
     /// closed (eight layers' textures still held with one layer showing: the memory check, 2026-12-18). Not at once:
     /// layers that come and go from one frame to the next would make theirs anew each time, which is what filled the
     /// memory on 2026-12-15.
     private var composed = 0
-    private var used: [Int: Int] = [:]
     static let idleFrames = 30
 
-    private func textures(_ w: Int, _ h: Int, slot: Int = 0) throws -> (source: MTLTexture, out: MTLTexture) {
-        used[slot] = composed
-        if let k = kept[slot], k.source.width == w, k.source.height == h { return k }
-        kept[slot] = nil
-        maps[slot] = nil
-        developedFor[slot] = nil
+    private func slot(_ n: Int, _ w: Int, _ h: Int) throws -> Slot {
+        if let k = slots[n], k.source.width == w, k.source.height == h {
+            k.used = composed
+            return k
+        }
+        slots[n] = nil
+        let k = try textures(w, h, label: "\(n)")
+        k.used = composed
+        slots[n] = k
+        return k
+    }
+
+    private func textures(_ w: Int, _ h: Int, label: String) throws -> Slot {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
-        // Core Image renders the frame into `source` (a render target, then) and reads the develop's `out`.
+        // Core Image renders the frame into `source` (a render target, then) and reads what the develop wrote.
         d.usage = [.shaderRead, .shaderWrite, .renderTarget]
         d.storageMode = .shared
         guard let source = gpu.device.makeTexture(descriptor: d), let out = gpu.device.makeTexture(descriptor: d) else {
             throw RenderError.commandFailed("texture")
         }
-        source.label = "grade, frame \(slot)"
-        out.label = "grade, developed \(slot)"
-        kept[slot] = (source, out)
-        return (source, out)
+        source.label = "grade, frame \(label)"
+        out.label = "grade, developed \(label)"
+        return Slot(source: source, out: out)
     }
 
-    /// What a slot's `out` texture holds, developed: the same layer at the same moment with the same grade and size
+    /// What a slot holds, developed: the same layer at the same moment with the same grade and size
     /// is laid again from it, not developed again. A paused frame redrawn while its picture is dragged on the viewer
     /// (the owner, 2026-12-16: the geometry editor stuttered, each step developing the whole frame again).
     public struct Developed: Equatable, Sendable {
@@ -305,7 +320,6 @@ public final class FrameGrader: @unchecked Sendable {
             (self.item, self.time, self.recipe, self.width, self.height) = (item, time, recipe, width, height)
         }
     }
-    private var developedFor: [Int: Developed] = [:]
 
     /// One layer of a frame for `compose`: its picture (turned, steadied, no larger than it is shown), its grade,
     /// where it sits, how much it covers.
@@ -318,11 +332,13 @@ public final class FrameGrader: @unchecked Sendable {
         public let natural: Bool
         /// What it is, developed, so the same again is laid from what was developed.
         public let developed: Developed?
+        /// How much smaller the picture is than the film's own (0.5: half as wide), which Sharpening's radius goes by.
+        public let shrunk: Double
 
         public init(image: CIImage, recipe: EditRecipe?, transform: Project.Transform?, opacity: Double = 1, natural: Bool = false,
-                    developed: Developed? = nil) {
+                    developed: Developed? = nil, shrunk: Double = 1) {
             (self.image, self.recipe, self.transform, self.opacity, self.natural) = (image, recipe, transform, opacity, natural)
-            self.developed = developed
+            (self.developed, self.shrunk) = (developed, shrunk)
         }
     }
 
@@ -335,19 +351,18 @@ public final class FrameGrader: @unchecked Sendable {
         try autoreleasepool {
             let size = (Double(CVPixelBufferGetWidth(buffer)), Double(CVPixelBufferGetHeight(buffer)))
             var under: CIImage?
-            for (slot, piece) in pieces.enumerated() {
+            for (n, piece) in pieces.enumerated() {
                 var image = piece.image
                 if let recipe = piece.recipe {
                     let extent = image.extent.integral
-                    let (source, out) = try textures(Int(extent.width), Int(extent.height), slot: slot)
-                    if let d = piece.developed, developedFor[slot] == d,
-                       let kept = CIImage(mtlTexture: out, options: [.colorSpace: linear]) {
-                        image = kept.oriented(.downMirrored)
+                    let slot = try slot(n, Int(extent.width), Int(extent.height))
+                    if let d = piece.developed, slot.developed == d, let kept = slot.result,
+                       let again = CIImage(mtlTexture: kept, options: [.colorSpace: linear]) {
+                        image = again.oriented(.downMirrored)
                     } else {
-                        let scratch = maps[slot] ?? MapScratch()
-                        maps[slot] = scratch
-                        image = try develop(image, recipe: recipe, headroom: colour.headroom, source: source, out: out, scratch: scratch)
-                        developedFor[slot] = piece.developed
+                        slot.developed = nil
+                        image = try develop(image, recipe: recipe, headroom: colour.headroom, slot: slot, item: piece.developed?.item, shrunk: piece.shrunk)
+                        slot.developed = piece.developed
                     }
                 }
                 var layer = placed(image, in: size, fill: fill, transform: piece.transform, natural: piece.natural)
@@ -360,12 +375,7 @@ public final class FrameGrader: @unchecked Sendable {
             render(under ?? CIImage.empty(), to: buffer, colour: colour)
         }
         composed += 1
-        for (slot, last) in used where composed - last > Self.idleFrames {
-            kept[slot] = nil
-            maps[slot] = nil
-            developedFor[slot] = nil
-            used[slot] = nil
-        }
+        slots = slots.filter { composed - $0.value.used <= Self.idleFrames }
     }
 
     /// `frame` developed with `recipe` into `buffer`, placed as `transform` says: a frame of one layer.
@@ -380,47 +390,64 @@ public final class FrameGrader: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let extent = frame.extent.integral
-        let w = Int(extent.width), h = Int(extent.height)
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
-        d.usage = [.shaderRead, .shaderWrite, .renderTarget]
-        d.storageMode = .shared
-        guard let source = gpu.device.makeTexture(descriptor: d), let out = gpu.device.makeTexture(descriptor: d) else {
-            throw RenderError.commandFailed("texture")
-        }
-        return try develop(frame, recipe: recipe, headroom: headroom, source: source, out: out)
+        return try develop(frame, recipe: recipe, headroom: headroom, slot: textures(Int(extent.width), Int(extent.height), label: "still"))
     }
 
-    private func develop(_ frame: CIImage, recipe: EditRecipe, headroom: Double, source: MTLTexture, out: MTLTexture,
-                         scratch: MapScratch? = nil) throws -> CIImage {
+    private func develop(_ frame: CIImage, recipe: EditRecipe, headroom: Double, slot: Slot, item: String? = nil, shrunk: Double = 1) throws -> CIImage {
         let extent = frame.extent.integral
-        let w = Int(extent.width), h = Int(extent.height)
-        guard let commands = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("commands") }
+        guard var commands = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("commands") }
         // Core Image's rows run bottom to top, Metal's top to bottom.
         let upright = frame.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .oriented(.downMirrored)
-        context.render(upright, to: source, commandBuffer: commands, bounds: CGRect(x: 0, y: 0, width: w, height: h),
-                       colorSpace: linear)
-        let stock = recipe.monochrome?.stock.flatMap { stocks[$0] }
+        context.render(upright, to: slot.source, commandBuffer: commands,
+                       bounds: CGRect(x: 0, y: 0, width: slot.source.width, height: slot.source.height), colorSpace: linear)
+        let recipe = Self.recipe(recipe, shrunk: shrunk)
         // The develop ends in Rec. 2020 here: the frame goes back to Core Image as linear Rec. 2020 (`linear`) and on
         // to HLG in Rec. 2020's primaries, so the gamut the picture is held to is the container's.
-        let parameters = DevelopParameters(
-            recipe, asShot: WhitePoint.d65, headroom: headroom, isRAW: false, stock: stock, display: .rec2020)
-        let look = recipe.lut.flatMap { l in looks[l.id].map { (lut: l, table: $0) } }
-        // Texture, Clarity, Dehaze and Highlights by region read the frame they develop, as an exported photo's do. The map was
-        // made for the last alone, so the first three were kept with a film's grade and never drawn (the owner, 2026-12-29:
-        // "The clarity and dehaze edits […] don't seem to have stuck").
-        let region = parameters.needsLocalMap || parameters.needsHazeMap ? localMap.encode(into: commands, source: source, scratch: scratch) : nil
-        let haze = parameters.needsHazeMap
-            ? region.flatMap { hazeMap.encode(into: commands, region: $0, whiteBalance: parameters.whiteBalance, scratch: scratch) } : nil
-        let density = densityMap.encode(into: commands, source: source, parameters: parameters)
-        develop.encode(
-            into: commands, source: source, destination: out, parameters: parameters, region: region, haze: haze, density: density,
-            look: look)
+        var given = EditPasses.Given(asShot: WhitePoint.d65, isRAW: false, display: .rec2020)
+        given.stock = recipe.monochrome?.stock.flatMap { stocks[$0] }
+        given.look = recipe.lut.flatMap { l in looks[l.id].map { (lut: l, table: $0) } }
+        if EditPasses.needsNoise(recipe) {
+            if let item, let known = slot.noise, known.item == item {
+                given.noise = known.noise
+            } else {
+                // The frame is to be there first.
+                commands.commit()
+                given.noise = passes.noise(of: slot.source)
+                slot.noise = item.map { ($0, given.noise) }
+                guard let next = gpu.queue.makeCommandBuffer() else { throw RenderError.commandFailed("commands") }
+                commands = next
+            }
+        }
+        let ready = passes.prepare(into: commands, source: slot.source, spare: slot.out, recipe: recipe, given: given, scratch: slot.scratch)
+        guard let made = passes.develop(into: commands, ready, destination: ready.free, recipe: recipe, given: given, headroom: headroom,
+                                        scratch: slot.scratch)
+        else { throw RenderError.commandFailed("texture") }
         commands.commit()
         commands.waitUntilCompleted()
         if let error = commands.error { throw RenderError.commandFailed("develop: \(error)") }
-        guard let image = CIImage(mtlTexture: out, options: [.colorSpace: linear]) else { throw RenderError.commandFailed("image") }
+        slot.result = made
+        guard let image = CIImage(mtlTexture: made, options: [.colorSpace: linear]) else { throw RenderError.commandFailed("image") }
         return image.oriented(.downMirrored)
+    }
+
+    /// `recipe` for a frame made `shrunk` times its size: Sharpening's radius is in the film's own pixels, and one under what the
+    /// step can do (0.3 of a pixel) is nothing left to sharpen, as a photo's on the screen, whose sharpening is the loupe's.
+    static func recipe(_ recipe: EditRecipe, shrunk: Double) -> EditRecipe {
+        guard shrunk < 1, var d = recipe.detail else { return recipe }
+        var r = recipe
+        d.sharpenRadius *= shrunk
+        if d.sharpenRadius < 0.3 { d.sharpenAmount = 0 }
+        r.detail = d
+        return r
+    }
+
+    /// How much smaller than its own a picture of `size` (as it is turned) may be made before it is graded, for a frame of `frame`
+    /// it is laid in with its grade's crop: no smaller than it is shown, `scale` times fitted (1 at most).
+    static func shrink(_ size: CGSize, geometry: Geometry?, frame: CGSize, fill: Bool, scale: Double) -> Double {
+        let kept = Grade.size(of: (Double(size.width), Double(size.height)), geometry: geometry)
+        let m = Project.Transform().matrix(source: kept, frame: (Double(frame.width), Double(frame.height)), fill: fill)
+        return min(hypot(m.a, m.b) * scale, 1)
     }
 
     /// The image into the frame, fitted (black around where the shapes differ) or filling it (cropped about its
@@ -469,6 +496,8 @@ public final class FrameGrader: @unchecked Sendable {
 public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     /// One grader for the app: the compositor is made by AVFoundation, which passes it nothing.
     nonisolated(unsafe) public static var grader: FrameGrader?
+    /// Told what each graded frame took (GradeCost.swift).
+    nonisolated(unsafe) public static var cost: GradeCost?
 
     public let supportsHDRSourceFrames = true
     public let supportsWideColorSourceFrames = true
@@ -561,7 +590,9 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                     let e = image.extent
                     // In steps of twice the size, so a pinch develops the frame again only now and then.
                     let shown = pow(2, ceil(log2(max(placement?.scale ?? 1, 0.1))))
-                    let fit = min(max(size.width, size.height) * shown / max(e.width, e.height), 1)
+                    let onItsSide = layer.transform.map { abs($0.b) > abs($0.a) } ?? false
+                    let fit = FrameGrader.shrink(onItsSide ? CGSize(width: e.height, height: e.width) : e.size, geometry: layer.recipe?.geometry,
+                                                 frame: size, fill: instruction.fill, scale: shown)
                     if fit < 1 {
                         image = image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)
                             .concatenating(CGAffineTransform(scaleX: fit, y: fit)))
@@ -586,9 +617,14 @@ public final class GradeCompositor: NSObject, AVVideoCompositing, @unchecked Sen
                                               width: Int(image.extent.width), height: Int(image.extent.height))
                     }
                     pieces.append(FrameGrader.Piece(image: image, recipe: layer.recipe, transform: placement,
-                                                    opacity: layer.covering(at: request.compositionTime), developed: developed))
+                                                    opacity: layer.covering(at: request.compositionTime), developed: developed, shrunk: fit))
                 }
+                let began = ProcessInfo.processInfo.systemUptime
                 try grader.compose(pieces, colour: instruction.colour, fill: instruction.fill, into: out)
+                if let cost = Self.cost, pieces.contains(where: { $0.recipe != nil }) {
+                    cost.add(seconds: ProcessInfo.processInfo.systemUptime - began, width: Int(size.width), height: Int(size.height),
+                             recipes: pieces.compactMap(\.recipe))
+                }
                 if Self.diary { Self.note("written") }
                 request.finish(withComposedVideoFrame: out)
             } catch {

@@ -665,7 +665,9 @@ final class EditorModel {
     /// The photo's masks from models: for the iPhone's own photo, Vision's subject and the sky, skin and hair the
     /// iPhone marked (`ImageDecoder.modelMasks`), made when the photo opens, or your server's where the version uses
     /// them (`masksFrom`, `readOwnPhotoServerMasks`); for a photo on your server, the server's own (`askServerMasks`).
+    /// A film's frame has none of them, nor depth: they would be this frame's, and the film's next is another picture.
     func askModelMasks() {
+        guard grading == nil else { return }
         if serverPhoto != nil { return askServerMasks() }
         if maskSource == "server" { return readOwnPhotoServerMasks(branching: false) }
         guard let decoder, let url = sourceURL, modelMaskState != .making else { return }
@@ -864,7 +866,7 @@ final class EditorModel {
 
     /// The button is offered: the iPhone's own photo, on the iPhone's masks, a server paired that makes masks for it.
     var offersServerMasks: Bool {
-        serverPhoto == nil && sourceURL != nil && maskSource == "phone" && YourServer.shared.masksForOwnPhotos
+        serverPhoto == nil && grading == nil && sourceURL != nil && maskSource == "phone" && YourServer.shared.masksForOwnPhotos
     }
 
     /// The open version reads your server's masks.

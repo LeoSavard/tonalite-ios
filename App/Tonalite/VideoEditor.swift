@@ -905,13 +905,25 @@ final class VideoModel {
         }
     }
 
-    /// The picture's size the outline is drawn for: a clip's or a picture's, read; a title's, as it is drawn in the
-    /// timeline's frame.
+    /// The picture's size the outline is drawn for: a clip's, as its grade crops it, or a picture's, read; a title's, as it is
+    /// drawn in the timeline's frame.
     func sourceSize(_ s: Selection) -> CGSize? {
         if case .overlay(let k) = s, let o = project.overlays[safe: k], o.kind == .title {
             return TitleRenderer.size(o.title ?? Project.Title.preset(.plain).title, frame: CGSize(width: project.width, height: project.height))
         }
-        return pictureKey(s).flatMap { pictureSizes[$0] }
+        guard let key = pictureKey(s), let size = pictureSizes[key] else { return nil }
+        let cropped = Grade.size(of: (size.width, size.height), grade: drawnGrade(s))
+        return CGSize(width: cropped.width, height: cropped.height)
+    }
+
+    /// The grade a clip or a lane's video is drawn with: its own, else its clip's.
+    private func drawnGrade(_ s: Selection) -> EditRecipe? {
+        let piece: (key: String, grade: EditRecipe?)? = switch s {
+        case .item(let i): project.items[safe: i].flatMap { $0.kind == .video ? ($0.key, $0.grade) : nil }
+        case .overlay(let k): project.overlays[safe: k].flatMap { $0.kind == .video ? ($0.key, $0.grade) : nil }
+        case .sound: nil
+        }
+        return piece.flatMap { Grade.drawn(piece: $0.grade, clip: library.edit($0.key).grade) }
     }
 
     /// A title sits at its own size, not fitted to the frame.
