@@ -443,6 +443,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         say("running; letting exposure settle")
         Thread.sleep(forTimeInterval: 1.5)
+        // At a frame a second the first may not be there yet.
+        let last = Date().addingTimeInterval(fps < 24 ? 4 / Double(max(fps, 1)) : 0)
+        while Date() < last, frames.sync(execute: { latest == nil && refusedFrame == nil }) { Thread.sleep(forTimeInterval: 0.05) }
 
         // The developer is made from a frame's own description, and the writer at the developed size.
         let first: Btp2Frame? = frames.sync { latest }
