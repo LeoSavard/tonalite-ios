@@ -150,7 +150,9 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
             }
         }
         var secrets = secrets
-        secrets.append(phoneName)
+        // A phone left with its maker's name ("iPhone") names nobody, and taking the word out took it from the model
+        // and the microphone too ("[removed]18,1").
+        if !["iphone", "ipad", "ipod touch"].contains(phoneName.lowercased()) { secrets.append(phoneName) }
         let facts: [(String, String)] = [
             ("Made", Self.long.string(from: Date())),
             ("Build", build),
