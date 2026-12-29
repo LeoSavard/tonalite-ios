@@ -183,7 +183,12 @@ public final class CameraControl {
     }
 
     private let cam: AVCaptureDevice
+    /// The take's rate, by which a shutter's angle is a time.
     private let fps: Int
+    /// How fast the camera runs for it (SlowRate.swift), and does now, on `queue`; `onRate` is told, there.
+    private let slow: SlowRate
+    private var rate: Int
+    private let onRate: (Int) -> Void
     /// The longest the camera's own exposure may be (`RecordSettings.longestExposure`), if capped.
     private let longest: CMTime?
     private let queue = DispatchQueue(label: "record.camera-control")
@@ -206,17 +211,20 @@ public final class CameraControl {
     private var kept: (duration: CMTime, iso: Float, white: AVCaptureDevice.WhiteBalanceGains, lens: Float)?
     private var away = false
 
-    public init(camera: AVCaptureDevice, fps: Int, controls: CameraControls, longestExposure: Int, log: @escaping (String, [String: Any]) -> Void) {
-        (cam, self.fps, self.controls, self.log) = (camera, fps, controls, log)
+    init(camera: AVCaptureDevice, slow: SlowRate, controls: CameraControls, longestExposure: Int, onRate: @escaping (Int) -> Void = { _ in },
+         log: @escaping (String, [String: Any]) -> Void) {
+        (cam, self.slow, fps, rate, self.onRate) = (camera, slow, slow.fps, slow.camera(shutter: nil), onRate)
+        (self.controls, self.log) = (controls, log)
         longest = longestExposure > 0 ? CMTime(value: 1, timescale: CMTimeScale(longestExposure)) : nil
     }
 
     public var current: CameraControls { lock.withLock { controls } }
 
-    /// Holds the camera to `c`, now (`wait`) or as soon as it can.
-    public func apply(_ c: CameraControls, wait: Bool = false) {
+    /// Holds the camera to `c`, now (`wait`) or as soon as it can. `exposing` false: all but the exposure, left to the camera until
+    /// its frames come (a slow take's: `Recorder.open`).
+    public func apply(_ c: CameraControls, wait: Bool = false, exposing: Bool = true) {
         lock.withLock { controls = c }
-        let work = { [self] in configure(c) }
+        let work = { [self] in configure(c, exposing: exposing) }
         if wait { queue.sync(execute: work) } else { queue.async(execute: work) }
     }
 
@@ -266,7 +274,21 @@ public final class CameraControl {
 
     private func iso(_ v: Float) -> Float { min(max(v, format.minISO), format.maxISO) }
 
-    private func configure(_ c: CameraControls) {
+    /// The camera run as fast as a slow take lets it with this shutter; its own exposure may take as long as the take's frame, as in
+    /// the dark. The camera's configuration held.
+    private func run(shutter: Double?) {
+        guard slow.applies else { return }
+        let now = slow.camera(shutter: shutter)
+        cam.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(now))
+        cam.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(shutter == nil ? fps : now))
+        guard now != rate else { return }
+        rate = now
+        pace = ExposurePace(fps: now)
+        log("control", ["cameraRate": now, "takeRate": fps])
+        onRate(now)
+    }
+
+    private func configure(_ c: CameraControls, exposing: Bool = true) {
         // Changed again since (a slider dragged): the latest is applied instead.
         guard lock.withLock({ controls }) == c else { return }
         guard (try? cam.lockForConfiguration()) != nil else {
@@ -276,8 +298,9 @@ public final class CameraControl {
         defer { cam.unlockForConfiguration() }
         let held = lock.withLock { exposureHeld }
         metered = nil
-        let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
-        let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
+        let shutter = exposing ? c.shutterSeconds(fps: fps).map { duration($0) } : nil
+        let fixedISO = exposing && c.iso > 0 ? iso(Float(c.iso)) : nil
+        run(shutter: shutter.map(CMTimeGetSeconds))
         var note: [String: Any] = [:]
         switch (shutter, fixedISO) {
         case (nil, nil):
@@ -341,7 +364,7 @@ public final class CameraControl {
     }
 
     /// How often the camera is asked, and by how much a step moves (ExposurePace.swift). On `queue`.
-    private lazy var pace = ExposurePace(fps: fps)
+    private lazy var pace = ExposurePace(fps: rate)
     /// What the metered one (the ISO beside a shutter held by hand, or the shutter beside an ISO) was last set to: the
     /// step goes on from this, not from what the camera says it has. The camera's own figure is some frames behind what
     /// was asked: stepping from it asked the same thing again for six frames, then jumped, and wavered by a twelfth

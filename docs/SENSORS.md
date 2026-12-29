@@ -40,6 +40,25 @@ wide in video, which were refused until 2026-12-27. Patterns 1 and 2 have no cam
 each format: size, pixel format, rates, Center Stage, smart framing, aspect ratios. It is what to read first on a phone
 we have not held.
 
+## Slow rates (2026-12-29)
+
+A take may be of 1 to 10 frames a second. Until 29 December the camera itself was run at that rate. On the owner's iPhone 17 Pro, from
+three problem reports of builds 20 and 21:
+
+- **A change of exposure shows about five frames after it is asked**, at any rate: at 1 frame a second 5.2, 5.1, 5.5 and 5.2 s for four
+  changes of the shutter, with other changes asked meanwhile; at 30, under two tenths.
+- **An exposure held by hand as the camera opens was never taken at 1 frame a second** (three openings, 14 to 22 s each, main lens and
+  telephoto), asked 24 times a second or once in four; at 2 it was after 5 s, at 4 after 3.5, at 30 after 1.7. With the camera opened at
+  its own exposure and its frames coming, the same settings were taken. Why is not known.
+- The picture on the screen is a frame a second.
+
+So the camera of a take under 12 frames a second is run at the least whole multiple of the take's rate from 24 up (1 at 24, 5 at 25, 10
+at 30), or as fast as a longer shutter lets it (1/8 s: 8; 180° at 1 frame a second, half a second: 2), and the take keeps the frame
+nearest each of its steps (`SlowRate`, `FramePicker`). The camera's own exposure may still take as long as the take's frame, as in the
+dark. A hand's exposure is asked once frames come. The picture, the waveform and the controls are at the camera's rate, between takes and
+during one. `SlowRateTests` hold the rates and the picking; **none of it has been tried on a phone.** The sensor runs more than it did:
+a long take of 1 frame a second costs what standby does.
+
 ## The front camera: open gate with the framing kept for later (research, 2026-12-27)
 
 The question: record the front camera's whole sensor, and keep the path Center Stage would have taken, to turn on or

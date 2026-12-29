@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// How often an exposure held by hand is asked of the camera (CameraControl.swift's step). At 24 frames a second and more, a step
-// a frame. Under that the camera is asked once, and asked again only when it has taken what it was asked, or has not in four
-// frames: asked anew before its frame is done, it seems to begin that frame again. The owner's phone, 29 December 2026, a
-// shutter held and asked 24 times a second whatever the rate: taken after 3.5 s at 4 frames a second, after 5 s at 2, and never at
-// 1, where no frame came at all ("Camera failed to start at 1 fps").
+// How often an exposure held by hand is asked of the camera (CameraControl.swift's step), by the rate the camera runs at
+// (SlowRate.swift: not always the take's). At 24 frames a second and more, a step a frame. Under that the camera is asked once, and
+// asked again only when it has taken what it was asked, or has not in eight frames. The owner's phone, 29 December 2026: a change
+// shows about five frames after it is asked, whatever the rate (at 1 frame a second 5.2, 5.1, 5.5 and 5.2 s); given up on after
+// four, it was asked anew just before it came.
 
 import Foundation
 
@@ -25,7 +25,7 @@ struct ExposurePace {
     var gain: Double { waits ? 0.5 : 3 * every }
     var most: Double { waits ? 1 : 3 * every }
     /// How long an answer is waited for.
-    var longest: Double { max(1, 4 / Double(max(fps, 1))) }
+    var longest: Double { max(1, 8 / Double(max(fps, 1))) }
 
     /// Whether the camera may be asked at `t`.
     func mayAsk(at t: Double) -> Bool { !waits || asked.map { t - $0 > longest } ?? true }

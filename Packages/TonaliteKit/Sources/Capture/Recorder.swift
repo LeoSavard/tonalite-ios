@@ -101,6 +101,12 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private var recording = false
     private var finished = false
     private var start = CMTime.invalid
+    /// Which of the camera's frames a slow take keeps (SlowRate.swift): on the frames' queue, made as the take begins.
+    private var picker: FramePicker?
+    /// How fast the camera runs: the take's rate, but for a slow one. Under `lock`.
+    private var cameraRate = 0
+    /// The same, for the screen.
+    public var runsAt: Int { lock.withLock { cameraRate } }
     private var rotation = 0
 
     // The camera screen's: the preview, the output buffers developed into between takes, and who is told.
@@ -281,6 +287,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
             return d.width * d.height
         }
+        // A slow take's camera runs faster than the take (SlowRate.swift).
+        var slow = SlowRate(fps: fps)
         let raw = cam.formats.filter { CMFormatDescriptionGetMediaSubType($0.formatDescription) == btp2 }
             .filter { f in f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(fps) && $0.minFrameRate <= Double(fps) } }
         guard !raw.isEmpty else { throw err("The \(settings.camera.label) lens doesn't record at \(fps) frames a second. Choose another rate in the camera's settings.") }
@@ -351,9 +359,12 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             events.write("frameShape", ["note": shape.note])
             lock.withLock { shapeWait.asked = shape.asked }
         }
-        let frame = CMTime(value: 1, timescale: CMTimeScale(fps))
-        cam.activeVideoMinFrameDuration = frame
-        cam.activeVideoMaxFrameDuration = frame
+        slow.limit = Int(format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 60)
+        let runs = slow.camera(shutter: nil)
+        lock.withLock { cameraRate = runs }
+        cam.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(runs))
+        cam.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
+        if slow.applies { say("the camera runs at \(runs) frames a second, the take keeps \(fps)") }
         var exposureNote: [String: Any] = [:]
         if settings.noiseReduction == .off { exposureNote["processing"] = refuseProcessing(cam, format) }
         cam.unlockForConfiguration()
@@ -362,10 +373,13 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             say("exposure: \(exposureNote)")
         }
         // The shutter, ISO, white balance and focus, as the settings have them (CameraControl.swift).
-        let control = CameraControl(camera: cam, fps: fps, controls: settings.controls, longestExposure: settings.longestExposure) { [weak self] kind, note in
+        let control = CameraControl(camera: cam, slow: slow, controls: settings.controls, longestExposure: settings.longestExposure, onRate: { [weak self] now in
+            self?.lock.withLock { self?.cameraRate = now }
+        }) { [weak self] kind, note in
             self?.events.write(kind, note)
         }
-        control.apply(settings.controls, wait: true)
+        // A slow take's exposure by hand waits for the camera's frames, below: asked before them, the owner's phone never took it.
+        control.apply(settings.controls, wait: true, exposing: !slow.applies)
         cameraControl = control
         let summary = settings.controls.summary(fps: fps)
         say("controls: " + (summary.isEmpty ? "the camera's own" : summary.joined(separator: ", ")))
@@ -443,12 +457,13 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         }
         say("running; letting exposure settle")
         Thread.sleep(forTimeInterval: 1.5)
-        // At a frame a second the first may not be there yet.
+        // In the dark a slow take's first may not be there yet.
         let last = Date().addingTimeInterval(fps < 24 ? 4 / Double(max(fps, 1)) : 0)
         while Date() < last, frames.sync(execute: { latest == nil && refusedFrame == nil }) { Thread.sleep(forTimeInterval: 0.05) }
 
         // The developer is made from a frame's own description, and the writer at the developed size.
         let first: Btp2Frame? = frames.sync { latest }
+        if slow.applies { control.apply(control.current, wait: true) }
         guard let first else { throw err(frames.sync { refusedFrame }.map { "no frame could be read: \($0)" } ?? "no frame arrived") }
         if mosaic { return try openMosaic(first) }
         let dev = try settings.developer(kernels: kernels, frame: first)
@@ -555,6 +570,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         writes.sync { movieStart = nil }
         frames.sync {
             (takeDir, takeSeconds, writer, start, frameLog) = (dir, seconds, w, .invalid, fl)
+            picker = nil
             lock.withLock { (recording, finished) = (true, false) }
         }
         events.write("take", ["phase": "start", "take": takes, "folder": dir.lastPathComponent, "seconds": seconds])
@@ -605,6 +621,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         writes.sync { (movieStart, mosaicLog) = (nil, ml) }
         frames.sync {
             (takeDir, takeSeconds, writer, start, frameLog, halfWriter) = (dir, seconds, w, .invalid, fl, hw)
+            picker = nil
             lock.withLock { (recording, finished) = (true, false) }
         }
         events.write("take", ["phase": "start", "take": takes, "folder": dir.lastPathComponent, "seconds": seconds, "capture": "mosaic"])
@@ -1233,7 +1250,13 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             latest = info
             if keepSample { sample = (info, pb) }
         }
-        let take = lock.withLock { recording && !finished }
+        var take = lock.withLock { recording && !finished }
+        // Of a slow take, the frames its rate asks for; the camera's others are for the screen alone, as between takes.
+        if take, SlowRate(fps: settings.fps).applies {
+            let rate = lock.withLock { cameraRate }
+            if picker == nil { picker = FramePicker(fps: settings.fps) }
+            take = picker?.takes(at: CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)), rate: rate) ?? true
+        }
         // The monitor: between takes on its own, during one after the take's own work.
         let monitorWords = monitor != nil ? info.flatMap { wordsTexture(pb, $0) } : nil
         guard developer != nil || packer != nil, take || preview != nil else {
@@ -1512,8 +1535,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         guard output === video else { return }
         let reason = CMGetAttachment(sb, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil)
         let why = "capture:\(reason ?? "unknown" as CFString)"
+        // Of a slow take, one of the camera's frames lost is none of the take's: it keeps the next, a twenty-fourth of a second later.
+        let slow = SlowRate(fps: settings.fps).applies
         let take = lock.withLock { () -> Bool in
-            let take = recording && !finished
+            let take = recording && !finished && !slow
             if take { drops[why, default: 0] += 1 } else if phase == "standby" { standbyDrops[why, default: 0] += 1 }
             return take
         }

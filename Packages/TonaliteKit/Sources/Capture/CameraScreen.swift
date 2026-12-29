@@ -298,9 +298,9 @@ public final class CameraModel: ObservableObject {
                     if let m = r.monitor {
                         r.setMonitor(look: look, overlay: overlay)
                         r.setWaveform(waveform)
-                        screen.attach(m, fps: settings.fps)
+                        screen.attach(m, fps: r.runsAt)
                     } else {
-                        screen.attach(r.preview, fps: settings.fps)
+                        screen.attach(r.preview, fps: r.runsAt)
                     }
                     monitoring = r.monitor != nil
                     // Opened again, for a new rate or after the photo camera: at the compensation the screen shows.
