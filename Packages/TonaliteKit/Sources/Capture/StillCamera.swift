@@ -588,7 +588,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             try dev.lockForConfiguration()
             dev.activeFormat = format
             // A camera that cuts its frames to a ratio (the front one): the format's own, lying (FrameShape.swift).
-            if let note = dev.askForFramesOfItsFormat() { say("photo: \(c.label): \(note)") }
+            if let shape = dev.askForFramesOfItsFormat() {
+                say("photo: \(c.label): \(shape.note)")
+                if shape.asked { lock.withLock { shapeWait.asked = true } }
+            }
             let each = CMTime(value: 1, timescale: CMTimeScale(rate))
             dev.activeVideoMinFrameDuration = each
             // One camera: the exposure may stretch to 1/15 s in the dark rather than the ISO climbing. Several
@@ -2248,6 +2251,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             let pattern = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any])?["ProResRAW_BayerPattern"]
             say("photo: first frame, \(camera.label): \(CVPixelBufferGetWidth(pb))×\(CVPixelBufferGetHeight(pb)), "
                 + "\(CVPixelBufferGetBytesPerRow(pb)) bytes a row, Bayer pattern \(pattern.map { "\($0)" } ?? "not said")")
+            say("photo: \(camera.label): " + frameFacts(triple ?? devices[camera], connection, pb))
         }
         // A camera that cuts its frames to a ratio (the front one), not yet at the one asked for: let go, for a moment
         // (FrameShape.swift).

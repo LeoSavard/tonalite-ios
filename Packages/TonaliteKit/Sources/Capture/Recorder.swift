@@ -341,9 +341,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         try cam.lockForConfiguration()
         cam.activeFormat = format
         // A camera that cuts its frames to a ratio (the front one): the format's own, lying (FrameShape.swift).
-        if let note = cam.askForFramesOfItsFormat() {
-            say("\(settings.camera.label) camera: \(note)")
-            events.write("frameShape", ["note": note])
+        if let shape = cam.askForFramesOfItsFormat() {
+            say("\(settings.camera.label) camera: \(shape.note)")
+            events.write("frameShape", ["note": shape.note])
+            lock.withLock { shapeWait.asked = shape.asked }
         }
         let frame = CMTime(value: 1, timescale: CMTimeScale(fps))
         cam.activeVideoMinFrameDuration = frame
@@ -1184,15 +1185,12 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         let shaped = lock.withLock { () -> (taken: Bool, said: Bool) in
             let taken = shapeWait.takes(width: wide, height: high, wanted: captureSize,
                                         at: CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)))
-            let say = !shapeSaid && (!taken || wide != Int(captureSize.width) || high != Int(captureSize.height))
+            let say = !shapeSaid && (!taken || wide != Int(captureSize.width) || high != Int(captureSize.height) || settings.camera == .front)
             if say { shapeSaid = true }
             return (taken, say)
         }
         if shaped.said {
-            let c = video.connection(with: .video)
-            let note = "a frame of \(wide)×\(high), \(CVPixelBufferGetBytesPerRow(pb)) bytes a row, where the format is "
-                + "\(captureSize.width)×\(captureSize.height); the connection turns \(c.map { "\($0.videoRotationAngle)" } ?? "?")°"
-                + ", mirrored \(c.map { "\($0.isVideoMirrored)" } ?? "?")" + (shaped.taken ? "; taken as it is" : "; let go")
+            let note = frameFacts(camera, video.connection(with: .video), pb) + (shaped.taken ? "; taken as it is" : "; let go")
             events.write("frameShape", ["note": note])
             say("camera: \(note)")
         }
