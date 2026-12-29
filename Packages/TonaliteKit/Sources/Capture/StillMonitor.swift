@@ -208,7 +208,7 @@ public final class StillMonitor: @unchecked Sendable {
         d.usage = [.shaderRead]
         d.storageMode = .shared
         // Bound as it is only where its rows are a multiple of 16 bytes: Metal stops the app at any other, as it would at the
-        // front camera's standing frames, 3024 sensels in 4536 bytes a row (docs/SENSORS.md).
+        // rows of 4536 bytes that 3024 sensels fill.
         if f.firstRow == 0, CVPixelBufferGetBytesPerRow(pb) % 16 == 0 {
             guard let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else { return nil }
             return live.gpu.device.makeTexture(descriptor: d, iosurface: surface, plane: 0)
