@@ -348,6 +348,42 @@ final class CameraScreensCrawl: XCTestCase {
         app.buttons["photo.panorama"].tap()
     }
 
+    /// Held sideways, the sound's level stands beside the Dynamic Island, clear of it, of the picture and of the way back (the
+    /// owner, 2026-12-28: "I'd like to have the audio meter next to the Dynamic Island"); in the same place with the phone turned
+    /// the other way, and for either hand.
+    @MainActor
+    func testTheLevelStandsBesideTheIsland() throws {
+        continueAfterFailure = false
+        for hand in ["right", "left"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-TonaliteVideoScreen", "-camera.mode", "video", "-handedness", hand]
+            app.launch()
+            let camera = app.buttons["camera.open"], close = app.buttons["camera.close"]
+            XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+            camera.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 15), "the camera did not open")
+            for turn in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
+                XCUIDevice.shared.orientation = turn
+                RunLoop.current.run(until: Date().addingTimeInterval(2))
+                let name = "\(hand) hand, turned \(turn == .landscapeLeft ? "left" : "right")"
+                keep(app, "the sound's level, \(name)")
+                let level = app.descendants(matching: .any)["camera.level"].firstMatch
+                XCTAssertTrue(level.exists, "\(name): no sound level")
+                let bars = level.frame, picture = app.descendants(matching: .any)["camera.picture"].firstMatch.frame
+                let grid = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shutter,'")).firstMatch.frame
+                XCTAssertGreaterThan(bars.minX, 51, "\(name): it is under the island")
+                XCTAssertLessThan(bars.maxX, 80, "\(name): it is not beside the island")
+                XCTAssertEqual(bars.midY, app.frame.midY, accuracy: 12, "\(name): it is not level with the island")
+                for (what, other) in [("the picture", picture), ("the way back", close.frame), ("the settings", grid)] {
+                    XCTAssertFalse(bars.intersects(other), "\(name): it is over \(what), \(bars) on \(other)")
+                }
+                XCTAssertGreaterThan(picture.height, app.frame.height * 0.95, "\(name): the picture is \(picture.size)")
+            }
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+    }
+
     /// Monitoring on, then off: the settings' grid goes and a waveform is in its place, and nothing else moves by a point (the
     /// owner, 2026-12-26: "the ui swaps sides in monitoring, and the view also becomes smaller. I would like the ui to stay
     /// put").

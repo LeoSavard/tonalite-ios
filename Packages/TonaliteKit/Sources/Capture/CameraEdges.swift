@@ -28,6 +28,10 @@ public enum CameraEdges {
         return e
     }
 
+    /// The same held sideways: how far in from the screen's left the island reaches, a few points clear of it. The phone turned the
+    /// other way has no island there, and the same strip: what stands beside it stays where it was.
+    public static func besideIsland(_ edges: EdgeInsets) -> CGFloat { edges.leading >= 40 ? edges.leading - 8 : 8 }
+
     /// The foot of the island or the notch, where there is one, from which free ground begins.
     public static func islandFoot(_ edges: EdgeInsets) -> CGFloat { edges.top >= 40 ? edges.top - 10 : 0 }
 }
