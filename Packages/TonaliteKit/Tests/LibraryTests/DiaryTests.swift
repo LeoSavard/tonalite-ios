@@ -72,3 +72,20 @@ import Testing
         #expect(!r.contains("example.invalid") && !r.contains("tok-12345"))
     }
 }
+
+/// A report names no headphones or microphone: their kind alone (the owner's report of 2026-12-28 named theirs).
+@Test func aReportNamesNoSoundDevice() {
+    let said = """
+    10:00 microphone: Ana's Lavalier asked for; from Ana's Lavalier (USBAudio, 1 channels) to Ana’s AirPods Pro (BluetoothA2DPOutput, 2 channels), 48000 Hz, 1 in
+    10:01 sound: from iPhone Microphone (MicrophoneBuiltIn, 2 channels) to Ana’s AirPods Pro (BluetoothA2DPOutput, 2 channels), 48000 Hz, 2 in
+    10:02 sound: Ana's Lavalier disconnected: recording iPhone Microphone
+    10:03 microphone: iOS's choice asked for; from nothing to nothing, 48000 Hz, 0 in
+    {"from":"Ana's Lavalier","hostTime":12.5,"kind":"microphone","t":3.1,"to":"the phone's own","why":"silent"}
+    {"kind":"say","t":1,"text":"front camera: 4224×3024 'btp2' at 60 fps"}
+    """
+    let out = Report.text(facts: [], parts: [.init("The diary", said)])
+    #expect(!out.contains("Ana") && !out.contains("Lavalier") && !out.contains("AirPods"))
+    #expect(out.contains("(BluetoothA2DPOutput, 2 channels)") && out.contains("(USBAudio, 1 channels)") && out.contains("48000 Hz, 1 in"))
+    #expect(out.contains("microphone: iOS's choice asked for; from nothing to nothing"))
+    #expect(out.contains("\"why\":\"silent\"") && out.contains("front camera: 4224×3024 'btp2' at 60 fps"))
+}

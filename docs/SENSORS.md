@@ -85,6 +85,17 @@ Capture/FrameShape.swift); and the first frame's facts are said in the run's not
 then active, the angle iOS says makes it level, the connection's angle and mirroring, Center Stage). Not yet seen on
 the phone: which way up the picture is, and that its colours are right.
 
+**Its frames stand, upright (the owner's reports of v0.2.8c, 2026-12-28).** The first frame's facts: 3024 × 4224 with
+the 4224 × 3024 format active, no ratio offered, the connection takes no angle but 0, and iOS's own answer for a level
+picture is 0° with the phone upright, where every back camera's is 90°. So this camera's frames are already upright
+when the phone is: nothing turns them, and a take's or a photo's turn (asked of iOS, as before) is right as it was.
+What was wrong on the screen: the video camera turned them a quarter as it does lying frames (now a quarter less,
+`framesStand`), and the photo camera fitted them in a lying box (now the box is the frames' own shape, from the colour
+layer). Two more from the same reports: the photo camera's colour picture stayed covered while the scene was nearly
+black (now shown after a second of such frames); and the video camera, opened from the photo camera on the same lens,
+waited 9.0 s each time before its controls were set (now it waits for the photo camera's session to have stopped,
+Capture/CameraHandover.swift, 3 s at most, and says how long). Not yet seen on the phone: any of these fixes.
+
 ## Where the people are: `people.csv` (2026-12-28)
 
 The first half of our own framing path. Beside a take, `PeopleLog` (Capture/People.swift) writes what the camera's own

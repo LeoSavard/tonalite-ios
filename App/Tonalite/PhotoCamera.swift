@@ -405,7 +405,9 @@ final class PhotoModel {
         #if !targetEnvironment(simulator)
         lookTask?.cancel()
         screenTask?.cancel()
-        if let cost = monitor?.cost { PhotoModel.log("photo: closing; " + cost) }
+        if camera != nil || monitor != nil {
+            PhotoModel.log("photo: closing" + ((monitor?.cost).map { "; " + $0 } ?? "; no colour picture"))
+        }
         monitor?.end()
         monitor = nil
         #endif
@@ -1990,9 +1992,13 @@ private struct PhotoPreview: UIViewRepresentable {
             super.layoutSubviews()
             shown?.frame = bounds
             guard let colour, colour.superlayer === layer else { return }
-            // The whole frame in the view, as the preview under it fits it: 4224 × 3024, a little longer than 4:3.
+            // The whole frame in the view, as the preview under it fits it: 4224 × 3024, a little longer than 4:3; the
+            // front camera's frames stand, 3024 × 4224, and are not turned (the colour layer says its frames' shape once
+            // it has one, and asks for this layout then: StillMonitor).
             let side = Int(turned.rounded()) % 180 != 0
-            let shape = side ? CGSize(width: 3024, height: 4224) : CGSize(width: 4224, height: 3024)
+            var frame = CGSize(width: 4224, height: 3024)
+            if let drawn = (colour as? CAMetalLayer)?.drawableSize, drawn.width > 0, drawn.height > 0 { frame = drawn }
+            let shape = side ? CGSize(width: frame.height, height: frame.width) : frame
             let r = AVMakeRect(aspectRatio: shape, insideRect: bounds)
             CATransaction.begin()
             CATransaction.setDisableActions(true)

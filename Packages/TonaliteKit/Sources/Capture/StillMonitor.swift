@@ -35,6 +35,7 @@ public final class StillMonitor: @unchecked Sendable {
     private var ended = false
     private var showing = false
     private var uncovered = false
+    private var darkShown = 0
     private var sized = false
     private var said: Set<String> = []
     private var size = (width: 0, height: 0)
@@ -139,6 +140,8 @@ public final class StillMonitor: @unchecked Sendable {
             let (drawn, device) = (CGSize(width: image.width, height: image.height), live.gpu.device)
             DispatchQueue.main.async { [self] in
                 (layer.device, layer.drawableSize) = (device, drawn)
+                // The view that holds it fits it by its frames' shape (the front camera's stand).
+                layer.superlayer?.setNeedsLayout()
                 lock.withLock { sized = true }
             }
         }
@@ -173,9 +176,16 @@ public final class StillMonitor: @unchecked Sendable {
         blit.endEncoding()
         #if !targetEnvironment(simulator)  // which has neither this nor a camera
         to.addPresentedHandler { [weak self] d in
-            // Black but for a hundredth: nothing worth covering the camera's own with.
-            guard d.presentedTime > 0, dark < 0.99 else { return }
-            self?.uncover()
+            // Black but for a hundredth: nothing worth covering the camera's own with, for a second; then it is the
+            // scene that is dark (the front camera in a dark room, the owner's report of 2026-12-28: no picture until
+            // the camera was left and opened again), and the picture is shown as it is.
+            guard let self, d.presentedTime > 0 else { return }
+            let darkOnes = self.lock.withLock { () -> Int in
+                self.darkShown = dark < 0.99 ? 0 : self.darkShown + 1
+                return self.darkShown
+            }
+            guard dark < 0.99 || darkOnes >= 30 else { return }
+            self.uncover()
         }
         #endif
         cmd.present(to)
