@@ -40,7 +40,7 @@ final class LevelCrawl: XCTestCase {
             XCTAssertTrue(s.openTimeline(), "the timeline didn't open")
             let level = s.element("slider.Level"), meter = s.element("video.meter"), rows = s.element("video.timeline"), item = s.element("video.item.0")
             XCTAssertTrue(item.waitForExistence(timeout: 10), "no clip")
-            if item.isSelected { item.tap() }
+            if item.isSelected { rows.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap() }
             XCTAssertTrue(level.waitForNonExistence(timeout: 5), "\(hand) hand: a Level slider with no clip chosen")
             let before = rows.frame
             s.keep(self, "\(hand) hand, no clip chosen")
@@ -95,7 +95,8 @@ final class LevelCrawl: XCTestCase {
         let item = app.buttons["video.item.0"]
         // Only while a clip is chosen (the owner, 2026-12-29), and the tracks stay where they are as it comes and goes.
         let level = app.descendants(matching: .any)["slider.Level"].firstMatch
-        if item.isSelected { item.tap() }
+        // A clip just put in is chosen; a tap on the blank ground beside the clips lets it go.
+        if item.isSelected { rows.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap() }
         XCTAssertTrue(level.waitForNonExistence(timeout: 5), "a Level slider with no clip chosen")
         let before0 = rows.frame
         keep(app, "No clip chosen")
