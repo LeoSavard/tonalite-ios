@@ -329,6 +329,11 @@ final class CameraScreensCrawl: XCTestCase {
             let b = app.buttons["camera.lens.\(lens)"]
             XCTAssertTrue(b.exists && picture.contains(b.frame), "video has no \(lens) lens on the picture's foot")
         }
+        // The lens is kept from one run to the next, whichever a run stopped half-way left lit.
+        if !app.buttons["camera.lens.main"].isSelected {
+            app.buttons["camera.lens.main"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+        }
         XCTAssertTrue(app.buttons["camera.lens.main"].isSelected, "the main lens is not the one lit")
         // A touch where the lens is chooses it: the camera opens again with it (and here, with no camera, fails again).
         app.buttons["camera.lens.telephoto"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
