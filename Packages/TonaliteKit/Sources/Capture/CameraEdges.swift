@@ -20,17 +20,24 @@ public enum CameraEdges {
     /// one with it: at the right, that strip is taken back, clear only of the corners' curve (the owner, 2026-12-25: "not making
     /// great use of the extra space to the right"); at the left the way back stands in it.
     @MainActor public static func used(_ edges: EdgeInsets) -> EdgeInsets {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        // The phone's top, and the island with it, is at the left when the Home indicator's edge is at the right.
-        guard scene?.effectiveGeometry.interfaceOrientation == .landscapeRight else { return edges }
+        guard topAtLeft else { return edges }
         var e = edges
         e.trailing = min(e.trailing, 24)
         return e
     }
 
-    /// The same held sideways: how far in from the screen's left the island reaches, a few points clear of it. The phone turned the
-    /// other way has no island there, and the same strip: what stands beside it stays where it was.
-    public static func besideIsland(_ edges: EdgeInsets) -> CGFloat { edges.leading >= 40 ? edges.leading - 8 : 8 }
+    /// Held sideways, the phone's top, and the island with it, at the screen's left: so when the Home indicator's edge is at the right.
+    @MainActor static var topAtLeft: Bool {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.effectiveGeometry.interfaceOrientation == .landscapeRight
+    }
+
+    /// How far in the sound's level stands, held sideways, from the end of the screen opposite the controls (the owner, 2026-12-28:
+    /// "put it on the end of the screen opposite the controls"): beside the island where that end is the phone's top; at the
+    /// phone's foot, where nothing is in the way, nearer the edge, on the way back's own line. `safe`: the screen's own insets.
+    @MainActor static func level(_ safe: EdgeInsets, atLeft: Bool) -> CGFloat {
+        let clear = atLeft ? safe.leading : safe.trailing
+        return topAtLeft == atLeft && clear >= 40 ? clear - 8 : backLeading + 14
+    }
 
     /// The foot of the island or the notch, where there is one, from which free ground begins.
     public static func islandFoot(_ edges: EdgeInsets) -> CGFloat { edges.top >= 40 ? edges.top - 10 : 0 }

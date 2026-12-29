@@ -112,9 +112,9 @@ person starts asks first. The queue keeps its place in Application Support, and 
 has. Settings → Camera holds what a person sets (`CameraSettingsView.swift`); the lab's settings stay with the test app.
 Held sideways, video mode's controls are a narrow column (164 points) against the edge of the hand's side (Settings →
 Hand, as the editor's tools), its eight controls two by two as small chips (the name over the value), the line between
-takes, then the way back and Monitor beside the record button on the edge; the sound's level stands beside the Dynamic
-Island, at the screen's left whichever way the phone is turned (the owner, 2026-12-28; it was between the column and the
-picture), and the picture takes the whole height and the rest of the width (the owner, 2026-12-23: "make the side
+takes, then the way back and Monitor beside the record button on the edge; the sound's level stands at the end of the
+screen opposite the controls (the owner, 2026-12-28; it was between the column and the picture): beside the Dynamic Island with
+the phone's top at that end, near the phone's foot turned the other way; and the picture takes the whole height and the rest of the width (the owner, 2026-12-23: "make the side
 controls of the video camera stick to the side of the screen using less space"; on an iPhone 17 Pro the picture went
 from 452 × 323 to 511 × 366 points). Upright is as it was.
 The simulator has no camera: there, video mode is a stand-in camera that plays a recorded take (docs/CRAWL.md). The app

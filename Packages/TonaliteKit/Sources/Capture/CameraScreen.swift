@@ -843,13 +843,12 @@ public struct CameraView: View {
                     // Sideways (the owner, 2026-12-23: "make the side controls of the video camera stick to the side of
                     // the screen using less space"): the controls in a narrow column against the hand's edge, and the
                     // picture as large as the rest allows, the whole height with no strip above it. It was a 340-point
-                    // block with the meter over the top. The sound's level stands beside the Dynamic Island, in ground
-                    // nothing else uses (the owner, 2026-12-28), whichever the hand.
+                    // block with the meter over the top. The sound's level stands at the end of the screen opposite the
+                    // controls (the owner, 2026-12-28), in ground nothing else uses.
                     HStack(spacing: 8) {
-                        levelMeterStanding
-                        if controlsOnLeft { sideControls }
+                        if controlsOnLeft { sideControls } else { levelMeterStanding }
                         preview.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if !controlsOnLeft { sideControls }
+                        if controlsOnLeft { levelMeterStanding } else { sideControls }
                     }
                 } else {
                     // The sound's level in the middle of the grey between the island and the picture; the picture from wall
@@ -864,7 +863,8 @@ public struct CameraView: View {
                     .padding(.bottom, CameraEdges.bottom)
                 }
                 }
-                .padding(.leading, wide ? CameraEdges.besideIsland(edges) : edges.leading).padding(.trailing, edges.trailing)
+                .padding(.leading, wide && !controlsOnLeft ? CameraEdges.level(safe, atLeft: true) : edges.leading)
+                .padding(.trailing, wide && controlsOnLeft ? CameraEdges.level(safe, atLeft: false) : edges.trailing)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(turning ? 0 : 1)
                 if leavesEasily { BackArea { model.close { dismiss() } } }
@@ -1071,7 +1071,7 @@ public struct CameraView: View {
         .accessibilityValue(channels.map { String(format: "%.0f dB", $0.peak) }.joined(separator: ", "))
     }
 
-    /// The sound's level standing up beside the island, held sideways: the same bars as `levelMeter`, from the
+    /// The sound's level standing up at the screen's end, held sideways: the same bars as `levelMeter`, from the
     /// bottom; its name over them. Nothing without a microphone.
     @ViewBuilder private var levelMeterStanding: some View {
         let channels = model.levels.count == 1 ? [model.levels[0], model.levels[0]] : Array(model.levels.prefix(2))

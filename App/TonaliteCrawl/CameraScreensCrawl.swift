@@ -348,11 +348,11 @@ final class CameraScreensCrawl: XCTestCase {
         app.buttons["photo.panorama"].tap()
     }
 
-    /// Held sideways, the sound's level stands beside the Dynamic Island, clear of it, of the picture and of the way back (the
-    /// owner, 2026-12-28: "I'd like to have the audio meter next to the Dynamic Island"); in the same place with the phone turned
-    /// the other way, and for either hand.
+    /// Held sideways, the sound's level stands at the end of the screen opposite the controls (the owner, 2026-12-28), for either hand
+    /// and whichever way the phone is turned: beside the Dynamic Island where that end is the phone's top, clear of it, and nearer
+    /// the edge where it is the phone's foot; over nothing, and the picture as large as it can be.
     @MainActor
-    func testTheLevelStandsBesideTheIsland() throws {
+    func testTheLevelStandsOppositeTheControls() throws {
         continueAfterFailure = false
         for hand in ["right", "left"] {
             let app = XCUIApplication()
@@ -362,22 +362,29 @@ final class CameraScreensCrawl: XCTestCase {
             XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
             camera.tap()
             XCTAssertTrue(close.waitForExistence(timeout: 15), "the camera did not open")
-            for turn in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
+            // Turned to the left, the phone's top is at the screen's left. Back to the first: turned right over, the screen keeps its size.
+            for turn in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .landscapeLeft] {
                 XCUIDevice.shared.orientation = turn
                 RunLoop.current.run(until: Date().addingTimeInterval(2))
                 let name = "\(hand) hand, turned \(turn == .landscapeLeft ? "left" : "right")"
                 keep(app, "the sound's level, \(name)")
                 let level = app.descendants(matching: .any)["camera.level"].firstMatch
                 XCTAssertTrue(level.exists, "\(name): no sound level")
-                let bars = level.frame, picture = app.descendants(matching: .any)["camera.picture"].firstMatch.frame
+                let bars = level.frame, screen = app.frame, picture = app.descendants(matching: .any)["camera.picture"].firstMatch.frame
                 let grid = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shutter,'")).firstMatch.frame
-                XCTAssertGreaterThan(bars.minX, 51, "\(name): it is under the island")
-                XCTAssertLessThan(bars.maxX, 80, "\(name): it is not beside the island")
-                XCTAssertEqual(bars.midY, app.frame.midY, accuracy: 12, "\(name): it is not level with the island")
+                XCTAssertEqual(grid.midX > screen.midX, hand == "right", "\(name): the controls are not at the hand's side")
+                XCTAssertEqual(bars.midX < screen.midX, hand == "right", "\(name): it is at the controls' end, \(bars)")
+                let inwards = hand == "right" ? bars.minX : screen.maxX - bars.maxX
+                if (turn == .landscapeLeft) == (hand == "right") {
+                    XCTAssertTrue((52...60).contains(inwards), "\(name): it is not just beside the island, \(inwards) in")
+                } else {
+                    XCTAssertTrue((24...36).contains(inwards), "\(name): it is not at the phone's foot, \(inwards) in")
+                }
+                XCTAssertEqual(bars.midY, screen.midY, accuracy: 12, "\(name): it is not half-way up")
                 for (what, other) in [("the picture", picture), ("the way back", close.frame), ("the settings", grid)] {
                     XCTAssertFalse(bars.intersects(other), "\(name): it is over \(what), \(bars) on \(other)")
                 }
-                XCTAssertGreaterThan(picture.height, app.frame.height * 0.95, "\(name): the picture is \(picture.size)")
+                XCTAssertGreaterThan(picture.height, screen.height * 0.95, "\(name): the picture is \(picture.size)")
             }
             XCUIDevice.shared.orientation = .portrait
             app.terminate()
