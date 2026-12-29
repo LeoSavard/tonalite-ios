@@ -874,7 +874,15 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     /// Focus and expose at `point` (0 to 1 across and down the frame as the sensor reads it), and keep doing so there;
     /// with `hold`, then hold both where they settle.
-    public func focus(at point: CGPoint, hold: Bool = false) { cameraControl?.focus(at: point, hold: hold) }
+    public func focus(at point: CGPoint, hold: Bool = false) { cameraControl?.focus(at: Self.sensorPoint(point, framesStand: outputSize.width < outputSize.height), hold: hold) }
+
+    /// A place in the frame as it comes, as the camera wants it: across and down its sensor lying, the phone's top to
+    /// the left. Every camera's frames are that but the front one's, which stand, upright with the phone upright
+    /// (FrameShape.swift): a lying frame turned a quarter clockwise, so its place across is the sensor's place down
+    /// from the other side. Reasoned from how iOS turns a front camera's lying frames; not yet tried on the phone.
+    static func sensorPoint(_ p: CGPoint, framesStand: Bool) -> CGPoint {
+        framesStand ? CGPoint(x: p.y, y: 1 - p.x) : p
+    }
 
     /// Where the lens is now, and whether the camera is still looking for the focus; nil until it is open.
     public var lens: (position: Float, moving: Bool)? { cameraControl?.lens }
