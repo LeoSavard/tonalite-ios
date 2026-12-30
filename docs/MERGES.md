@@ -2,8 +2,8 @@
 
 *Tonalité for iPhone. Built 2026-12-17. The panorama is in [PANORAMA.md](PANORAMA.md).*
 
-**The screen**: Photos → Merge photos (`MergePhotos.swift`) chooses at the top what the photos make: Panorama, HDR or
-Focus stack. The panorama's options (rotation, smooth tones, seams) show for a panorama alone. The result goes to
+**The screen**: Photos → Merge photos (`MergePhotos.swift`) chooses at the top what the photos make: Panorama, HDR,
+Focus stack or Printed photo ([PRINT.md](PRINT.md)). The panorama's options (rotation, smooth tones, seams) show for a panorama alone. The result goes to
 Shots, in a folder named `hdr-…` or `stack-…` (a panorama's `merge-…`), and opens in the editor.
 
 Two merges of photos taken before, each of one view: a **bracket** (the same view at several exposures) into one

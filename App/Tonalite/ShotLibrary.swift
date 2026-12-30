@@ -101,7 +101,8 @@ final class ShotLibrary {
         // Photos taken before, merged into one (MergePhotos.swift): the merge alone.
         if let merge = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
             .first(where: { $0.lastPathComponent.hasPrefix("merged_") && $0.pathExtension == "dng" }) {
-            return Item(folder: folder, kind: .single, picture: merge, merged: true, title: "Merged photos", details: when, taken: taken)
+            let title = folder.lastPathComponent.hasPrefix(MergeKind.print.folder + "-") ? MergeKind.print.title : "Merged photos"
+            return Item(folder: folder, kind: .single, picture: merge, merged: true, title: title, details: when, taken: taken)
         }
         return nil
     }

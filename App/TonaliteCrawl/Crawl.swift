@@ -327,10 +327,16 @@ final class Crawler {
             mergeIsOff("Panorama")
             // The kinds: a panorama's options for a panorama alone.
             if !app.buttons["merge.kind.panorama"].exists { problem("Merge photos", "content", "the choice of kind is missing") }
-            for (kind, id) in [("HDR", "merge.kind.hdr"), ("Focus stack", "merge.kind.focusStack")] where app.buttons[id].exists {
+            for (kind, id) in [("HDR", "merge.kind.hdr"), ("Focus stack", "merge.kind.focusStack"), ("Printed photo", "merge.kind.print")] {
+                guard app.buttons[id].exists else { problem("Merge photos", "content", "\(kind) is missing"); continue }
                 app.buttons[id].tap()
                 look("Merge photos, \(kind)")
                 if options.exists { problem("Merge photos", "state", "\(kind) shows the panorama's options") }
+                // Remove glare is the printed photo's alone, on until turned off.
+                let glare = app.switches["merge.removeGlare"].firstMatch
+                if glare.exists != (kind == "Printed photo") {
+                    problem("Merge photos", "content", glare.exists ? "\(kind) shows Remove glare" : "Remove glare is missing")
+                } else if glare.exists, glare.value as? String != "1" { problem("Merge photos", "state", "Remove glare begins off") }
                 mergeIsOff(kind)
             }
             tapIfThere(app.buttons["merge.kind.panorama"])

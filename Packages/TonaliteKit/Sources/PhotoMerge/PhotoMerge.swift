@@ -125,6 +125,8 @@ public enum PhotoMerge {
             let camera = Intrinsics(focal: halfDiagonal * f35 / 21.633, cx: Double(picture.width) / 2, cy: Double(picture.height) / 2)
             let lens = ((taken.camera ?? "").isEmpty ? "a camera" : taken.camera!) + String(format: " %.0f mm", f35)
             var frame = Frame(name: source.name, lens: lens, picture: picture, rotation: .identity, camera: camera)
+            // Decoded as the editor shows it: no gain of its file's is still to come (`Merge.opens`).
+            frame.opens = 0
             // Read far larger than it is matched at: matched on its own smaller decode (`Frame.match(on:)`).
             if readsSmallToMatch(longEdge: longEdge) {
                 var small: Picture.Builder?

@@ -180,15 +180,22 @@ struct ChoiceRow<Value: Hashable>: View {
     let chosen: Value
     let label: (Value) -> String
     var id: ((Value) -> String)?
+    /// How many side by side, where all of them would not fit with their names whole; nil, all.
+    var across: Int?
     let pick: (Value) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(all, id: \.self) { v in
-                Button { pick(v) } label: { Text(label(v)).minimumScaleFactor(0.8).padding(.horizontal, 4).frame(maxWidth: .infinity) }
-                    .controlButton(pressed: v == chosen)
-                    .accessibilityAddTraits(v == chosen ? .isSelected : [])
-                    .identified(id?(v) ?? name + "." + label(v))
+        let across = max(1, across ?? all.count)
+        VStack(spacing: 6) {
+            ForEach(Array(stride(from: 0, to: all.count, by: across)), id: \.self) { first in
+                HStack(spacing: 6) {
+                    ForEach(all[first..<min(first + across, all.count)], id: \.self) { v in
+                        Button { pick(v) } label: { Text(label(v)).minimumScaleFactor(0.8).padding(.horizontal, 4).frame(maxWidth: .infinity) }
+                            .controlButton(pressed: v == chosen)
+                            .accessibilityAddTraits(v == chosen ? .isSelected : [])
+                            .identified(id?(v) ?? name + "." + label(v))
+                    }
+                }
             }
         }
         .accessibilityElement(children: .contain)

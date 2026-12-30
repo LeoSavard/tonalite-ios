@@ -7,8 +7,8 @@ The owner's request (2026-12-29): old family prints whose negatives are gone, ph
 into one picture: "extract the most information possible from those prints". A panorama's merge does not do it: it
 takes the camera for turning about one place, and a camera moved over a sheet of paper is the opposite.
 
-**The screen**: Photos → Merge photos → **Print** (`MergeKind.print`, `PhotoMerge.paperPrint`). The result goes to
-Shots in a folder named `print-…` and opens in the editor. One option, **Remove glare** (on unless turned off).
+**The screen**: Photos → Merge photos → **Printed photo** (`MergeKind.print`, `PhotoMerge.paperPrint`). The result goes to
+Shots in a folder named `print-…`, listed as "Printed photo", and opens in the editor. One option, **Remove glare** (on unless turned off).
 
 **How to take the photos**: the print flat on a table, the phone held over it and moved, not turned, each photo
 overlapping the last by a third or more, in rows. One photo of the whole print may be among them: it helps place the
@@ -51,7 +51,8 @@ off the print.
    the next. The rest are averaged, which is also what takes the camera's noise down.
 
 The file: a linear DNG as the other merges write, the photos' camera named where all came from one, its notes saying
-what was done, the last of them the method ("Tonalité print 1"). It opens as bright as its photos do.
+what was done, the last of them the method ("Tonalité print 1"). It opens as bright as its photos do: they are read as
+the editor shows them, so no gain of a file's is still to come (`Frame.opens` 0, set where they are read).
 
 ## On the owner's first print (2026-12-30)
 
@@ -69,11 +70,21 @@ scuffs) is in the picture.
 within 0.006 of a clean photo of it, and no further with a sparkle put in one photo. `realCloseUpsOfAPrint` merges a
 folder named by `TONALITE_PRINT_FRAMES` (plain linear files; its header says how they are laid out).
 
+`RenderTests/PaperPrintTests`: `PhotoMerge.paperPrint` from photos in files, as the app calls it: six made-up close-ups
+of a made-up sheet as JPEGs, one stored on its side, all placed, the merge as large as they saw it and opening within
+0.15 stops of its photos, with Remove glare and without; a photo of something else left out and named.
+
+**At a camera's size** (`atACamerasSize`, run with `TONALITE_MEMORY=1`; an Intel MacBook, 2026-12-30): sixteen photos of
+12 MP at the phone's budget (read at 78 %), 9249 × 6793 in 167 s, 68 of them placing the photos and 50 drawing.
+The most memory the process held was 1.56 GB, while placing; 0.9 to 1.1 GB in the other parts. iOS ends the app at
+about 3.4 GB.
+
 ## Limits
 
-- **Not run on a phone, and the app's part is not compiled** (written on Linux, 2026-12-30): `MergeKind.print`, the
-  option and `PhotoMerge.paperPrint` (which reads the photos as a panorama's are, to 120 million pixels in all: sixteen
-  12 MP photos are read at 79 % of their size). The time and the memory on a phone are not known.
+- **Not run on a phone** (2026-12-30): the app's part is built and walked through in the simulator. The photos are read
+  as a panorama's are, to 120 million pixels in all: sixteen 12 MP photos at 78 % of their size. The memory is known
+  from the Mac (above); the time a phone takes is not. Each photo's veil is kept on the whole picture's grid, so many
+  photos of a large print take more: by arithmetic about 28 MB a photo at the largest picture, 1.1 GB for forty.
 - **Tuned on one print, one phone and one lens**: a lustre print, an iPhone's ultra wide from close, HEICs the phone
   had already straightened. Another camera's lens bends its photos, which only step 5 takes up; a mirror-glossy
   paper's glare is not smooth, and may show as patches. The numbers that decide what is sparkle (0.003 and 4 % of a

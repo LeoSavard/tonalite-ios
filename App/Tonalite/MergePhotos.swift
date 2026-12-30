@@ -25,7 +25,7 @@ enum MergeKind: String, CaseIterable, Identifiable {
         case .panorama: "Panorama"
         case .hdr: "HDR"
         case .focusStack: "Focus stack"
-        case .print: "Print"
+        case .print: "Printed photo"
         }
     }
 
@@ -39,7 +39,7 @@ enum MergeKind: String, CaseIterable, Identifiable {
         case .focusStack:
             "Choose photos of one view, focused at different distances."
         case .print:
-            "Choose close-ups of one paper print that overlap."
+            "Choose overlapping close-ups of one photo on paper."
         }
     }
 
@@ -50,6 +50,16 @@ enum MergeKind: String, CaseIterable, Identifiable {
         case .hdr: "On a tripod or held steady. The others are lined up to the photo of the middle exposure; each place comes from the photos that measured it best, and what moved from fewer. The merge is one DNG in Shots that keeps the light of all, and opens here to edit."
         case .print: "Photos of parts of a print, taken from close, each overlapping the next by a third or more; one of the whole print may be among them. Where the camera stood for each and how the print curls are found from what the photos share; each place comes from the photos that agree on it, so the paper's sparkle in one photo is left out. The merge is one DNG in Shots of the print seen square and flat, and opens here to edit."
         case .focusStack: "The others are lined up to the middle one, in the order they were taken where every photo says when, otherwise as chosen; each place comes from the photo sharpest there. The merge is one DNG in Shots, cropped to what every photo saw, and opens here to edit."
+        }
+    }
+
+    /// The merge in a sentence: "the panorama".
+    var name: String {
+        switch self {
+        case .panorama: "panorama"
+        case .hdr: "HDR photo"
+        case .focusStack: "focus stack"
+        case .print: "printed photo"
         }
     }
 
@@ -212,14 +222,14 @@ struct MergePhotosView: View {
     @State private var working = false
     /// A panorama's options, folded.
     @State private var optionsOpen = false
-    /// A panorama merged without some of its photos: said before it opens.
+    /// Merged without some of its photos: said before it opens.
     @State private var partial: (url: URL, leftOut: [String])?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    ChoiceRow(name: "What to make", all: MergeKind.allCases, chosen: model.kind, label: \.title, id: { "merge.kind." + $0.rawValue }) {
+                    ChoiceRow(name: "What to make", all: MergeKind.allCases, chosen: model.kind, label: \.title, id: { "merge.kind." + $0.rawValue }, across: 2) {
                         model.kind = $0
                     }
                     .disabled(model.merging != nil)
@@ -308,13 +318,13 @@ struct MergePhotosView: View {
             }
             .alert(partial?.leftOut.count == 1 ? "1 photo left out" : "\(partial?.leftOut.count ?? 0) photos left out",
                    isPresented: Binding(get: { partial != nil }, set: { if !$0 { partial = nil } }), presenting: partial) { merged in
-                Button("Open the panorama") {
+                Button("Open the \(model.kind.name)") {
                     dismiss()
                     open(merged.url)
                 }
                 .identified("merge.open")
             } message: { merged in
-                Text("Nothing in \(Self.named(merged.leftOut)) was found in the other photos, so the panorama was made without \(merged.leftOut.count == 1 ? "it" : "them").")
+                Text("Nothing in \(Self.named(merged.leftOut)) was found in the other photos, so the \(model.kind.name) was made without \(merged.leftOut.count == 1 ? "it" : "them").")
             }
             .photosPicker(isPresented: $choosing, selection: $picked, matching: .images, photoLibrary: .shared())
             .onChange(of: picked) { _, items in
