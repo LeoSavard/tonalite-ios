@@ -16,7 +16,13 @@ extension View {
     /// Goes back at a swipe from the screen's left edge while `on` (Capture's BackSwipe.swift). Here so that the app's other
     /// files need not import Capture, whose style has names of its own.
     func goesBack(bySwipe on: Bool, perform back: @escaping () -> Void) -> some View { backSwipe(on, perform: back) }
+
+    /// Told whether the phone's top, with the island, is at the screen's left (held sideways), as the screen is turned.
+    func watchesHeld(_ held: @escaping (UIInterfaceOrientation) -> Void) -> some View { background(HeldWatcher(held)) }
 }
+
+/// The edges the photo editor keeps held sideways (Capture's CameraEdges.swift).
+func sidewaysEdges(_ edges: EdgeInsets, held: UIInterfaceOrientation) -> EdgeInsets { CameraEdges.sideways(edges, held: held) }
 
 /// One finger moving sideways, or, `upright`, up and down. A touch that starts moving the other way fails it at once, and the
 /// scroll view it sits in (which waits for it) scrolls.

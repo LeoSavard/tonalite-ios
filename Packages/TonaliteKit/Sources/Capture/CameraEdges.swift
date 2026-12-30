@@ -34,6 +34,15 @@ public enum CameraEdges {
     /// Held sideways, the phone's top, and the island with it, at the screen's left: so when the Home indicator's edge is at the right.
     @MainActor static var topAtLeft: Bool { held == .landscapeRight }
 
+    /// The edges a screen of one's own layout keeps held sideways, `top` where the phone's top, and the island with it, is: iOS leaves
+    /// as much clear at the other end, where there is nothing but the corners' curve to be clear of (the owner, 2026-12-29, of the photo
+    /// editor: "poor use of space […] in landscape").
+    public static func sideways(_ edges: EdgeInsets, held: UIInterfaceOrientation) -> EdgeInsets {
+        var e = edges
+        if held == .landscapeRight { e.trailing = min(e.trailing, bottom) } else { e.leading = min(e.leading, bottom) }
+        return e
+    }
+
     /// How far in the sound's level stands, held sideways, from the end of the screen opposite the controls (the owner, 2026-12-28:
     /// "put it on the end of the screen opposite the controls"): beside the island where that end is the phone's top; at the
     /// phone's foot, where nothing is in the way, nearer the edge, on the way back's own line. `safe`: the screen's own insets.

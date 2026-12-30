@@ -55,6 +55,8 @@ struct ContentView: View {
     /// The keyboard's top edge, in the window's points; the foot of the screen while it is down.
     @State private var keyboardTop = CGFloat.infinity
     @Environment(\.displayScale) private var displayScale
+    /// How the screen is held: sideways, at which end the island is.
+    @State private var held = UIInterfaceOrientation.portrait
 
     private var editing: Bool { model.phase == .showing || model.phase == .saving }
     /// The crop tool is open on the photo (Tonalité's `cropping`): the crop is drawn on it, at fit.
@@ -71,6 +73,7 @@ struct ContentView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { keyboardTop = $0 }
             page
         }
+        .watchesHeld { held = $0 }
         .photosPicker(isPresented: $choosing, selection: $selection, matching: .images, photoLibrary: .shared())
         .alert("Tonalité", isPresented: Binding(
             get: { model.notice != nil }, set: { if !$0 { model.notice = nil } }
@@ -179,19 +182,29 @@ struct ContentView: View {
         let landscape = geometry.size.width > geometry.size.height
         return Group {
             if landscape {
-                // The tools on the hand's side (Settings → Hand): the strip at that edge, the column, then the photo.
+                // The tools on the hand's side (Settings → Hand): the strip at that edge, the column, then the photo, which has all
+                // the rest, from the screen's top to its foot. With no tool open the column is the bar's buttons alone, one over the
+                // other (the owner, 2026-12-29: "poor use of space in the photo editor in landscape": 272 points of it empty, and
+                // the photo 414 wide of the screen's 874).
                 let left = settings.hand == .left
+                let edges = sidewaysEdges(geometry.safeAreaInsets, held: held)
+                let open = editing && !toolsHidden
                 HStack(spacing: 0) {
-                    if left, editing { strip(vertical: true) }
-                    if left { column(geometry) }
+                    if left { tools(geometry, open: open, edge: .leading, edges.leading) }
                     photo
-                    if !left { column(geometry) }
-                    if !left, editing { strip(vertical: true) }
+                        // A tool's handles stay off the screen's foot, where a swipe is iOS's.
+                        .padding(.bottom, open ? edges.bottom : 0)
+                        .padding(left ? .trailing : .leading, left ? edges.trailing : edges.leading)
+                        .background(Color.ground)
+                        .goesBack(bySwipe: swipesBack) { goBack() }
+                    if !left { tools(geometry, open: open, edge: .trailing, edges.trailing) }
                 }
+                .ignoresSafeArea()
             } else {
                 VStack(spacing: 0) {
                     topBar
                     photo
+                        .goesBack(bySwipe: swipesBack) { goBack() }
                     if editing && !toolsHidden {
                         ToolSheet(
                             model: model, tool: $tool, side: false, share: $sheetShare, screenHeight: geometry.size.height,
@@ -209,20 +222,44 @@ struct ContentView: View {
         max(0, geometry.frame(in: .global).maxY - above - keyboardTop)
     }
 
-    /// On its side: the top bar and the open group's sheet, beside the photo.
+    /// On its side: the strip against the hand's `edge`, `clear` points in, and beside it the column.
+    private func tools(_ geometry: GeometryProxy, open: Bool, edge: Edge.Set, _ clear: CGFloat) -> some View {
+        let strip = strip(vertical: true).padding(edge, clear).background(Color.strip)
+        return HStack(spacing: 0) {
+            if edge == .leading, editing { strip }
+            Group {
+                if open { column(geometry) } else { sideBar }
+            }
+            // Before there is a strip, the photo still opening, the column is what the edge is kept clear of.
+            .padding(edge, editing ? 0 : clear)
+            .background(Color.panel)
+            if edge == .trailing, editing { strip }
+        }
+    }
+
+    /// On its side with a tool open: the top bar and the group's sheet, beside the photo.
     private func column(_ geometry: GeometryProxy) -> some View {
         VStack(spacing: 0) {
             topBar
-            if editing && !toolsHidden {
-                ToolSheet(
-                    model: model, tool: $tool, side: true, share: $sheetShare, screenHeight: geometry.size.height,
-                    covered: covered(geometry, above: 0))
-            } else {
-                Spacer()
-            }
+            ToolSheet(
+                model: model, tool: $tool, side: true, share: $sheetShare, screenHeight: geometry.size.height,
+                covered: covered(geometry, above: 0))
         }
+        .padding(.bottom, geometry.safeAreaInsets.bottom)
         .frame(width: 272)
-        .background(Color.panel.ignoresSafeArea())
+    }
+
+    /// On its side with no tool open: the top bar's buttons, the way back at the top, what acts on the photo at the foot. The
+    /// photo's name and whether it is saved are the bar's, a tool open; an edit saves itself.
+    private var sideBar: some View {
+        VStack(spacing: 4) {
+            backButton
+            neighbourButtons
+            Spacer(minLength: 0)
+            if editing { actionButtons }
+        }
+        .padding(.vertical, 12)
+        .frame(width: Metrics.sideBar)
     }
 
     /// Tonalité's `setClean`: the photo alone hides every overlay and the tools; leaving it puts the tools back as
@@ -258,19 +295,8 @@ struct ContentView: View {
 
     private var topBar: some View {
         HStack(spacing: 4) {
-            Button(navigation.backToCamera ? "Back to the camera" : "Back to Tonalité", systemImage: "chevron.backward") {
-                goBack()
-            }
-                .controlButton(.quiet)
-            // The previous and next photo of the list it was opened from (the web's 5980102).
-            if !model.openedFrom.isEmpty {
-                Button("Previous photo", systemImage: "chevron.left.2") { model.step(-1) }
-                    .controlButton(.quiet).disabled(model.neighbour(-1) == nil)
-                    .identified("photo.previous")
-                Button("Next photo", systemImage: "chevron.right.2") { model.step(1) }
-                    .controlButton(.quiet).disabled(model.neighbour(1) == nil)
-                    .identified("photo.next")
-            }
+            backButton
+            neighbourButtons
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.filename ?? "Tonalité")
                     .font(.subheadline)
@@ -279,25 +305,46 @@ struct ContentView: View {
                 if editing { statusLine }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if editing {
-                Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
-                    .controlButton(.quiet).disabled(!model.canUndo)
-                Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
-                    .controlButton(.quiet).disabled(!model.canRedo)
-                // While a look is copied, Paste beside Undo (the web's 818c544).
-                if let look = CopiedLook.shared.copied {
-                    Button("Paste", systemImage: "doc.on.clipboard") { model.paste(look) }
-                        .controlButton(.quiet).disabled(model.phase != .showing)
-                        .accessibilityLabel("Paste \(EditSection.describe(look.sections)), from \(look.from)")
-                        .identified("topbar.paste")
-                }
-                Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
-                    .controlButton(.quiet).disabled(model.phase != .showing)
-            }
+            if editing { actionButtons }
         }
         .padding(.horizontal, 4)
         .frame(minHeight: Metrics.bar)
         .background(Color.panel.ignoresSafeArea(edges: .top))
+    }
+
+    private var backButton: some View {
+        Button(navigation.backToCamera ? "Back to the camera" : "Back to Tonalité", systemImage: "chevron.backward") {
+            goBack()
+        }
+        .controlButton(.quiet)
+    }
+
+    /// The previous and next photo of the list it was opened from (the web's 5980102).
+    @ViewBuilder private var neighbourButtons: some View {
+        if !model.openedFrom.isEmpty {
+            Button("Previous photo", systemImage: "chevron.left.2") { model.step(-1) }
+                .controlButton(.quiet).disabled(model.neighbour(-1) == nil)
+                .identified("photo.previous")
+            Button("Next photo", systemImage: "chevron.right.2") { model.step(1) }
+                .controlButton(.quiet).disabled(model.neighbour(1) == nil)
+                .identified("photo.next")
+        }
+    }
+
+    @ViewBuilder private var actionButtons: some View {
+        Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
+            .controlButton(.quiet).disabled(!model.canUndo)
+        Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
+            .controlButton(.quiet).disabled(!model.canRedo)
+        // While a look is copied, Paste beside Undo (the web's 818c544).
+        if let look = CopiedLook.shared.copied {
+            Button("Paste", systemImage: "doc.on.clipboard") { model.paste(look) }
+                .controlButton(.quiet).disabled(model.phase != .showing)
+                .accessibilityLabel("Paste \(EditSection.describe(look.sections)), from \(look.from)")
+                .identified("topbar.paste")
+        }
+        Button("Export", systemImage: "square.and.arrow.up") { exporting = true }
+            .controlButton(.quiet).disabled(model.phase != .showing)
     }
 
     /// Whether the edit is saved; unsaved, a tap saves it.
@@ -350,7 +397,6 @@ struct ContentView: View {
             activity
         }
         .clipped()
-        .goesBack(bySwipe: swipesBack) { goBack() }
         .onChange(of: cropping, initial: true) { _, on in model.cropping = on }
         .onChange(of: retouching, initial: true) { _, on in model.retouching = on }
         .onChange(of: masking, initial: true) { _, on in model.masking = on }
