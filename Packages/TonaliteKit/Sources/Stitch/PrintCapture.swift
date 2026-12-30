@@ -64,8 +64,9 @@ public enum PrintCapture {
 
     /// The close-ups of `folder` merged into the print, a linear DNG at `url`, upright as the phone was held for the
     /// photo the others are placed around. `glare`: each photo's own veil taken off. Developed as a panorama's frames
-    /// are; over `budget` pixels in all, each kept in a file mapped into memory.
-    public static func merge(_ folder: URL, to url: URL, glare: Bool = true, budget: Int = 120_000_000, ingest: Picture.Ingester? = nil,
+    /// are; over `budget` pixels in all, each kept in a file mapped into memory. `lens`: its distortion found with the
+    /// cameras (the frames are the sensor's, not straightened).
+    public static func merge(_ folder: URL, to url: URL, glare: Bool = true, lens: Bool = true, budget: Int = 120_000_000, ingest: Picture.Ingester? = nil,
                              progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Merge.Outcome {
         let package = try Package.read(folder)
         guard package.frames.count >= 2 else { throw MosaicDNG.Failure.shape("a print needs two close-ups") }
@@ -84,7 +85,7 @@ public enum PrintCapture {
         }
         var options = PrintMerge.Options()
         options.glare = glare
-        options.lens = true
+        options.lens = lens
         let notes = ["print of \(frames.count) close-ups, \(package.lens)" + (package.held == nil ? "" : ", exposure and white held")] + package.notes
         return try PrintMerge.merge(frames, to: url, date: ISO8601DateFormatter().date(from: package.taken) ?? Date(), options: options,
                                     notes: notes, make: "Apple", model: package.device ?? "iPhone", progress: progress)

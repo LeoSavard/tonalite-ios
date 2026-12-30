@@ -47,7 +47,9 @@ it is reached from is the owner's to say). The owner's choices (2026-12-30):
 - **The ultra wide lens alone**, which focuses from nearest; a phone without one, its main lens. **No flash, no
   light**: either would be more glare on the paper.
 - **It starts with one photo of the whole print**, then the close-ups.
-- **The exposure and the white are held from the first close-up**, so the close-ups compare. **The focus is each
+- **The exposure and the white are held from the first close-up**, so the close-ups compare; the white once it
+  stands still (1.5 s at most: iOS's own can be far off just after the camera opens, the Mac session's measure of
+  2026-12-30). **The focus is each
   close-up's own**: the autofocus goes on, and the shutter waits (1.5 s at most) until the lens has stopped. A tap
   on the picture focuses there and leaves the exposure.
 - **The points**: the camera's own picture is found on the first photo about five times a second (a frame of the
@@ -68,7 +70,9 @@ print's frames.
 **The lens.** A photo the phone develops comes straightened; the sensor's frames do not (docs/PANORAMA.md, "The
 lens"). So for these the merge finds the lens's distortion with the cameras (`PrintMerge.Options.lens`; Brown's two
 radial terms, one lens for all the photos): two more unknowns in step 2, what is left measured where the lens drew
-each detail; then the photos' details are matched again with the lens found, since one plane's map loses those the
+each detail, and the two held a little towards none (each costs as if every detail were moved by a thousandth
+of it: nothing against a lens that bends, enough that a narrow lens which shows little of its bend comes out as
+none rather than follow what the curl left); then the photos' details are matched again with the lens found, since one plane's map loses those the
 lens bent away near the edges, and the fit is made again from there. Off for photos from Photos or Files.
 
 **In the simulator** there is no camera: the print is the test world seen about one direction
@@ -138,10 +142,12 @@ scuffs) is in the picture.
 within 0.006 of a clean photo of it, and no further with a sparkle put in one photo. `realCloseUpsOfAPrint` merges a
 folder named by `TONALITE_PRINT_FRAMES` (plain linear files; its header says how they are laid out).
 `theLensIsFoundWithTheCameras`: the details as a lens of −0.12, 0.02 drew them, six wide photos: 0.78 px left taken
-for a pinhole, 0.016 with the lens found (−0.122, 0.020). `aPrintTakenWithTheStandInCameraIsGuidedAndMerged`: what
+for a pinhole, 0.015 with the lens found (−0.122, 0.020). `aPrintTakenWithTheStandInCameraIsGuidedAndMerged`: what
 the screen does with the stand-in camera, end to end: the whole print, a close-up at each of the guide's twelve
 points (each found within three hundredths of where it was aimed), written as the camera writes them, merged from
-the folder with none left out.
+the folder with none left out, its lens found to bend nothing (0.0001, 0.0000) and the picture the size of one
+merged without looking for a lens. The stand-in's picture has corners pulled outwards either way: its close-ups are
+the camera turned on the spot, whose frames spread on a plane, not a fault of the fit.
 
 `RenderTests/PaperPrintTests`: `PhotoMerge.paperPrint` from photos in files, as the app calls it: six made-up close-ups
 of a made-up sheet as JPEGs, one stored on its side, all placed, the merge as large as they saw it and opening within

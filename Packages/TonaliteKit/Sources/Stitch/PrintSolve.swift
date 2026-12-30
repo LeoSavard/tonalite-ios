@@ -339,7 +339,13 @@ enum PrintSolve {
             all.sort()
             return (sum, all.isEmpty ? 0 : all[all.count / 2])
         }
+        // The lens held a little towards none: each of its numbers costs as if every detail were moved by a
+        // thousandth of it. Photos that reach far say far more than that of a lens that bends; photos that see little of their
+        // lens (a narrow one) say less, and theirs then stays none rather than follow what is left of the curl.
+        let towardsNone = fit ? (Double(4 * used.reduce(0) { $0 + $1.matches.count })).squareRoot() * 0.001 / unit : 0
+        func held(_ l: Distortion) -> Double { towardsNone * towardsNone * (l.k1 * l.k1 + l.k2 * l.k2) }
         var now = cost(poses, surface, lens, pinhole)
+        now.0 += held(lens)
         left = now.1
         for round in 0..<30 {
             progress(Double(round) / 30)
@@ -402,6 +408,12 @@ enum PrintSolve {
                     }
                 }
             }
+            if fit {
+                for (k, v) in [lens.k1, lens.k2].enumerated() {
+                    jtr[glass + k] += towardsNone * towardsNone * v
+                    jtj[(glass + k) * n + glass + k] += towardsNone * towardsNone
+                }
+            }
             for i in 0..<n { for j in 0..<i { jtj[i * n + j] = jtj[j * n + i] } }
             var better = false
             for _ in 0..<6 {
@@ -422,7 +434,8 @@ enum PrintSolve {
                 if curl { for i in 0..<nodes { s.heights[i] += step[first + i] } }
                 let l = fit ? Distortion(k1: lens.k1 + step[glass], k2: lens.k2 + step[glass + 1]) : lens
                 let straightened = fit ? straight(l) : pinhole
-                let then = cost(tried, s, l, straightened)
+                var then = cost(tried, s, l, straightened)
+                then.0 += held(l)
                 if then.0 < now.0 {
                     let gain = (now.0 - then.0) / max(now.0, 1e-12)
                     (poses, surface, now, damping, better) = (tried, s, then, max(damping / 3, 1e-9), true)

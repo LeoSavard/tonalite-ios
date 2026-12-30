@@ -215,7 +215,8 @@ final class PrintCameraModel {
                 while Date() < until, cam.lens?.moving == true { Thread.sleep(forTimeInterval: 0.02) }
                 var held: Panorama.Held?
                 if holds {
-                    cam.hold(true, focusing: true)
+                    // The white once it stands still: held wrong, every close-up would be.
+                    for note in cam.holdSettled(focusing: true, waiting: 1.5) { PhotoModel.log("print: " + note) }
                     if let h = cam.held {
                         var kept = Panorama.Held(from: "first")
                         (kept.exposureSeconds, kept.iso, kept.whiteBalanceGains) = (h.seconds, h.iso, h.whiteBalanceGains)

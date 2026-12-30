@@ -775,6 +775,16 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         return trace.said(at: now, waited: now - began, kelvin: Self.kelvin(dev, dev.deviceWhiteBalanceGains)).map { [$0] } ?? []
     }
 
+    /// Holds the exposure and the white as `hold(true, focusing:)` does, the white once it stands still (`waiting`
+    /// seconds at most): iOS's own can be far off for some seconds after the camera opens, and would be held so.
+    /// What the white was, for the notes. Waits: call it off the main thread.
+    public func holdSettled(focusing: Bool = false, waiting: Double = 1) -> [String] {
+        guard let dev = devices[.main] else { return [] }
+        let note = heldWhite(dev, waiting: waiting)
+        hold(true, focusing: focusing)
+        return note
+    }
+
     // MARK: Exposure compensation, and Camera Control
 
     /// Told, from the button's queue, that Camera Control moved the compensation or the lens (HardwareButton.swift).

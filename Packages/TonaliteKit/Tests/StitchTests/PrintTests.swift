@@ -268,4 +268,11 @@ private func off(_ frames: [Frame], _ options: PrintMerge.Options = .init()) thr
     print(out.notes.joined(separator: "; "))
     #expect(out.leftOut.isEmpty)
     #expect(out.result.width > 900 && out.result.height > 650)
+    // The stand-in's lens bends nothing, and is found so: the picture is the one made without looking for a lens.
+    let lens = try #require(out.notes.first { $0.hasPrefix("the lens's distortion") })
+    let found = lens.split(whereSeparator: { " ,:".contains($0) }).compactMap { Double($0) }
+    #expect(found.count == 2 && found.allSatisfy { abs($0) < 0.005 })
+    let plain = try PrintCapture.merge(folder, to: folder.appendingPathComponent("plain.dng"), lens: false)
+    print("with the lens looked for \(out.result.width) × \(out.result.height), without \(plain.result.width) × \(plain.result.height)")
+    #expect(abs(out.result.width - plain.result.width) < 12 && abs(out.result.height - plain.result.height) < 12)
 }
