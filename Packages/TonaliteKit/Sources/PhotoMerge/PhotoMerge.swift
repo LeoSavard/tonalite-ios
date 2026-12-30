@@ -59,6 +59,35 @@ public enum PhotoMerge {
                              cutSeams: Bool = true, seamCells: Int = 2_000_000, budget: Int = 120_000_000,
                              progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Merge.Outcome {
         guard sources.count >= 2 else { throw MosaicDNG.Failure.shape("a panorama needs two photos") }
+        let read = try read(sources, ignoreRotation: ignoreRotation, budget: budget, progress: progress)
+        let (frames, first, cameras, orientations) = (read.frames, read.first, read.cameras, read.orientations)
+        var notes = read.notes
+        // The camera's maker and model where every photo came from the one camera; else none named.
+        let one = cameras.allSatisfy { $0.make == cameras[0].make && $0.model == cameras[0].model }
+        // Ignoring each photo's rotation: the result the way most said, the first of them where as many said two.
+        var shown: UInt16 = 1
+        if ignoreRotation {
+            let counts = Dictionary(grouping: orientations, by: { $0 }).mapValues(\.count)
+            shown = orientations.first { counts[$0] == counts.values.max() } ?? 1
+            let turned = orientations.filter { $0 != orientations[0] }.count
+            notes.append("each photo as its sensor read it" + (turned > 0 ? ", \(turned) said to be held otherwise than the first" : ""))
+        }
+        return try Merge.photos(frames, to: url, date: first ?? Date(), projection: projection, notes: notes, make: one ? cameras[0].make : nil,
+                                model: one ? (cameras[0].model ?? "Tonalite merge") : "Tonalite merge", orientation: shown,
+                                smoothTones: smoothTones, cutSeams: cutSeams, seamCells: seamCells, progress: progress)
+    }
+
+    /// The photos read for a merge: each decoded as the editor decodes it, all together to at most `budget` pixels
+    /// (each reduced alike), with its lens from what its file says.
+    struct Read {
+        var frames: [Frame]
+        var notes: [String]
+        var first: Date?
+        var cameras: [(make: String?, model: String?)]
+        var orientations: [UInt16]
+    }
+
+    static func read(_ sources: [Source], ignoreRotation: Bool, budget: Int, progress: @escaping (String, Double) -> Void) throws -> Read {
         // Their sizes, for one reduction that fits them all.
         let sizes = sources.map { size($0.url) }
         let total = sizes.reduce(0.0) { $0 + Double($1.0 * $1.1) }
@@ -115,19 +144,22 @@ public enum PhotoMerge {
         }
         notes.insert("from " + sources.map(\.name).joined(separator: ", ")
                      + (reduce < 1 ? String(format: ", read at %.0f %% of their size", reduce * 100) : ""), at: 0)
-        // The camera's maker and model where every photo came from the one camera; else none named.
-        let one = cameras.allSatisfy { $0.make == cameras[0].make && $0.model == cameras[0].model }
-        // Ignoring each photo's rotation: the result the way most said, the first of them where as many said two.
-        var shown: UInt16 = 1
-        if ignoreRotation {
-            let counts = Dictionary(grouping: orientations, by: { $0 }).mapValues(\.count)
-            shown = orientations.first { counts[$0] == counts.values.max() } ?? 1
-            let turned = orientations.filter { $0 != orientations[0] }.count
-            notes.append("each photo as its sensor read it" + (turned > 0 ? ", \(turned) said to be held otherwise than the first" : ""))
-        }
-        return try Merge.photos(frames, to: url, date: first ?? Date(), projection: projection, notes: notes, make: one ? cameras[0].make : nil,
-                                model: one ? (cameras[0].model ?? "Tonalite merge") : "Tonalite merge", orientation: shown,
-                                smoothTones: smoothTones, cutSeams: cutSeams, seamCells: seamCells, progress: progress)
+        return Read(frames: frames, notes: notes, first: first, cameras: cameras, orientations: orientations)
+    }
+
+    /// A paper print from close-ups of it (docs/PRINT.md; Stitch's `PrintMerge`): `sources`, photos of parts of one
+    /// print taken from close, into a DNG at `url` of the print seen square and flat. `glare`: each photo's own veil
+    /// of light thrown back by the paper taken off. Read as a panorama's photos are, to at most `budget` pixels.
+    public static func paperPrint(_ sources: [Source], to url: URL, glare: Bool = true, budget: Int = 120_000_000,
+                             progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> Merge.Outcome {
+        guard sources.count >= 2 else { throw MosaicDNG.Failure.shape("a print needs two photos") }
+        let read = try read(sources, ignoreRotation: false, budget: budget, progress: progress)
+        let one = read.cameras.allSatisfy { $0.make == read.cameras[0].make && $0.model == read.cameras[0].model }
+        var options = PrintMerge.Options()
+        options.glare = glare
+        return try PrintMerge.merge(read.frames, to: url, date: read.first ?? Date(), options: options, notes: read.notes,
+                                    make: one ? read.cameras[0].make : nil, model: one ? (read.cameras[0].model ?? "Tonalite merge") : "Tonalite merge",
+                                    progress: progress)
     }
 
     /// A photo's orientation as stored (TIFF's, 1–8), 1 when it says none.

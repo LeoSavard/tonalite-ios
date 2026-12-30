@@ -161,6 +161,16 @@ Published methods implemented from their papers (no code copied):
   pair of photos is believed); D. G. Lowe, "Distinctive Image Features from Scale-Invariant Keypoints", IJCV 60(2),
   2004 (a detail's description and the ratio test); J. Shi, C. Tomasi, "Good Features to Track", CVPR 1994 (the
   corners); M. A. Fischler, R. C. Bolles, "Random Sample Consensus", Communications of the ACM 24(6), 1981.
+- A paper print from close-ups of it (Stitch/PrintSolve.swift, Stitch/PrintMerge.swift), written from the papers
+  and the books: R. Hartley, A. Zisserman, "Multiple View Geometry in Computer Vision", 2nd ed., 2004 (a plane seen
+  by two cameras is one 3 × 3 map, and a camera from it); Z. Zhang, "A Flexible New Technique for Camera
+  Calibration", IEEE PAMI 22(11), 2000 (a camera's place from a plane's map); M. A. Fischler, R. C. Bolles, "Random
+  Sample Consensus", Communications of the ACM 24(6), 1981; K. Levenberg, "A Method for the Solution of Certain
+  Non-Linear Problems in Least Squares", Quarterly of Applied Mathematics 2(2), 1944, and D. W. Marquardt, "An
+  Algorithm for Least-Squares Estimation of Nonlinear Parameters", SIAM Journal 11(2), 1963; P. Charbonnier,
+  L. Blanc-Féraud, G. Aubert, M. Barlaud, "Deterministic Edge-Preserving Regularization in Computed Imaging", IEEE
+  TIP 6(2), 1997 (what a match far off counts); B. D. Lucas, T. Kanade, "An Iterative Image Registration Technique
+  with an Application to Stereo Vision", IJCAI 1981 (each photo brought to the others).
 - A merge's frames brought together in brightness and colour (Stitch/Photometric.swift, Stitch/Colours.swift),
   written from the papers: M. Brown, D. G. Lowe, "Automatic Panoramic Image Stitching using Invariant Features",
   IJCV 74(1), 2007 (§6: a gain an image, fitted over every overlap, no image the reference); P. W. Holland,

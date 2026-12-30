@@ -2,8 +2,9 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Photos taken before, merged (docs/PANORAMA.md, "From photos taken before", "HDR merge and focus stacks"): photos
 // chosen in Photos or in Files, any camera's, merged into one linear DNG (PhotoMerge) in a folder of its own under
-// Shots, then opened in the editor. Three kinds: a panorama (photos turned about one place, placed by what they show),
-// HDR (one view at several exposures) and a focus stack (one view focused at several distances). The web editor has no
+// Shots, then opened in the editor. Four kinds: a panorama (photos turned about one place, placed by what they show),
+// HDR (one view at several exposures), a focus stack (one view focused at several distances) and a paper print from
+// close-ups of it (docs/PRINT.md). The web editor has no
 // merge yet (the server's are developer tools, tonality-editor `crates/merge`): this is the phone's, as its camera is.
 
 import Library
@@ -16,7 +17,7 @@ import UniformTypeIdentifiers
 
 /// What the photos make.
 enum MergeKind: String, CaseIterable, Identifiable {
-    case panorama, hdr, focusStack
+    case panorama, hdr, focusStack, print
     var id: Self { self }
 
     var title: String {
@@ -24,6 +25,7 @@ enum MergeKind: String, CaseIterable, Identifiable {
         case .panorama: "Panorama"
         case .hdr: "HDR"
         case .focusStack: "Focus stack"
+        case .print: "Print"
         }
     }
 
@@ -36,6 +38,8 @@ enum MergeKind: String, CaseIterable, Identifiable {
             "Choose photos of one view at different exposures."
         case .focusStack:
             "Choose photos of one view, focused at different distances."
+        case .print:
+            "Choose close-ups of one paper print that overlap."
         }
     }
 
@@ -44,6 +48,7 @@ enum MergeKind: String, CaseIterable, Identifiable {
         switch self {
         case .panorama: "They are placed by what they show and their light is matched, in the order they were taken where every photo says when, otherwise as chosen. The merge is one DNG in Shots, and opens here to edit."
         case .hdr: "On a tripod or held steady. The others are lined up to the photo of the middle exposure; each place comes from the photos that measured it best, and what moved from fewer. The merge is one DNG in Shots that keeps the light of all, and opens here to edit."
+        case .print: "Photos of parts of a print, taken from close, each overlapping the next by a third or more; one of the whole print may be among them. Where the camera stood for each and how the print curls are found from what the photos share; each place comes from the photos that agree on it, so the paper's sparkle in one photo is left out. The merge is one DNG in Shots of the print seen square and flat, and opens here to edit."
         case .focusStack: "The others are lined up to the middle one, in the order they were taken where every photo says when, otherwise as chosen; each place comes from the photo sharpest there. The merge is one DNG in Shots, cropped to what every photo saw, and opens here to edit."
         }
     }
@@ -54,6 +59,7 @@ enum MergeKind: String, CaseIterable, Identifiable {
         case .panorama: "merge"
         case .hdr: "hdr"
         case .focusStack: "stack"
+        case .print: "print"
         }
     }
 }
@@ -75,6 +81,8 @@ final class MergePhotosModel {
     var smoothTones = true
     /// Each place from one photo, the seams cut where the photos agree (Stitch's Seams): no ghosts of what moved.
     var cutSeams = true
+    /// A print's photos: each one's own veil of light thrown back by the paper taken off (PrintMerge.Options.glare).
+    var removeGlare = true
     /// What a panorama is drawn on; nil, what its view takes by itself.
     var projection: Projection?
     /// Where the chosen photos are copied while they are merged: gone when the sheet closes.
@@ -153,6 +161,7 @@ final class MergePhotosModel {
         let sources = sources
         let url = folder.appendingPathComponent(Shot.mergedName(of: sources.map(\.name)))
         let (projection, ignoreRotation, smoothTones, cutSeams) = (self.projection, self.ignoreRotation, self.smoothTones, self.cutSeams)
+        let removeGlare = removeGlare
         let progress = Self.progress(self)
         Task {
             do {
@@ -164,6 +173,7 @@ final class MergePhotosModel {
                                              cutSeams: cutSeams, progress: progress)
                     case .hdr: try PhotoMerge.hdr(sources, to: url, progress: progress)
                     case .focusStack: try PhotoMerge.focusStack(sources, to: url, progress: progress)
+                    case .print: try PhotoMerge.paperPrint(sources, to: url, glare: removeGlare, progress: progress)
                     }
                 }.value
                 Takes.shared.say("\(kind.title) of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
@@ -241,6 +251,12 @@ struct MergePhotosView: View {
                     }
                 }
                 if model.kind == .panorama { panoramaOptions }
+                if model.kind == .print {
+                    Section {
+                        option("Remove glare", "Takes off the light the paper threw back in each photo.", $model.removeGlare, id: "merge.removeGlare")
+                    }
+                    .disabled(model.merging != nil)
+                }
                 Section {
                     if let what = model.merging {
                         VStack(alignment: .leading, spacing: 6) {
