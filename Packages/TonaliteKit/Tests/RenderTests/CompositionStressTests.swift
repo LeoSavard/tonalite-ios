@@ -672,6 +672,17 @@ private func composes(_ project: Project, frames: Int = 4, export: Bool = true, 
         try await composes(q, frames: 5, "pictures and titles on all thirty-three lanes at once")
     }
 
+    /// The movie ends with its last frame, whatever its sound came to (`StorylineComposition.lastFrameEnds`).
+    @Test func aMovieEndsWithItsLastFrame() {
+        func ends(_ seconds: Double, _ fps: Int32 = 30, over den: Int64 = 1) -> Double {
+            StorylineComposition.lastFrameEnds(CMTime(seconds: seconds, preferredTimescale: 600), frame: CMTime(value: den, timescale: fps)).seconds
+        }
+        #expect(abs(ends(16.385) - 16.4) < 1e-9 && ends(12) == 12 && abs(ends(0.005) - 1.0 / 30) < 1e-9)
+        // A tick past the last frame's end is no frame more.
+        #expect(ends(12 + 0.0001) == 12)
+        #expect(abs(ends(10.01, 24000, over: 1001) - 10.01) < 1e-6)
+    }
+
     @Test func fourTimesThenAQuarter() async throws {
         let lib = try await StressLibrary.shared.value
         var p = timeline()
