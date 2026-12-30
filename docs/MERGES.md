@@ -419,16 +419,28 @@ half (a band that coarse holds nothing finer).
   30 times over it (a lamp).
 - **Colour follows the light**: a colour's band is first explained by the light's cleaned band around the place
   (a slope over six sensels at least), and only the rest is judged.
-- **Grain**: a share of what was taken off the light's two finest bands is given back, held within 1.5 spreads.
-  That is the **grain**. What the noise reduction takes under 12 sensels is grain, not picture: two bursts of one
-  scene share none of it (0.00 ± 0.02).
+- **In the dark the bar is higher** ("The pits" below): where the light is under 50 times its fine noise, a band's
+  power must pass k V times as much as the light is under, up to twice, in the light's four finest bands and in
+  colour's all. Over the bar a value keeps the gain it had.
+- **Grain**: a share of what was taken off the light's finest band is given back, held within 1.5 spreads. That
+  is the **grain**; 1 is all of it, the merge's own finest noise as it is. (Until 2026-12-30 a share of the two
+  finest bands: the second's is 4 to 8 sensels wide and, given back in full, reads as worms.) What the noise
+  reduction takes under 12 sensels is grain, not picture: two bursts of one scene share none of it (0.00 ± 0.02).
 - **Where fewer frames were summed** (what moved, the border) more noise is left: there each band's noise is
   between the merge's and one frame's (measured the same way on the reference's middle), by the sum of the weights.
 
-Smoothing and grain are `LowLight.Settings`; `standard` is little smoothing (1.25, grain 0.5), the one place that
-says so. Medium is 1.5 and 0.25. The owner, 2026-12-30, of the first pictures (little then 1, colour at 2 k):
-little; and a round against their long exposures, which moved it to 1.25 and colour to 3 k ("Against the owner's
-long exposures" below).
+Smoothing and grain are `LowLight.Settings`; `standard` is little smoothing (1.25, grain 1; grain 0.5 of two
+bands until "The pits"), the one place that says so. Medium was 1.5, with a grain of 0.25 of two bands. The owner,
+2026-12-30, of the first pictures (little then 1, colour at 2 k): little; and a round against their long
+exposures, which moved it to 1.25 and colour to 3 k ("Against the owner's long exposures" below).
+
+**Nothing a folder holds stops the merge** (2026-12-30). A file that is not a photo, one cut short, or a frame
+of another size is left out and the notes say so; a motion file that is empty, of one row, with gaps or of another
+time gives no shake, and the merge chooses by the pictures. Frames of zeros, of one value, or the same frame
+several times are merged as they are. Only a folder with no frame of the phone's at all is an error. (The same
+frame given twice used to end the process: its distance from the reference is 0 in a noise of 0, 0 / 0 went
+through the mean, and the grain's store trapped on it. The distances now have a floor, and a mean that is not a
+number is the reference's value.)
 
 **The file** is the linear DNG the other merges write: Rec. 2020, upright, the size its frames open at, as bright as
 its reference. Its notes: each frame's distance and the share of its weight it gave, how many frames a sensel had in
@@ -510,6 +522,39 @@ Eight frames by the telephoto, what is left over the long exposure's noise (a lo
   than before (the first centile at 0.29 to 0.34 of the middle value, 0.20 to 0.26 before, the long exposure
   0.16): the three sensels' true black is under the stated one. How much grain to give back is the owner's to see.
 
+**The pits** (2026-12-30, after the round above). Opened two stops brighter, the picture at smoothing 1.25 was
+strewn with small dark pits and their bright twins, 8 to 32 sensels wide, which a long exposure has none of. They
+are the light's bands 1 to 3 kept where their power around passes k V by chance: the estimate is of a few dozen
+values, and the phone's noise has heavy tails in clumps. The grain was not the cause (with none given back from the
+second band, as many). A count on one of the owner's bursts at +2 EV, one place of 480 sensels: the share of the
+picture darker than its surround by an eighth (a blur of 1.5 against one of 6), and the fine grain over the light.
+
+| | Pits | Fine grain |
+|---|---|---|
+| Before (1.25, grain 0.5 of two bands) | 1.83 % | 0.042 |
+| Smoothing 2 everywhere | 1.53 % | |
+| The bar up to twice in the dark, values over it at their old gain: the standard, grain 1 | 0.73 % | 0.036 |
+| The same, grain 1.5 and 2 | 0.81 and 0.98 % | 0.050 and 0.066 |
+| The whole gain at up to twice the smoothing in the dark | 0.43 % | 0.033 |
+| A long exposure of the same place (its own grain, in streaks, counts) | 4.80 % | 0.099 |
+
+- **Only the bar is raised.** A value kept by chance is one just over the bar: raising the bar takes most of them,
+  and an edge well over it is as it was. With the whole gain at twice the smoothing fewer pits are left, but one
+  frame alone of the tests' scene is cleaned by 6 % in place of 31 (26 with the bar), and the bursts made from the
+  long exposures come out 0.9 dB further from the scene.
+- **Against the long exposures** (the bursts of the round above, eight frames of 1/4 s by the telephoto, before
+  and now): 28.5 and 29.5 dB, following the scene at 8 to 16 sensels at 0.64 and 0.76 of its swing, on the one
+  tuned on; 26.6 and 27.6 dB, 0.68 and 0.79, on one held out; at 1/15 s, held out, 19.0 and 19.65. What is left
+  over the long exposure's noise in the second and third bands: 1.20 and 1.24 before, 0.91 and 0.95 now. On the main lens's
+  brighter scene 35.8 and 35.6 dB, and 34.45 and 34.3 held out: a tenth to a sixth of a dB lost there.
+- **The light's two coarsest cleaned bands are left alone**: a higher bar there took more of the scene than of the
+  noise (2.10 and 2.38 over the long exposure's became 2.54 and 2.91).
+- **What is left**: a few specks along the rim of a bright thing, where the surround's power lifts them over the
+  bar. The grain is fine and even but a third of the long exposure's; at 2 it is two thirds and still no worms.
+  How much is the owner's to see.
+- **Not tried**: a steadier estimate of the power (a wider window, which blurs where an edge ends) and keeping a
+  band only where the next coarser one agrees.
+
 **The hand's shake** (`Shake`, 2026-12-30). Where a burst's folder holds `motion.csv`, each frame's shake is the
 spread of its picture's path while it was exposed (root mean square, sensels): the phone's rotation rate about its
 x and y summed over the frame, times the lens's focal length in sensels (the frame's `intrinsics`), times what the
@@ -564,10 +609,11 @@ the same way; little as it was then, smoothing 1 and colour at 2 k, and medium):
 On the owner's five bursts each frame gave 94.7 to 97.8 % of its weight; 0.8 to 2.6 % of its samples were dropped,
 nearly all at the border; a sensel had 7.65 to 7.80 frames of 8 in the mean.
 
-**Its tests** (`LowLightTests`, fourteen): made-up frames of 384 × 288 whose noise is shared from a frame to the
+**Its tests** (`LowLightTests`, seventeen): made-up frames of 384 × 288 whose noise is shared from a frame to the
 next: a still scene, three movers, lights over white, a frame of something else, one frame alone, a frame of another
 exposure, the file; black by sensel, a frame's shake from a motion file, the steadiest frame as the reference and
-the shaken ones left out, a loop held to a few threads.
+the shaken ones left out, a loop held to a few threads; the same frame twice, frames of zeros and of one value,
+files cut short and motion files that say nothing.
 
 **Not done.** The transforms and the blurs are plain Swift on the processor, eight values at a time. The bands'
 blurs are the same B3 passes `Render`'s à trous kernels make on the GPU: the noise reduction could go there, for
@@ -741,7 +787,7 @@ Not measured on the phone.
 
 ## Tests
 
-`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (36 tests, plain Swift, and the ten of "Low light") and, on a Mac, the seven of
+`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (36 tests, plain Swift, and the seventeen of "Low light") and, on a Mac, the seven of
 `RenderTests/MergesTests.swift`.
 
 On Linux (the CI's `swift:6.3-noble`, Swift 6.3.3, 2026-12-17): the merges' tests pass with Still's and Stitch's,

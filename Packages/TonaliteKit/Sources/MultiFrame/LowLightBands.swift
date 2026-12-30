@@ -196,6 +196,16 @@ enum LowLightBands {
     /// them, docs/MERGES.md) 3 leaves a fifth to a third less colour noise at 8 to 60 sensels than 2 did, on the
     /// telephoto; on a bright scene by the main lens it costs 5 % in red.
     static let colourSmoothing: Float = 3
+    /// Where the light is under this many times its fine noise, a band's power must pass a higher bar to be kept: as
+    /// many times higher as the light is under, up to `darkMost` times. At the bar a bright picture takes, a dark one
+    /// keeps the bands' values wherever their power around passes the noise's by chance, which the phone's noise,
+    /// heavy-tailed and in clumps, does often: seen brighter, pits. Over the bar a value keeps the gain it had, so
+    /// an edge in the dark is not smoothed more (docs/MERGES.md, "The pits").
+    static let darkAt: Float = 50
+    static let darkMost: Float = 2
+    /// In the light, the bands it holds for: the pits are 8 to 32 sensels wide, and coarser bands held to a higher
+    /// bar lose more of the scene than of the noise.
+    static let darkLevels = 3
     static let lamp: Float = 30
     static let loneLevels = 3
     /// The grain given back is held within this many times the noise's spread: grain, not specks.
@@ -204,16 +214,17 @@ enum LowLightBands {
     static let centre: Float = 1 / (2 * Float.pi * 1.5 * 1.5)
 
     /// Wiener's gain on a band in place: each value times S / (S + k V), S the band's power around it less k V.
-    /// `v`: the band's noise where all frames were summed. `lone`: the light's rule for spots. `within`: a value far
-    /// out by itself counts for this share of its square. `taken`: what was taken off, kept for the grain.
-    static func shrink(_ d: inout [Float], _ w: Int, _ h: Int, level j: Int, full: Bool, v: Float, ratio: Float, fewer: Fewer, k: Float, window: Float,
+    /// `v`: the band's noise where all frames were summed. `more`: how many times higher the bar is at a place, less
+    /// one. `lone`: the light's rule for spots. `within`: a value far out by itself counts for this share of its
+    /// square. `taken`: what was taken off, kept for the grain.
+    static func shrink(_ d: inout [Float], _ w: Int, _ h: Int, level j: Int, full: Bool, v: Float, ratio: Float, fewer: Fewer, k: Float, more: Fewer = Fewer(), window: Float,
                        lone: Bool, within: Float, taken: UnsafeMutableBufferPointer<Int16>? = nil) {
         var d2 = d.withUnsafeBufferPointer { d in Planes.made(w * h) { d[$0] * d[$0] } }
         let g = grid(j, window: window)
         // The ring around: a window three times as wide, on blocks twice as coarse.
         let rs = 2 * g.s, ring = lone && j <= loneLevels ? Around(&d2, w, h, by: rs, sigma: 3 * g.sigma * Float(g.s) / Float(rs)) : nil
         let p = Around(&d2, w, h, by: g.s, sigma: g.sigma)
-        d.withUnsafeMutableBufferPointer { d in p.v.withUnsafeBufferPointer { pv in fewer.u.withUnsafeBufferPointer { u in
+        d.withUnsafeMutableBufferPointer { d in p.v.withUnsafeBufferPointer { pv in fewer.u.withUnsafeBufferPointer { u in more.u.withUnsafeBufferPointer { mu in
             let rv = ring?.v ?? []
             rv.withUnsafeBufferPointer { rv in
                 Parallel.each(h) { y in
@@ -227,16 +238,18 @@ enum LowLightBands {
                             power = min(power, max((9 * wide - power) / 8, 0) + 0.2 * noise)
                         }
                         if within > 0 { power = max(power, within * own) }
-                        let signal = max(power - k * noise, 0), gain = signal / (signal + k * noise + 1e-20)
+                        // Under the bar nothing is kept; over it, the gain is the one the plain bar gives.
+                        let bar = k * (1 + more.at(x, y, full: full, mu))
+                        let signal = max(power - bar * noise, 0), gain = signal > 0 ? (signal + (bar - k) * noise) / (signal + bar * noise + 1e-20) : 0
                         if let taken {
                             let most = grainWithin * noise.squareRoot(), t = min(max(d[i] * (1 - gain), -most), most)
-                            taken[i] = Int16(min(max(Float(taken[i]) + (t * grainUnit).rounded(), -32767), 32767))
+                            if t.isFinite { taken[i] = Int16(min(max(Float(taken[i]) + (t * grainUnit).rounded(), -32767), 32767)) }
                         }
                         d[i] *= gain
                     }
                 }
             }
-        } } }
+        } } } }
     }
 
     /// What the grain is kept in: 1/1024 of a level.
@@ -258,7 +271,7 @@ enum LowLightBands {
 
     /// The noise reduction, on red, green and blue planes `w` × `h` in place (levels above black; values under it
     /// kept). `smoothing`: how many times a band's noise its power must pass to count (colour: `colourSmoothing` times that).
-    /// `grain`: the share of what was taken off the light's two finest bands that is given back. `frames`: how many
+    /// `grain`: the share of what was taken off the light's finest band that is given back. `frames`: how many
     /// frames each 2 × 2 had, of `count`; `one`: the reference alone, the middle of it (`core`), to measure one frame's
     /// noise. Both are taken (they come back empty), and both are empty for one frame alone.
     static func reduce(_ rgb: inout [[Float]], _ w: Int, _ h: Int, smoothing k: Float, grain: Float, frames: inout [Float], count: Int = 1, one: inout [[Float]]) -> Report {
@@ -292,6 +305,15 @@ enum LowLightBands {
             } } }
         }
         apart(&rgb, w * h)
+        // Where the light is small against its noise, a higher bar (`darkAt`).
+        let (mw, mh) = (w / 2, h / 2), spread = (1 / total).squareRoot()
+        var dim = rgb[1].withUnsafeBufferPointer { p in
+            Planes.made(mw * mh) { let (x, y) = (2 * ($0 % mw), 2 * ($0 / mw)); return 0.25 * (p[y * w + x] + p[y * w + x + 1] + p[(y + 1) * w + x] + p[(y + 1) * w + x + 1]) }
+        }
+        dim = Planes.blurred(dim, mw, mh, sigma: 4)
+        for i in dim.indices { dim[i] = min(max(darkAt * spread / max(dim[i], spread), 1), darkMost) - 1 }
+        let more = Fewer(u: dim, w: mw, h: mh)
+        dim = []
         // One frame's noise over the merge's, band by band, on the middle of the picture: where fewer frames were
         // summed, the noise left is between the two.
         var ratios = [[Float]](repeating: [Float](repeating: 1, count: levels), count: 3), fewer = Fewer()
@@ -324,7 +346,7 @@ enum LowLightBands {
             lightNoise.append(v)
             guard j < lightLevels else { return }
             taken.withUnsafeMutableBufferPointer { t in
-                shrink(&b, bw, bh, level: j, full: full, v: v, ratio: ratios[0][j], fewer: fewer, k: k, window: 1.5, lone: true, within: 0, taken: full ? t : nil)
+                shrink(&b, bw, bh, level: j, full: full, v: v, ratio: ratios[0][j], fewer: fewer, k: k, more: j <= darkLevels ? more : Fewer(), window: 1.5, lone: true, within: 0, taken: j == 0 ? t : nil)
             }
         }
         func colourBand(_ b: inout [Float], _ bw: Int, _ bh: Int, _ j: Int, _ c: Int, on yd: [Float]) {
@@ -339,14 +361,14 @@ enum LowLightBands {
             var own = yd.withUnsafeBufferPointer { yd in Planes.blocks(bw, bh, by: g.s) { yd[$0] * yd[$0] } }
             Planes.filter(&both.v, both.w, both.h, kernel: Planes.gaussian(g.sigma), reflect: false)
             Planes.filter(&own.v, own.w, own.h, kernel: Planes.gaussian(g.sigma), reflect: false)
-            let floor = 0.25 * lightNoise[j], slope = both.v.withUnsafeBufferPointer { a in own.v.withUnsafeBufferPointer { b in Planes.made(a.count) { a[$0] / (b[$0] + floor) } } }
+            let floor = 0.25 * lightNoise[j], slope = both.v.withUnsafeBufferPointer { a in own.v.withUnsafeBufferPointer { b in Planes.made(a.count) { a[$0] / (b[$0] + floor + 1e-20) } } }
             func with(_ sign: Float) {
                 b.withUnsafeMutableBufferPointer { d in yd.withUnsafeBufferPointer { yd in slope.withUnsafeBufferPointer { slope in
                     Parallel.each(bh) { y in for x in 0..<bw { let i = y * bw + x; d[i] += sign * Planes.between(slope, both.w, both.h, x, y, by: g.s) * yd[i] } }
                 } } }
             }
             with(-1)
-            shrink(&b, bw, bh, level: j, full: full, v: v, ratio: ratio, fewer: fewer, k: colourSmoothing * k, window: 1, lone: false, within: 0.5)
+            shrink(&b, bw, bh, level: j, full: full, v: v, ratio: ratio, fewer: fewer, k: colourSmoothing * k, more: more, window: 1, lone: false, within: 0.5)
             with(1)
         }
         func add(_ b: [Float], to o: inout [Float]) {

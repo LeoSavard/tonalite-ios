@@ -198,7 +198,11 @@ private func off(_ rgb: [[Float]], _ truth: [[Float]], _ part: (x: Int, y: Int, 
     let plain = LowLightBands.demosaic(f.sensels.map { Float($0) - black }, w, h, colours: pattern.map(Int.init))
     #expect(merged.reference == 0 && merged.used == [true] && merged.gave == [1])
     #expect(merged.notes[0].hasPrefix("Low light merge of 1 photo of one exposure"))
-    #expect(off(merged.rgb, b.truths[0]) < 0.7 * off(plain, b.truths[0]))
+    // A fifth nearer the scene than the frame was, with the finest band's noise given back as grain and without
+    // (three tenths, until a dark place's bar was raised: one frame of this scene is dark all over).
+    let smooth = try LowLight.merge(b.frames([0]), settings: LowLight.Settings(smoothing: 1.25, grain: 0))
+    #expect(off(merged.rgb, b.truths[0]) < 0.8 * off(plain, b.truths[0]))
+    #expect(off(smooth.rgb, b.truths[0]) < 0.8 * off(plain, b.truths[0]))
 }
 
 /// A frame of another exposure is left out and said so.
@@ -304,4 +308,95 @@ private func off(_ rgb: [[Float]], _ truth: [[Float]], _ part: (x: Int, y: Int, 
     var done = [Int](repeating: 0, count: 37)
     done.withUnsafeMutableBufferPointer { d in Parallel.each(37, atMost: 3) { d[$0] += 1 } }
     #expect(done.allSatisfy { $0 == 1 })
+}
+
+/// Nothing a burst holds stops the merge: the same frame twice, frames of nothing, of one value, one cut short or
+/// that cannot be read, another size. Each ends in a picture or an error thrown, and what was wrong is left out
+/// and said.
+@Test func nothingABurstHoldsStopsTheMerge() throws {
+    let b = burst(3)
+    func frame(_ name: String, _ d: MosaicDNG) -> LowLight.Frame { LowLight.Frame(name: name, light: 8) { d } }
+    func finite(_ p: LowLight.Picture) -> Bool { p.rgb.allSatisfy { $0.allSatisfy { $0.isFinite } } }
+    let good = b.frames[0]
+    var (zeros, flat, short, small) = (good, good, good, good)
+    zeros.sensels = [UInt16](repeating: 0, count: good.sensels.count)
+    flat.sensels = [UInt16](repeating: 40, count: good.sensels.count)
+    short.sensels = Array(good.sensels.prefix(good.sensels.count / 3))
+    (small.width, small.height, small.sensels) = (w / 2, h / 2, Array(good.sensels.prefix(w * h / 4)))
+    // The same frame twice, and three times.
+    #expect(finite(try LowLight.merge([frame("a", good), frame("b", good)])))
+    #expect(finite(try LowLight.merge([frame("a", good), frame("b", good), frame("c", good), frame("d", b.frames[1])])))
+    // Frames of nothing and of one value, alone and among others, first and last.
+    for odd in [zeros, flat] {
+        #expect(finite(try LowLight.merge([frame("a", odd)])))
+        #expect(finite(try LowLight.merge([frame("a", odd), frame("b", odd), frame("c", odd)])))
+        #expect(finite(try LowLight.merge([frame("a", odd), frame("b", good), frame("c", b.frames[1]), frame("d", b.frames[2])])))
+        #expect(finite(try LowLight.merge([frame("a", good), frame("b", b.frames[1]), frame("c", odd), frame("d", b.frames[2])])))
+    }
+    // A frame cut short, one of another size, one that cannot be read: left out and said, the rest merged.
+    struct Unreadable: Error {}
+    let broken = LowLight.Frame(name: "broken", light: 8) { throw Unreadable() }
+    for (name, odd) in [("short", frame("short", short)), ("small", frame("small", small)), ("broken", broken)] {
+        let merged = try LowLight.merge([frame("a", good), frame("b", b.frames[1]), odd, frame("d", b.frames[2])])
+        #expect(finite(merged) && merged.gave[2] == 0 && merged.gave[1] > 0.9 && merged.notes.contains { $0.hasPrefix(name) && $0.contains("left out") })
+        // First of the burst: the others are merged without it.
+        let first = try LowLight.merge([odd, frame("b", b.frames[1]), frame("c", good), frame("d", b.frames[2])])
+        #expect(finite(first) && first.reference != 0 && first.gave[0] == 0)
+        // Alone: an error, not a stop (the small one is a frame, and is cleaned).
+        if name == "small" { #expect(finite(try LowLight.merge([odd]))) } else { #expect(throws: (any Error).self) { try LowLight.merge([odd]) } }
+    }
+    #expect(throws: (any Error).self) { try LowLight.merge([]) }
+}
+
+/// A motion file that is empty, of one row, with gaps, with words for numbers, or that does not cover the frames
+/// gives no shake, and the merge goes by the pictures.
+@Test func aMotionFileThatSaysNothingGivesNoShake() {
+    let head = "t,rot_x,rot_y\n"
+    #expect(Shake.samples("").isEmpty && Shake.samples(head).isEmpty && Shake.samples("# only notes\n").isEmpty)
+    #expect(Shake.blur([], from: 1, to: 2, focal: 3000) == nil)
+    let one = Shake.samples(head + "1.0,0.01,0.01\n")
+    #expect(one.count == 1 && Shake.blur(one, from: 0.9, to: 1.1, focal: 3000) == nil && Shake.blur(one, from: 1, to: 1, focal: 3000) == nil)
+    // Words, missing cells, times that go back, and numbers that are not: those rows are passed over.
+    let odd = Shake.samples(head + "1.0,0.01,0.01\nabc,1,2\n1.01\n0.5,9,9\n1.02,nan,0\ninf,0,0\n1.03,0.01,0.01\n")
+    #expect(odd.map(\.t) == [1.0, 1.03])
+    // A gap inside the frame, and samples that end before it does.
+    var gap = head
+    for k in 0..<100 where !(40..<60).contains(k) { gap += "\(1 + Double(k) * 0.01),0.01,0.01\n" }
+    let samples = Shake.samples(gap)
+    #expect(Shake.blur(samples, from: 1.1, to: 1.3, focal: 3000) != nil && Shake.blur(samples, from: 1.3, to: 1.7, focal: 3000) == nil)
+    #expect(Shake.blur(samples, from: 1.9, to: 2.5, focal: 3000) == nil && Shake.blur(samples, from: 0.5, to: 1.2, focal: 3000) == nil)
+    #expect(Shake.blur(samples, from: 1.1, to: 1.3, focal: .nan) == nil && Shake.blur(samples, from: .nan, to: 1.3, focal: 3000) == nil)
+    #expect(Shake.kept([]) == nil && Shake.kept([.nan, 1])?.kept.count == 2 && Shake.enough([], wanted: 1, limit: 0))
+}
+
+/// A burst's folder with a file cut short, a file that is no photo, and a motion file that says nothing is still
+/// merged from what is sound; a folder of one frame is cleaned.
+@Test func aFolderWithBrokenFilesIsStillMerged() throws {
+    func folder(_ name: String, _ count: Int) throws -> (URL, [String]) {
+        let dir = try scratch(name), b = burst(count)
+        var writer = try ShotWriter.Series(.burst, into: dir, date: Date(), orientation: 1, depthToCome: false)
+        for (k, f) in b.frames.enumerated() {
+            var camera = Shot.Camera(name: "front", file: "", width: w, height: h, time: Double(k) / 4)
+            (camera.exposureSeconds, camera.iso, camera.intrinsics) = (0.25, 800, [3000, 0, 0, 0, 3000, 0, 0, 0, 1])
+            try writer.add(ShotWriter.Frame(camera: camera, packed: Data(Btp2.pack(f.sensels, width: w, height: h)), bytesPerRow: w * 3 / 2, pattern: pattern,
+                                            black: black, white: 4095, cameraToXYZ: LinearDNGWriter.rec2020ToXYZ, gain: 1))
+        }
+        _ = try writer.finish(depth: nil)
+        return (dir, try Shot.read(dir).frames?.map(\.file) ?? [])
+    }
+    let (dir, files) = try folder("low-light-broken", 4)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let short = dir.appendingPathComponent(files[1]), whole = try Data(contentsOf: short)
+    try whole.prefix(whole.count / 3).write(to: short)
+    try Data("not a photo".utf8).write(to: dir.appendingPathComponent(files[3]))
+    for motion in ["", "t,rot_x,rot_y\n", "t,rot_x,rot_y\n0.1,0,0\n", "\u{0}\u{1}words, and, more\n1,2\n"] {
+        try Data(motion.utf8).write(to: dir.appendingPathComponent(Shake.fileName))
+        let merged = try LowLight.series(dir, to: dir.appendingPathComponent("merged.dng"))
+        #expect(merged.gave[1] == 0 && merged.gave[3] == 0 && merged.gave[0] > 0.9 && merged.gave[2] > 0.9)
+        #expect(merged.notes.filter { $0.contains("left out") }.count == 2)
+    }
+    let (single, _) = try folder("low-light-one", 1)
+    defer { try? FileManager.default.removeItem(at: single) }
+    try Data().write(to: single.appendingPathComponent(Shake.fileName))
+    #expect(try LowLight.series(single, to: single.appendingPathComponent("merged.dng")).gave == [1])
 }

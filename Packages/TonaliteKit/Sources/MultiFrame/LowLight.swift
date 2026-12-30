@@ -13,7 +13,7 @@ public enum LowLight {
     public struct Settings: Sendable, Equatable {
         /// How many times a band's noise its power must pass to count as the picture's.
         public var smoothing: Float
-        /// The share of the fine noise taken off the light that is given back.
+        /// The share of the noise taken off the light's finest band that is given back.
         public var grain: Float
 
         /// What each sensel of a 2 × 2 reads with no light, over the black its file states: taken off the merge.
@@ -23,9 +23,10 @@ public enum LowLight {
         public init(smoothing: Float, grain: Float) { (self.smoothing, self.grain) = (smoothing, grain) }
 
         /// Little smoothing, fine grain: what a merge is given unless told otherwise. Smoothing was 1 until the
-        /// bursts made from the owner's long exposures (docs/MERGES.md, "Low light"): 1.25 is nearer the scene on
-        /// the dark ones and follows it better, and its grain is nearer the long exposures' own.
-        public static let standard = Settings(smoothing: 1.25, grain: 0.5)
+        /// bursts made from the owner's long exposures (docs/MERGES.md, "Low light"); in a dark place the bar
+        /// is up to twice as high (`LowLightBands.darkAt`). The grain is the finest band's alone and all of it: the
+        /// merge's own finest noise as it is, which is nearer the long exposures' than a share of two bands was.
+        public static let standard = Settings(smoothing: 1.25, grain: 1)
     }
 
     /// What a camera's sensels read with the lens covered, over the stated black of 16 (`Settings.dark`): measured on
@@ -102,22 +103,43 @@ public enum LowLight {
         // The steadiest by the gyroscope where every frame has it, and the frames much more shaken than it left out;
         // else the sharpest picture of the first few.
         var shaken = [Bool](repeating: false, count: frames.count)
-        let of = frames.indices.filter { used[$0] }, shakes = of.compactMap { frames[$0].shake }
-        if shakes.count == of.count, of.count > 1, let steady = Shake.kept(shakes) {
+        let of = frames.indices.filter { used[$0] }, shakes = of.compactMap { frames[$0].shake.flatMap { $0.isFinite ? $0 : nil } }
+        // A frame that cannot be read, or is not a whole frame of the phone's, is left out and said: nothing a
+        // burst holds stops its merge while one frame is sound.
+        var unsound = [Bool](repeating: false, count: frames.count)
+        func sound(_ i: Int) -> MosaicDNG? {
+            guard !unsound[i], let d = try? frames[i].read(), d.pattern.count == 4, d.width >= 64, d.height >= 64, d.sensels.count >= d.width * d.height else {
+                unsound[i] = true
+                return nil
+            }
+            return d
+        }
+        var steadiest = shakes.count == of.count && of.count > 1
+        if steadiest, let steady = Shake.kept(shakes) {
             reference = of[steady.reference]
             for (k, i) in of.enumerated() where !steady.kept[k] { shaken[i] = true }
         } else if among.count > 1 {
             for i in among {
-                let s = MosaicMerge.sharpness(try frames[i].read())
+                guard let d = sound(i) else { continue }
+                let s = MosaicMerge.sharpness(d)
                 if s > sharpest { (reference, sharpest) = (i, s) }
             }
         }
-        let steadiest = shakes.count == of.count && of.count > 1
-        var like = try frames[reference].read()
-        guard like.pattern.count == 4, like.width >= 64, like.height >= 64 else { throw MosaicDNG.Failure.shape("\(frames[reference].name) is not a frame of the phone's") }
+        var chosen = sound(reference)
+        if chosen == nil {
+            // The first sound one, then: shaken or not.
+            steadiest = false
+            for i in of where chosen == nil {
+                chosen = sound(i)
+                if chosen != nil { (reference, shaken[i]) = (i, false) }
+            }
+        }
+        guard var like = chosen else { throw MosaicDNG.Failure.shape("none of the frames is a frame of the phone's") }
+        chosen = nil
         var merge = MosaicMerge(reference: like)
         like.sensels = []
-        let count = frames.indices.filter { used[$0] && !shaken[$0] }.count
+        for i in frames.indices where used[i] && unsound[i] { notes.append(frames[i].name + ": not a whole frame of the phone's, left out") }
+        let count = frames.indices.filter { used[$0] && !shaken[$0] && !unsound[$0] }.count
         notes.append("Low light merge of \(count) photo\(count == 1 ? "" : "s") of one exposure, the reference \(frames[reference].name)"
             + (steadiest ? String(format: " (the steadiest: %.1f px of shake while it was exposed)", frames[reference].shake ?? 0)
                 : among.count > 1 ? " (the sharpest of the first \(among.count))" : ""))
@@ -133,9 +155,14 @@ public enum LowLight {
                 continue
             }
             progress("Merging", Double(done) / Double(count))
-            let d = try frames[i].read()
+            if unsound[i] { continue }
+            guard let d = sound(i) else {
+                notes.append(frames[i].name + ": not a whole frame of the phone's, left out")
+                continue
+            }
             guard d.width == like.width, d.height == like.height, d.pattern == like.pattern, d.black == like.black, d.white == like.white else {
-                throw MosaicDNG.Failure.shape("\(frames[i].name) is not a frame like the first")
+                notes.append(frames[i].name + ": not a frame like the reference, left out")
+                continue
             }
             let added = merge.add(d)
             done += 1

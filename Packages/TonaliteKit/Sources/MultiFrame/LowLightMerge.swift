@@ -40,6 +40,8 @@ struct MosaicMerge {
     static let whole: Float = 2
     static let none: Float = 4
     static let most: Float = 16
+    /// Under every noise a distance is held against: a frame that is the reference's twin, or of one value, has none.
+    static let least: Float = 1e-12
     static let share: Float = 0.03
     static let coarseShare: Float = 0.05
     static let coarseSigma: Float = 3
@@ -217,7 +219,7 @@ struct MosaicMerge {
                 Parallel.each(ph) { y in
                     for i in (y * pw)..<((y + 1) * pw) {
                         let s = MosaicMerge.share * abs(light[i])
-                        distance[i] += min(d[i] * d[i] / (noise[i] + s * s), MosaicMerge.most) / 4
+                        distance[i] += min(d[i] * d[i] / (noise[i] + s * s + MosaicMerge.least), MosaicMerge.most) / 4
                     }
                 }
             } } } }
@@ -243,7 +245,7 @@ struct MosaicMerge {
             Parallel.each(ph) { y in
                 for i in (y * pw)..<((y + 1) * pw) {
                     let fine = min(max((MosaicMerge.none - distance[i] * unit) / (MosaicMerge.none - MosaicMerge.whole), 0), 1)
-                    let d = mine[i] - coarse[i], s = MosaicMerge.coarseShare * abs(coarse[i]), q = d * d / (8 * (coarseNoise + s * s))
+                    let d = mine[i] - coarse[i], s = MosaicMerge.coarseShare * abs(coarse[i]), q = d * d / (8 * (coarseNoise + s * s) + MosaicMerge.least)
                     weight[i] = min(fine, 1 / (1 + q * q))
                 }
             }
@@ -326,8 +328,9 @@ struct MosaicMerge {
                         for c in 0..<4 {
                             let i = (2 * y + (c >> 1)) * w + 2 * x + (c & 1)
                             // Where the reference clips, its own value; where nothing counted, its own too.
-                            out[i] = r[i] >= clip || weights[i] <= 0 ? r[i] : sum[i] / weights[i]
-                            n += r[i] >= clip ? 1 : max(weights[i], 1)
+                            let mean = sum[i] / weights[i]
+                            out[i] = r[i] >= clip || !(weights[i] > 0) || !mean.isFinite ? r[i] : mean
+                            n += r[i] >= clip || !weights[i].isFinite ? 1 : max(weights[i], 1)
                         }
                         frames[y * pw + x] = n / 4
                     }

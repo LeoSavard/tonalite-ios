@@ -44,7 +44,7 @@ public enum Shake {
                 if t == nil || x == nil || y == nil { return [] }
                 continue
             }
-            guard cells.count > max(t, x, y), let a = Double(cells[t]), let b = Double(cells[x]), let c = Double(cells[y]) else { continue }
+            guard cells.count > max(t, x, y), let a = Double(cells[t]), let b = Double(cells[x]), let c = Double(cells[y]), a.isFinite, b.isFinite, c.isFinite else { continue }
             if let last = out.last, a <= last.t { continue }
             out.append(Sample(t: a, x: b, y: c))
         }
@@ -88,6 +88,8 @@ public enum Shake {
     /// Which of a burst's frames are merged, their blurs known: the steadiest is the reference; with it the frames
     /// within `most` of it, and the steadiest `least` whatever their blur.
     public static func kept(_ blur: [Double], least: Int = least) -> (reference: Int, kept: [Bool])? {
+        // A blur that is no number is the worst there is.
+        let blur = blur.map { $0.isFinite ? $0 : Double.infinity }
         let order = blur.indices.sorted { blur[$0] < blur[$1] }
         guard let reference = order.first else { return nil }
         let limit = blur[reference] * blur[reference] + most * most
