@@ -460,7 +460,7 @@ struct PrintCameraView: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
         .identified("print.status")
     }
