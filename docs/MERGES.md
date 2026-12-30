@@ -345,9 +345,10 @@ demosaicked in the first merge. The burst took 27 s on six cores, 12 of them for
 
 ## Low light
 
-A burst of one exposure taken in little light (`LowLight.series`), since 2026-12-30: the engine only, with the
-command line (`series-merge <folder> <merged.dng> low-light [smoothing grain]`); the camera's mode is to come. The
-owner, 2026-12-29: a mode for little light beside Single, HDR and Burst.
+A burst of one exposure taken in little light (`LowLight.series`), since 2026-12-30: the merge of the camera's Low
+light mode (docs/PHOTO-MODE.md, "Low light"; `PhotoMerge.series` sends a folder whose `series` is `low-light`
+here, from the queue behind the camera), and of the command line (`series-merge <folder> <merged.dng> low-light
+[smoothing grain]`). The owner, 2026-12-29: a mode for little light beside Single, HDR and Burst.
 
 **Why another merge.** In little light a frame of the phone's is noise with a picture under it: on the owner's five
 bursts (eight frames of 1/15 to 1/4 s by the telephoto) the picture's mean is 1.7 to 3 levels over black of the
@@ -556,14 +557,16 @@ picture darker than its surround by an eighth (a blur of 1.5 against one of 6), 
   band only where the next coarser one agrees.
 
 **The hand's shake** (`Shake`, 2026-12-30). Where a burst's folder holds `motion.csv`, each frame's shake is the
-spread of its picture's path while it was exposed (root mean square, sensels): the phone's rotation rate about its
-x and y summed over the frame, times the lens's focal length in sensels (the frame's `intrinsics`), times what the
+spread of its picture's path while it was exposed (root mean square, sensels): the phone's rotation rate about its x
+and y summed over the frame, times the lens's focal length in sensels (the frame's `intrinsics`), times what the
 stabiliser leaves. That share is taken as 0.4: the owner's bursts moved 2.9 sensels between frames of 1/15 s, the
-same hand's turn in another take is 7.6, and the covered frames' carried noise 2 to 10. No burst has had both
-yet. The steadiest frame is the reference. A frame is merged while its shake squared is over the reference's by
-no more than 1.5² (it then shows a pattern eight sensels wide at half the reference's strength at least), and the
-eight steadiest are merged whatever theirs. Without every frame's shake the merge chooses by the pictures, as
-before. A thing that moves in the scene is not the gyroscope's to see: step 3's rule holds it, unchanged.
+same hand's turn in another take is 7.6, and the covered frames' carried noise 2 to 10. No burst has had both yet.
+The steadiest frame is the reference. A frame's time is taken as the start of its exposure (`Shake.frameTimeIs`, the
+one place; `Shake` is in Still, since the camera's mode reads the hand with it). A frame is merged while its shake
+squared is over the reference's by no more than 1.5² (it then shows a pattern eight sensels wide at half the
+reference's strength at least), and the eight steadiest are merged whatever theirs. Without every frame's shake the
+merge chooses by the pictures, as before. A thing that moves in the scene is not the gyroscope's to see: step 3's
+rule holds it, unchanged.
 
 What it earns, on bursts of 16 made with the owner's hand, by the telephoto:
 
@@ -609,11 +612,11 @@ the same way; little as it was then, smoothing 1 and colour at 2 k, and medium):
 On the owner's five bursts each frame gave 94.7 to 97.8 % of its weight; 0.8 to 2.6 % of its samples were dropped,
 nearly all at the border; a sensel had 7.65 to 7.80 frames of 8 in the mean.
 
-**Its tests** (`LowLightTests`, seventeen): made-up frames of 384 × 288 whose noise is shared from a frame to the
+**Its tests** (`LowLightTests`, eighteen; the camera's plan has ten of its own, `StillTests/LowLightPlanTests`): made-up frames of 384 × 288 whose noise is shared from a frame to the
 next: a still scene, three movers, lights over white, a frame of something else, one frame alone, a frame of another
 exposure, the file; black by sensel, a frame's shake from a motion file, the steadiest frame as the reference and
 the shaken ones left out, a loop held to a few threads; the same frame twice, frames of zeros and of one value,
-files cut short and motion files that say nothing.
+files cut short and motion files that say nothing; the simulator's stand-in series merged.
 
 **Not done.** The transforms and the blurs are plain Swift on the processor, eight values at a time. The bands'
 blurs are the same B3 passes `Render`'s à trous kernels make on the GPU: the noise reduction could go there, for
@@ -787,7 +790,7 @@ Not measured on the phone.
 
 ## Tests
 
-`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (36 tests, plain Swift, and the seventeen of "Low light") and, on a Mac, the seven of
+`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (36 tests, plain Swift, and the eighteen of "Low light") and, on a Mac, the seven of
 `RenderTests/MergesTests.swift`.
 
 On Linux (the CI's `swift:6.3-noble`, Swift 6.3.3, 2026-12-17): the merges' tests pass with Still's and Stitch's,

@@ -5,7 +5,8 @@
 // wide's and telephoto's frames of the same moment beside it. A shot is a folder under Documents/Shots, which the
 // Files app shows; the thumbnail opens the main camera's DNG in the editor. With HDR or Burst lit, the shutter takes
 // a bracket or a burst of the main camera's frames, merged at once into one DNG beside them, which the thumbnail then
-// opens ("Brackets and bursts"). The simulator, which has no camera, takes a made-up chart instead (Still's
+// opens ("Brackets and bursts"); with Low light, a few seconds of frames as long as the hand allows, merged the same
+// way by the merge for little light ("Low light"). The simulator, which has no camera, takes a made-up chart instead (Still's
 // TestChart), so that dev/crawl walks photo mode to the editor.
 
 import AVFoundation
@@ -57,7 +58,7 @@ final class PhotoModel {
     enum State: Equatable { case starting, ready, taking, exposing, failed(String) }
 
     struct LastShot {
-        enum Kind { case single, cameras, panorama, bracket, burst }
+        enum Kind { case single, cameras, panorama, bracket, burst, lowLight }
         let folder: URL
         /// What the thumbnail opens in the editor: the main camera's DNG, a panorama's first frame, a bracket's
         /// frame at the shot's own exposure, a burst's first, or the merge.
@@ -75,6 +76,7 @@ final class PhotoModel {
             switch shot.series {
             case .bracket: kind = .bracket
             case .burst: kind = .burst
+            case .lowLight: kind = .lowLight
             case nil: kind = shot.cameras.count > 1 ? .cameras : .single
             }
         }
@@ -120,6 +122,8 @@ final class PhotoModel {
     var seriesTaken = 0
     var seriesWritten = 0
     var seriesOf = 0
+    /// Low light under way: the screen says to hold still, and the shutter button ends it with what there is.
+    var holdingStill = false
     /// The guided panorama, when a lens is open for one.
     let panorama = PanoramaModel()
     /// The last shot's frames merged (ShotMerge.swift); what it does now, and its share done.
@@ -535,18 +539,26 @@ final class PhotoModel {
         guard state == .ready, merging == nil else { return }
         state = .taking
         problem = nil
-        (seriesTaken, seriesWritten, seriesOf) = (0, 0, kind == .bracket ? Bracketing.ownFrames + Bracketing.brighterFrames : Bracketing.burstFrames)
+        (seriesTaken, seriesWritten, seriesOf) = (0, 0, kind == .bracket ? Bracketing.ownFrames + Bracketing.brighterFrames
+                                                  : kind == .lowLight ? LowLightPlan.frames : Bracketing.burstFrames)
+        // Low light says "Hold still" at once; how many frames it will be, its plan says with the first of them.
+        holdingStill = kind == .lowLight
+        stopFlag.value = false
         let date = Date()
         let folder = Self.newFolder(date, kind: kind.rawValue), look = PhotoLook.chosen
         let progress = Self.seriesProgress(self)
+        let stopped = Self.stopped(stopFlag)
         #if targetEnvironment(simulator)
-        let work: @Sendable () throws -> Shot = { try TestChart.series(kind, into: folder, date: date, depth: depth, lens: lens.rawValue, progress: progress) }
+        let work: @Sendable () throws -> Shot = {
+            try TestChart.series(kind, into: folder, date: date, depth: depth && kind != .lowLight, lens: lens.rawValue, pause: kind == .lowLight ? 0.5 : 0,
+                                 progress: progress, stopped: stopped)
+        }
         #else
         guard let cam = camera else {
-            (state, seriesOf) = (.ready, 0)
+            (state, seriesOf, holdingStill) = (.ready, 0, false)
             return
         }
-        let work: @Sendable () throws -> Shot = { try cam.series(kind, into: folder, date: date, progress: progress) }
+        let work: @Sendable () throws -> Shot = { try cam.series(kind, into: folder, date: date, progress: progress, stopped: stopped) }
         #endif
         Task {
             var taken: LastShot?
@@ -557,6 +569,8 @@ final class PhotoModel {
                 last = taken
                 Takes.shared.say("\(kind.rawValue): \(folder.lastPathComponent), \(shot.frames?.count ?? 0) frames" + (shot.depth == nil ? "" : ", depth")
                                  + (shot.notes.isEmpty ? "" : "; " + shot.notes.joined(separator: "; ")))
+                // A camera that stopped giving frames: the photo has those there are, and the screen says so.
+                if kind == .lowLight { problem = ExposureByHand.words(ofNotes: shot.notes) }
             } catch {
                 problem = (error as NSError).localizedDescription
                 try? FileManager.default.removeItem(at: folder)
@@ -564,7 +578,7 @@ final class PhotoModel {
             #if !targetEnvironment(simulator)
             if let why = cam.lost { lost = why }
             #endif
-            seriesOf = 0
+            (seriesOf, holdingStill) = (0, false)
             state = .ready
             guard let taken else { return }
             thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
@@ -578,8 +592,9 @@ final class PhotoModel {
         { [weak model] taken, written, of in
             Task { @MainActor in
                 // Only forward: what the camera says from two queues may come out of order.
-                guard let model, model.seriesOf == of, taken + written >= model.seriesTaken + model.seriesWritten else { return }
-                (model.seriesTaken, model.seriesWritten) = (taken, written)
+                guard let model, model.seriesOf == of || (model.holdingStill && model.seriesOf > 0),
+                      taken + written >= model.seriesTaken + model.seriesWritten else { return }
+                (model.seriesTaken, model.seriesWritten, model.seriesOf) = (taken, written, of)
             }
         }
     }
@@ -648,7 +663,7 @@ final class PhotoModel {
         }
     }
 
-    /// Stops a long exposure: what was added is kept.
+    /// Stops a long exposure, or low light: what was added, or taken, is kept.
     func stopExposure() { stopFlag.value = true }
 
     private func longExposure(seconds: Double, iso: Float?) {
@@ -1208,6 +1223,9 @@ struct PhotoModeView: View {
         .identified("photo.flash.light")
     }
 
+    /// Low light in a line, for the note when it is chosen and the list of what is on.
+    private static let lowLightWords = "A few seconds of photos merged into one. Hold the phone still."
+
     /// What is on, in a line each, its name and then what it does (the owner, 2026-12-25): the mode, then the options lit.
     /// What iOS said as the camera opened is in the app's log.
     private var explained: [(name: String, words: String)] {
@@ -1218,6 +1236,8 @@ struct PhotoModeView: View {
             all.append(("HDR", "A few photos, some brighter and some darker, merged into one."))
         } else if series == .burst {
             all.append(("Burst", "\(Bracketing.burstFrames) photos merged into one, for less grain."))
+        } else if series == .lowLight {
+            all.append(("Low light", Self.lowLightWords + " The shutter button ends it early."))
         } else if threeCameras {
             all.append(("Three cameras", model.lenses == .mainAlone ? "This iPhone can't run all three now, so the main lens takes the photo alone."
                         : "One photo with each lens, \(model.lenses == .together ? "at the same moment" : "one right after another"). Merged, they are one photo with more detail in the middle."))
@@ -1230,7 +1250,7 @@ struct PhotoModeView: View {
         } else {
             all.append(("Look", "The picture as the editor opens a new photo. Choose one of your presets to see it on the picture."))
         }
-        if depth, lidarSees {
+        if depth, lidarSees, series != .lowLight {
             all.append(("Depth", model.measuresDepth ? "The LiDAR scanner measures how far things are, for blur and haze in the editor."
                             + (threeCameras && series == nil ? " Merged, the photo keeps it; around what the main lens sees, it is estimated." : "")
                         : "This iPhone can't measure depth now, so the photo has none."))
@@ -1261,6 +1281,7 @@ struct PhotoModeView: View {
         switch threeCameras ? nil : series {
         case .bracket: all.append(.init("photo.hdr", "HDR", "a few photos, some brighter and some darker, merged into one."))
         case .burst: all.append(.init("photo.burst", "Burst", "\(Bracketing.burstFrames) photos merged into one, for less grain."))
+        case .lowLight: all.append(.init("photo.lowLight", "Low light", Self.lowLightWords))
         case nil: break
         }
         if let preset = PresetStore.shared.presets.first(where: { $0.id == look }) {
@@ -1747,6 +1768,7 @@ struct PhotoModeView: View {
         case .panorama: "Merge the panorama"
         case .bracket: "Merge the bracket"
         case .burst: "Merge the burst"
+        case .lowLight: "Merge the low light photo"
         case .cameras, .single: "Merge the three cameras"
         }
     }
@@ -1813,10 +1835,11 @@ struct PhotoModeView: View {
             case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).multilineTextAlignment(.center).padding(16)
             case .taking:
                 if model.seriesOf > 0 {
-                    // A bracket or a burst: the frames so far, then those written.
+                    // A bracket or a burst: the frames so far, then those written. Low light: to hold still, at once.
                     VStack {
                         Spacer()
-                        Text("\(model.seriesTaken) of \(model.seriesOf) frames"
+                        Text(model.holdingStill ? "Hold still · \(model.seriesWritten) of \(model.seriesOf)"
+                             : "\(model.seriesTaken) of \(model.seriesOf) frames"
                              + (model.seriesTaken >= model.seriesOf ? ", \(model.seriesWritten) saved" : ""))
                             .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
                             .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
@@ -1860,7 +1883,7 @@ struct PhotoModeView: View {
 
     /// The shutter, by its button on the screen or on the phone: as the one on the screen stands, so does the other.
     private func press() {
-        if model.state == .exposing { return model.stopExposure() }
+        if model.state == .exposing || model.holdingStill { return model.stopExposure() }
         guard model.state == .ready, !model.panorama.taking, model.merging == nil else { return }
         closeMenus()
         if panoramaOn {
@@ -1882,6 +1905,17 @@ struct PhotoModeView: View {
             }
             .accessibilityLabel("Stop the long exposure")
             .identified("camera.shutter")
+        } else if model.holdingStill {
+            // Low light: the shutter ends it early, with the frames there are.
+            Button { model.stopExposure() } label: {
+                ZStack {
+                    Circle().trim(from: 0, to: Double(model.seriesWritten) / Double(max(model.seriesOf, 1))).stroke(Color.fg, lineWidth: 3).rotationEffect(.degrees(-90))
+                        .frame(width: 76, height: 76)
+                    RoundedRectangle(cornerRadius: Metrics.photoRadius).fill(Color.danger).frame(width: 28, height: 28)
+                }
+            }
+            .accessibilityLabel("Stop, and keep the photos so far")
+            .identified("camera.shutter")
         } else {
             Button { press() } label: {
                 Circle().fill(Color.fg).frame(width: 64, height: 64)
@@ -1891,7 +1925,8 @@ struct PhotoModeView: View {
             }
             .disabled(model.state != .ready || model.panorama.taking || model.merging != nil)
             .accessibilityLabel(panoramaOn ? "Take a panorama's frame" : long ? "Take a long exposure"
-                                : series == .bracket ? "Take an HDR bracket" : series == .burst ? "Take a burst" : "Take a photo")
+                                : series == .bracket ? "Take an HDR bracket" : series == .burst ? "Take a burst"
+                                : series == .lowLight ? "Take a low light photo" : "Take a photo")
             .identified("camera.shutter")
         }
     }
