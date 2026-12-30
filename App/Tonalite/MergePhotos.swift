@@ -166,12 +166,14 @@ final class MergePhotosModel {
                     case .focusStack: try PhotoMerge.focusStack(sources, to: url, progress: progress)
                     }
                 }.value
-                Takes.shared.say("\(kind.title) of photos: \(folder.lastPathComponent)/\(out.url.lastPathComponent); "
-                                 + out.notes.joined(separator: "; "))
+                // Said without the photos' names, the merge's own among them: it is made of theirs.
+                Takes.shared.say("\(kind.title) of \(sources.count) photos: \(folder.lastPathComponent); "
+                                 + Diagnostics.unnamed(out.notes.joined(separator: "; "), photos: sources.map(\.name)))
                 merging = nil
                 done(out.url, out.leftOut)
             } catch {
                 try? FileManager.default.removeItem(at: folder)
+                Takes.shared.say("\(kind.title) of \(sources.count) photos failed: \(Diagnostics.why(error))")
                 problem = "The merge failed: " + (error as NSError).localizedDescription
                 merging = nil
             }

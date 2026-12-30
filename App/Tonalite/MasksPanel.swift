@@ -46,6 +46,7 @@ struct MasksPanel: View {
                 AddMenu(model: model)
             }
             ModelMaskNotice(model: model)
+            if model.grading != nil { StaysInFrame(what: "A mask") }
             if masks.isEmpty {
                 Caption(text: "A mask puts an adjustment on part of the photo.", term: "masks", about: "a mask")
                     .padding(.top, 2)

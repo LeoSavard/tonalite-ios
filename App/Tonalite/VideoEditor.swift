@@ -905,13 +905,25 @@ final class VideoModel {
         }
     }
 
-    /// The picture's size the outline is drawn for: a clip's or a picture's, read; a title's, as it is drawn in the
-    /// timeline's frame.
+    /// The picture's size the outline is drawn for: a clip's, as its grade crops it, or a picture's, read; a title's, as it is
+    /// drawn in the timeline's frame.
     func sourceSize(_ s: Selection) -> CGSize? {
         if case .overlay(let k) = s, let o = project.overlays[safe: k], o.kind == .title {
             return TitleRenderer.size(o.title ?? Project.Title.preset(.plain).title, frame: CGSize(width: project.width, height: project.height))
         }
-        return pictureKey(s).flatMap { pictureSizes[$0] }
+        guard let key = pictureKey(s), let size = pictureSizes[key] else { return nil }
+        let cropped = Grade.size(of: (size.width, size.height), grade: drawnGrade(s))
+        return CGSize(width: cropped.width, height: cropped.height)
+    }
+
+    /// The grade a clip or a lane's video is drawn with: its own, else its clip's.
+    private func drawnGrade(_ s: Selection) -> EditRecipe? {
+        let piece: (key: String, grade: EditRecipe?)? = switch s {
+        case .item(let i): project.items[safe: i].flatMap { $0.kind == .video ? ($0.key, $0.grade) : nil }
+        case .overlay(let k): project.overlays[safe: k].flatMap { $0.kind == .video ? ($0.key, $0.grade) : nil }
+        case .sound: nil
+        }
+        return piece.flatMap { Grade.drawn(piece: $0.grade, clip: library.edit($0.key).grade) }
     }
 
     /// A title sits at its own size, not fitted to the frame.
@@ -1195,6 +1207,15 @@ struct VideoEditorView: View {
         _model = State(initialValue: left ?? VideoModel(project: project))
     }
 
+    /// The chosen piece's level, or its empty place.
+    private var levelColumn: some View {
+        ZStack {
+            if model.transformed == nil, let level = model.level { LevelColumn(model: model, value: level) }
+        }
+        .frame(width: Metrics.control)
+        .frame(maxHeight: .infinity)
+    }
+
     var body: some View {
         // Sideways, the picture beside the rest: in one column a phone's height left it none (the owner, 2026-12-19).
         // Either way the picture is as large as its shape can use and the rest has what is left, the timeline down to
@@ -1232,16 +1253,16 @@ struct VideoEditorView: View {
             } else if let timing = model.chosenTiming {
                 TimingRow(model: model, timing: timing)
             }
-            if model.transformed == nil, let level = model.level {
-                LevelRow(model: model, value: level)
-            }
             if !model.waiting.isEmpty { WaitingArea(model: model) }
             // The level meter beside the timeline, as tall as it, on the side away from the controls' hand: left for
             // the right hand (the owner, 2026-12-23: "left of the timeline, not the video player").
+            // Between the two, the chosen piece's Level, upright (the owner, 2026-12-29: "move the slider to the right of the
+            // audio meter in the editor. The same as the server. The slider only shows when a clip is tapped"). Its place is
+            // kept while nothing with sound is chosen, so that the tracks don't move under the finger as it comes and goes.
             HStack(alignment: .top, spacing: 8) {
-                if AppSettings.shared.hand == .right { LevelMeter(model: model) }
+                if AppSettings.shared.hand == .right { HStack(alignment: .top, spacing: 4) { LevelMeter(model: model); levelColumn } }
                 TimelineTracks(model: model, leastHeight: sideways ? TimelineTracks.leastBeside : TimelineTracks.least)
-                if AppSettings.shared.hand == .left { LevelMeter(model: model) }
+                if AppSettings.shared.hand == .left { HStack(alignment: .top, spacing: 4) { levelColumn; LevelMeter(model: model) } }
             }
             }
             .frame(maxWidth: .infinity)
@@ -1764,11 +1785,12 @@ struct TimingRow: View {
     static func seconds(_ s: Double) -> String { "\(s.formatted(.number.precision(.fractionLength(0...2)))) s" }
 }
 
-/// Under the timing row while a piece with a sound of its own is chosen (the owner, 2026-12-21: "make the level per
+/// Beside the level meter while a piece with a sound of its own is chosen (the owner, 2026-12-21: "make the level per
 /// piece"; web timelines/[id]/+page.svelte's Level slider, S-27): its own level on top of its clip's, Off one step
-/// past the least (muted); several chosen move together. Where the clip itself has a level (its page's), the label
-/// says so ("File −6 dB"). Heard while dragged; kept, one step of undo, once let go.
-struct LevelRow: View {
+/// past the least (muted); several chosen move together. Its name, for VoiceOver, says what its column can't: how many, and
+/// the level of the clip itself (its page's) where it has one ("File −6 dB"). Heard while dragged; kept, one step of undo,
+/// once let go. It was a row under the timing row, which pushed the timeline down as it came (S-76).
+struct LevelColumn: View {
     let model: VideoModel
     let value: Double
 
@@ -1779,7 +1801,9 @@ struct LevelRow: View {
         ToneSlider(label: LocalizedStringKey(label), accessibilityName: "Level",
                    value: Binding(get: { value }, set: { model.dragLevel($0) }),
                    range: SoundLevel.off...SoundLevel.range.upperBound, step: SoundLevel.step, defaultValue: 0,
-                   bipolar: true, format: SoundLevel.words, onCommit: { model.keepLevel() })
+                   bipolar: true, format: SoundLevel.words,
+                   upright: .init(caption: "Level", name: label, figure: SoundLevel.figure), onCommit: { model.keepLevel() })
+            .padding(.bottom, 4)
             .accessibilityHint(n > 1 ? "The first chosen piece's level; the other \(n - 1) move by as much from their own"
                                : "This piece's own level, on top of its clip's\(file.map { " (\($0))" } ?? ""); Off mutes it")
     }

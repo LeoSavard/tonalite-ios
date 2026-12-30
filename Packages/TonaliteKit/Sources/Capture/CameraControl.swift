@@ -173,6 +173,8 @@ public final class CameraControl {
         public var lensPosition: Float = 0
         public var whiteBalanceHeld = false
         public var exposureHeld = false
+        /// The exposure held by a long press, the shutter and the ISO not by hand both.
+        public var exposurePressed = false
         public var focusHeld = false
         /// The light: whether the camera has one, whether the phone allows it now (not when it is too hot), and how bright it is.
         public var hasLight = false
@@ -183,7 +185,12 @@ public final class CameraControl {
     }
 
     private let cam: AVCaptureDevice
+    /// The take's rate, by which a shutter's angle is a time.
     private let fps: Int
+    /// How fast the camera runs for it (SlowRate.swift), and does now, on `queue`; `onRate` is told, there.
+    private let slow: SlowRate
+    private var rate: Int
+    private let onRate: (Int) -> Void
     /// The longest the camera's own exposure may be (`RecordSettings.longestExposure`), if capped.
     private let longest: CMTime?
     private let queue = DispatchQueue(label: "record.camera-control")
@@ -192,7 +199,6 @@ public final class CameraControl {
     // Under `lock`.
     private var controls: CameraControls
     private var exposureHeld = false
-    private var focusHeld = false
     private var takeWhiteBalance = false
     /// The last white balance the camera gave (`whiteNow`); daylight before any.
     private var lastWhite: (kelvin: Float, tint: Float) = (5500, 0)
@@ -206,17 +212,20 @@ public final class CameraControl {
     private var kept: (duration: CMTime, iso: Float, white: AVCaptureDevice.WhiteBalanceGains, lens: Float)?
     private var away = false
 
-    public init(camera: AVCaptureDevice, fps: Int, controls: CameraControls, longestExposure: Int, log: @escaping (String, [String: Any]) -> Void) {
-        (cam, self.fps, self.controls, self.log) = (camera, fps, controls, log)
+    init(camera: AVCaptureDevice, slow: SlowRate, controls: CameraControls, longestExposure: Int, onRate: @escaping (Int) -> Void = { _ in },
+         log: @escaping (String, [String: Any]) -> Void) {
+        (cam, self.slow, fps, rate, self.onRate) = (camera, slow, slow.fps, slow.camera(shutter: nil), onRate)
+        (self.controls, self.log) = (controls, log)
         longest = longestExposure > 0 ? CMTime(value: 1, timescale: CMTimeScale(longestExposure)) : nil
     }
 
     public var current: CameraControls { lock.withLock { controls } }
 
-    /// Holds the camera to `c`, now (`wait`) or as soon as it can.
-    public func apply(_ c: CameraControls, wait: Bool = false) {
+    /// Holds the camera to `c`, now (`wait`) or as soon as it can. `exposing` false: all but the exposure, left to the camera until
+    /// its frames come (a slow take's: `Recorder.open`).
+    public func apply(_ c: CameraControls, wait: Bool = false, exposing: Bool = true) {
         lock.withLock { controls = c }
-        let work = { [self] in configure(c) }
+        let work = { [self] in configure(c, exposing: exposing) }
         if wait { queue.sync(execute: work) } else { queue.async(execute: work) }
     }
 
@@ -266,7 +275,21 @@ public final class CameraControl {
 
     private func iso(_ v: Float) -> Float { min(max(v, format.minISO), format.maxISO) }
 
-    private func configure(_ c: CameraControls) {
+    /// The camera run as fast as a slow take lets it with this shutter; its own exposure may take as long as the take's frame, as in
+    /// the dark. The camera's configuration held.
+    private func run(shutter: Double?) {
+        guard slow.applies else { return }
+        let now = slow.camera(shutter: shutter)
+        cam.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(now))
+        cam.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(shutter == nil ? fps : now))
+        guard now != rate else { return }
+        rate = now
+        pace = ExposurePace(fps: now)
+        log("control", ["cameraRate": now, "takeRate": fps])
+        onRate(now)
+    }
+
+    private func configure(_ c: CameraControls, exposing: Bool = true) {
         // Changed again since (a slider dragged): the latest is applied instead.
         guard lock.withLock({ controls }) == c else { return }
         guard (try? cam.lockForConfiguration()) != nil else {
@@ -276,15 +299,19 @@ public final class CameraControl {
         defer { cam.unlockForConfiguration() }
         let held = lock.withLock { exposureHeld }
         metered = nil
-        let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
-        let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
+        let shutter = exposing ? c.shutterSeconds(fps: fps).map { duration($0) } : nil
+        let fixedISO = exposing && c.iso > 0 ? iso(Float(c.iso)) : nil
+        run(shutter: shutter.map(CMTimeGetSeconds))
         var note: [String: Any] = [:]
         switch (shutter, fixedISO) {
         case (nil, nil):
             // The cap is set in the camera's own exposure mode, then held there if a long press held it.
-            if cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
-            cam.activeMaxExposureDuration = longest.map { duration(CMTimeGetSeconds($0)) } ?? .invalid
-            if held, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
+            // Held there already, it is left as it is: another control changed (the focus locked, the white balance).
+            if !(held && cam.exposureMode == .locked) {
+                if cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
+                cam.activeMaxExposureDuration = longest.map { duration(CMTimeGetSeconds($0)) } ?? .invalid
+                if held, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
+            }
             note["exposure"] = "the camera's" + (longest.map { String(format: ", 1/%.0f s at most", 1 / CMTimeGetSeconds($0)) } ?? "")
         case let (s?, i?):
             cam.setExposureModeCustom(duration: s, iso: i, completionHandler: nil)
@@ -302,7 +329,7 @@ public final class CameraControl {
         let byHand = shutter != nil || fixedISO != nil
         if byHand, meter == nil {
             let t = DispatchSource.makeTimerSource(queue: queue)
-            t.schedule(deadline: .now() + 0.2, repeating: stepEvery)
+            t.schedule(deadline: .now() + 0.2, repeating: pace.every)
             t.setEventHandler { [weak self] in self?.step() }
             t.resume()
             meter = t
@@ -326,7 +353,7 @@ public final class CameraControl {
 
         switch c.focus {
         case .auto:
-            if !lock.withLock({ focusHeld }), cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
+            if cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
             note["focus"] = "the camera's"
         case .manual:
             if cam.isLockingFocusWithCustomLensPositionSupported {
@@ -340,14 +367,8 @@ public final class CameraControl {
         log("controls", note)
     }
 
-    /// The time between steps: a frame's (a sixtieth of a second at most often). Five a second, each of up to a stop,
-    /// were seen as steps in the picture as the light changed (the owner, filming, 2026-12-27).
-    private var stepEvery: Double { 1 / Double(min(max(fps, 24), 60)) }
-    /// The part of what the meter asks for that a step gives, and the most a step moves, in stops: three times the
-    /// offset a second, three stops a second at most. The meter answers about six frames late (measured, below): a
-    /// larger share would overshoot and swing.
-    private var stepGain: Double { 3 * stepEvery }
-    private var stepMost: Double { 3 * stepEvery }
+    /// How often the camera is asked, and by how much a step moves (ExposurePace.swift). On `queue`.
+    private lazy var pace = ExposurePace(fps: rate)
     /// What the metered one (the ISO beside a shutter held by hand, or the shutter beside an ISO) was last set to: the
     /// step goes on from this, not from what the camera says it has. The camera's own figure is some frames behind what
     /// was asked: stepping from it asked the same thing again for six frames, then jumped, and wavered by a twelfth
@@ -361,6 +382,8 @@ public final class CameraControl {
     private func step() {
         let (c, held) = lock.withLock { (controls, exposureHeld) }
         guard !held, !away else { return metered = nil }
+        // Asked, and not taken yet: left to finish its frame (under 24 frames a second).
+        guard pace.mayAsk(at: ProcessInfo.processInfo.systemUptime) else { return }
         let shutter = c.shutterSeconds(fps: fps).map { duration($0) }
         let fixedISO = c.iso > 0 ? iso(Float(c.iso)) : nil
         guard shutter != nil || fixedISO != nil else { return }
@@ -375,7 +398,7 @@ public final class CameraControl {
             var next = before
             let offset = Double(cam.exposureTargetOffset)
             if offset.isFinite, abs(offset) > 0.02 {
-                next = before * pow(2, max(-stepMost, min(stepMost, -offset * stepGain)))
+                next = before * pow(2, max(-pace.most, min(pace.most, -offset * pace.gain)))
             }
             // Within what the camera allows: held at an end, it does not wind up beyond it.
             if fixedISO == nil {
@@ -395,7 +418,15 @@ public final class CameraControl {
         guard durationOff || isoOff || modeOff || meteredOff else { return }
         guard (try? cam.lockForConfiguration()) != nil else { return }
         defer { cam.unlockForConfiguration() }
-        cam.setExposureModeCustom(duration: wantDuration, iso: wantISO, completionHandler: nil)
+        if pace.waits {
+            pace.ask(at: ProcessInfo.processInfo.systemUptime)
+            cam.setExposureModeCustom(duration: wantDuration, iso: wantISO) { [weak self] _ in
+                guard let self else { return }
+                queue.async { self.pace.taken() }
+            }
+        } else {
+            cam.setExposureModeCustom(duration: wantDuration, iso: wantISO, completionHandler: nil)
+        }
         // What was held by hand and found moved, written down once a second at most, with what was found.
         guard durationOff || isoOff || modeOff else { return }
         drifts += 1
@@ -426,7 +457,7 @@ public final class CameraControl {
         queue.async { [self] in
             away = false
             metered = nil
-            let (c, exposure, focus, white) = lock.withLock { (controls, exposureHeld, focusHeld, takeWhiteBalance) }
+            let (c, exposure, white) = lock.withLock { (controls, exposureHeld, takeWhiteBalance) }
             guard (try? cam.lockForConfiguration()) != nil else { return settled(CACurrentMediaTime()) }
             let group = DispatchGroup(), last = Latest()
             func wait() -> (CMTime) -> Void {
@@ -448,9 +479,9 @@ public final class CameraControl {
                 cam.setWhiteBalanceModeLocked(with: .init(redGain: min(max(g.redGain, 1), top), greenGain: min(max(g.greenGain, 1), top),
                                                           blueGain: min(max(g.blueGain, 1), top)), completionHandler: wait())
             }
-            if c.focus == .manual || focus, cam.isLockingFocusWithCustomLensPositionSupported, let lens = c.focus == .manual ? c.lensPosition : kept?.lens {
+            if c.focus == .manual, cam.isLockingFocusWithCustomLensPositionSupported {
                 // Not waited for: the lens takes its time, and the picture may be seen meanwhile.
-                cam.setFocusModeLocked(lensPosition: min(max(lens, 0), 1), completionHandler: nil)
+                cam.setFocusModeLocked(lensPosition: min(max(c.lensPosition, 0), 1), completionHandler: nil)
             }
             // The light goes out with the camera.
             if lightAsked > 0, cam.torchMode == .off {
@@ -495,14 +526,19 @@ public final class CameraControl {
 
     public var biasRange: ClosedRange<Float> { cam.minExposureTargetBias...cam.maxExposureTargetBias }
 
+    /// Where the lens is now, and whether the camera is still looking for the focus.
+    public var lens: (position: Float, moving: Bool) { (cam.lensPosition, cam.isAdjustingFocus) }
+
     // MARK: Focus and exposure where the screen is tapped
 
     /// Focus (unless it is held by hand) and expose at `point` (0 to 1 across and down the frame as the sensor reads
-    /// it), and keep doing so there; with `hold`, then hold both where they settle.
-    public func focus(at point: CGPoint, hold: Bool = false) {
+    /// it), and keep doing so there; with `hold`, then hold the exposure where it settles, and the exposure alone: the
+    /// focus has a lock of its own (FocusLock.swift; the owner, 2026-12-28: "I don't want to lock focus and exposure at
+    /// the same time"). Not `exposing`: the focus alone, and the exposure as it is, held or not.
+    public func focus(at point: CGPoint, hold: Bool = false, exposing: Bool = true) {
         queue.async { [self] in
             let c = lock.withLock { () -> CameraControls in
-                (exposureHeld, focusHeld) = (false, false)
+                if exposing { exposureHeld = false }
                 return controls
             }
             guard (try? cam.lockForConfiguration()) != nil else { return }
@@ -510,21 +546,19 @@ public final class CameraControl {
                 if cam.isFocusPointOfInterestSupported { cam.focusPointOfInterest = point }
                 if cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
             }
-            if cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
-            let cameraExposes = c.shutter == .auto && c.iso == 0
+            if exposing, cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
+            let cameraExposes = exposing && c.shutter == .auto && c.iso == 0
             if cameraExposes, cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
             cam.unlockForConfiguration()
-            log("control", ["focus": [point.x, point.y], "hold": hold])
-            guard hold else { return }
-            // Held once the camera has had a moment to focus and expose there.
+            log("control", ["focus": [point.x, point.y], "hold": hold, "exposing": exposing])
+            guard hold, exposing else { return }
+            // Held once the camera has had a moment to expose there.
             queue.asyncAfter(deadline: .now() + 1) { [self] in
                 guard (try? cam.lockForConfiguration()) != nil else { return }
-                if c.focus == .auto, cam.isFocusModeSupported(.locked) { cam.focusMode = .locked }
                 if cameraExposes, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
                 cam.unlockForConfiguration()
-                lock.withLock { (exposureHeld, focusHeld) = (true, c.focus == .auto) }
-                log("control", ["held": true, "lens": cam.lensPosition, "iso": cam.iso,
-                                "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000])
+                lock.withLock { exposureHeld = true }
+                log("control", ["held": "exposure", "iso": cam.iso, "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000])
             }
         }
     }
@@ -604,7 +638,8 @@ public final class CameraControl {
         lock.withLock {
             r.whiteBalanceHeld = c.whiteBalance == .kelvin || takeWhiteBalance
             r.exposureHeld = exposureHeld || (c.shutter != .auto && c.iso > 0)
-            r.focusHeld = focusHeld || c.focus == .manual
+            r.exposurePressed = exposureHeld && !(c.shutter != .auto && c.iso > 0)
+            r.focusHeld = c.focus == .manual
         }
         return r
     }

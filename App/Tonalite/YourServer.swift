@@ -238,6 +238,9 @@ final class YourServer {
     /// When the server last answered `refresh`, or failed to.
     private var checkedAt: Date?
 
+    /// What the diary last said of the server.
+    @ObservationIgnored private var said = ""
+
     /// `refresh`, unless the server was asked less than a minute ago and answered, or is being asked now: for the
     /// app's opening and its coming back.
     func refreshIfStale() async {
@@ -253,7 +256,17 @@ final class YourServer {
             state = .notPaired
             return
         }
-        defer { checkedAt = Date() }
+        defer {
+            checkedAt = Date()
+            // Only when it changed: the app asks each time it comes back.
+            let now = switch state {
+            case .ready: "answers"
+            case .removed: "no longer knows this phone"
+            default: "is not reached"
+            }
+            if now != said { Diagnostics.note("the server \(now)") }
+            said = now
+        }
         if case .ready = state, quietly {} else { state = .checking }
         do {
             state = .ready(try await client.capabilities(server: pairing.server, token: token))

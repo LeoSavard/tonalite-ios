@@ -161,7 +161,9 @@ final class PhotoModel {
         let preset = PhotoLook.chosen
         lookTask = Task {
             let look = await PhotoLook.drawn(preset, on: monitor.gpu)
-            if !Task.isCancelled { monitor.show(look: look) }
+            guard !Task.isCancelled else { return }
+            Takes.shared.say("photo: the look: " + PhotoLook.words(preset, look) + (monitor.cost.map { "; before it, \($0)" } ?? ""))
+            monitor.show(look: look)
         }
         #endif
     }
@@ -232,7 +234,8 @@ final class PhotoModel {
         state = .starting
         notes = []
         lost = nil
-        handLens = nil
+        lockTask?.cancel()
+        (handLens, lockingFocus) = (nil, false)
         #if targetEnvironment(simulator)
         if let lens = panoramaLens {
             summary = "Stand-in camera: a made-up world all around, the \(lens.label) lens"
@@ -267,11 +270,14 @@ final class PhotoModel {
                     let r = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
                     rotation = r
                     turned = r.videoRotationAngleForHorizonLevelPreview
-                    layer.connection?.videoRotationAngle = turned
+                    // Asked first: the camera's framework stops the app on an angle a connection does not take.
+                    let takes = layer.connection?.isVideoRotationAngleSupported(turned)
+                    PhotoModel.log("photo: the picture's layer, turned \(turned)°: " + (takes == true ? "taken" : takes == false ? "REFUSED by the connection" : "no connection"))
+                    if takes == true { layer.connection?.videoRotationAngle = turned }
                     rotationWatch = r.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] r, _ in
                         let angle = r.videoRotationAngleForHorizonLevelPreview
                         Task { @MainActor in
-                            self?.layer?.connection?.videoRotationAngle = angle
+                            if let c = self?.layer?.connection, c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
                             self?.turned = angle
                         }
                     }
@@ -289,6 +295,7 @@ final class PhotoModel {
                     panorama.open(lens: lens, fieldOfView: cam.fieldOfView, size: cam.frameSize, camera: cam)
                 }
                 state = .ready
+                PhotoModel.log("photo: ready")
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
                 Self.draw(cam, on: nil, stillScope)
                 // The picture in colour, once its kernels are ready; until then the camera's own shows (`-photo.colour NO`:
@@ -296,7 +303,9 @@ final class PhotoModel {
                 // 44 to 49 of the frames drawn in two seconds shown.
                 guard UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour") else { return }
                 let over = StillMonitor.makeLayer()
+                PhotoModel.log("photo: the colour picture is being made ready")
                 let m = await Self.monitor(on: over)
+                PhotoModel.log("photo: the colour picture: " + (m == nil ? "none" : "ready"))
                 if let m, camera === cam {
                     monitor = m
                     showLook()
@@ -343,7 +352,8 @@ final class PhotoModel {
         { [weak model, weak cam] v in
             Task { @MainActor in
                 guard let model, let cam, model.camera === cam else { return }
-                model.handLens = v
+                model.lockTask?.cancel()
+                (model.handLens, model.lockingFocus) = (v, false)
                 model.lensMoves += 1
             }
         }
@@ -395,6 +405,9 @@ final class PhotoModel {
         #if !targetEnvironment(simulator)
         lookTask?.cancel()
         screenTask?.cancel()
+        if camera != nil || monitor != nil {
+            PhotoModel.log("photo: closing" + ((monitor?.cost).map { "; " + $0 } ?? "; no colour picture"))
+        }
         monitor?.end()
         monitor = nil
         #endif
@@ -665,6 +678,7 @@ final class PhotoModel {
                 let taken = LastShot(folder: folder, shot: shot)
                 last = taken
                 Takes.shared.say("long exposure: \(folder.lastPathComponent); " + shot.notes.joined(separator: "; "))
+                problem = ExposureByHand.words(ofNotes: shot.notes)
                 thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
             } catch {
                 problem = (error as NSError).localizedDescription
@@ -755,17 +769,39 @@ final class PhotoModel {
         // On the black above or below the picture: no place of the frame.
         guard (0...1).contains(point.x), (0...1).contains(point.y) else { return false }
         let exposing = panorama.plan == nil
-        (focusedAt, handLens) = (point, nil)
-        Task.detached { cam.focus(at: point, exposing: exposing) }
+        // Lock is meant for the focus found before this tap: it holds that, not the next one.
+        if lockingFocus { focus(lens: cam.lens?.position ?? lensNow.position) }
+        // Locked, the focus stays, and the tap is for the exposure.
+        let focusing = handLens == nil
+        focusedAt = point
+        Task.detached { cam.focus(at: point, exposing: exposing, focusing: focusing) }
         return true
     }
 
-    /// The lens where a hand put it; nil, the camera's own focus. The slider beside the picture (Capture's FocusSlider).
+    /// The lens where a hand put it, or Lock held it; nil, the camera's own focus. The slider beside the picture (Capture's
+    /// FocusSlider).
     private(set) var handLens: Float?
+    /// Lock was tapped, and the lens has not stopped yet.
+    private(set) var lockingFocus = false
+    @ObservationIgnored private var lockTask: Task<Void, Never>?
+    var focusLocked: Bool { handLens != nil || lockingFocus }
     private(set) var lensNow: (position: Float, nearest: Int?) = (0.5, nil)
     @ObservationIgnored private var focusedAt = CGPoint(x: 0.5, y: 0.5)
 
+    /// The focus held where the camera finds it, the exposure left alone (Capture's FocusLock).
+    func lockFocus() {
+        guard !focusLocked else { return }
+        lockingFocus = true
+        lockTask = Task { [weak self] in
+            let at = await FocusLock.settled { self?.camera?.lens }
+            guard let self, !Task.isCancelled else { return }
+            focus(lens: at ?? lensNow.position)
+        }
+    }
+
     func focus(lens: Float?) {
+        lockTask?.cancel()
+        lockingFocus = false
         handLens = lens
         guard let cam = camera else { return }
         let point = focusedAt
@@ -868,11 +904,11 @@ struct PhotoModeView: View {
 
     /// The flash, for a single photo of one lens; it is kept, and out, meanwhile.
     private var flash: FlashChoice { flashOffered ? FlashChoice(rawValue: flashChoice) ?? .off : .off }
-    private var flashOffered: Bool { !panoramaOn && series == nil && !threeCameras && !long }
+    private var flashOffered: Bool { !panoramaOn && series == nil && !threeCameras && !long && lens != .front }
 
     @AppStorage(PhotoOptions.lensKey) private var photoLens = CaptureCamera.main.rawValue
     /// The LiDAR sees all of the main lens's picture and of the telephoto's; of the ultra wide's, the middle quarter.
-    private var lidarSees: Bool { lens != .ultraWide }
+    private var lidarSees: Bool { lens != .ultraWide && lens != .front }
     /// The lens a photo, a bracket or a burst is taken with: the one chosen, but the main one with Three cameras (which a
     /// series puts out).
     private var lens: CaptureCamera { series != nil || !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
@@ -892,9 +928,11 @@ struct PhotoModeView: View {
                     if panoramaOn { panoramaScreen(edges, wide: wide) } else { photoScreen(edges, wide: wide) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if leavesEasily { BackArea { dismiss() } }
                 closeButton.padding(.leading, CameraEdges.backLeading).padding(.top, CameraEdges.backTop)
             }
             .frame(width: full.width, height: full.height)
+            .backSwipe(leavesEasily) { dismiss() }
             .ignoresSafeArea()
             .onChange(of: wide, initial: true) { sideways = wide }
         }
@@ -1208,7 +1246,7 @@ struct PhotoModeView: View {
         }
         if model.previewLight, !model.inPhotoFormat { all.append(("Preview light", "Shows where the flash will fall, and lets you tap what to focus on. The flash itself is brighter.")) }
         if let seconds, !long { all.append(("Shutter", "Held at \(HandExposure.label(seconds: seconds))." + (iso == nil ? " The ISO follows, to keep the brightness." : ""))) }
-        if model.handLens != nil { all.append(("Focus", "Held where the slider is. Tap the picture, or Auto, to let the camera focus.")) }
+        if model.handLens != nil { all.append(("Focus", "Locked where the slider is. A tap sets the exposure alone; Auto unlocks it.")) }
         if let iso { all.append(("ISO", "Held at \(HandExposure.label(iso: iso))." + (seconds == nil ? " The shutter follows, to keep the brightness." : ""))) }
         return all
     }
@@ -1379,6 +1417,10 @@ struct PhotoModeView: View {
         start()
     }
 
+    /// A swipe from the edge, or a tap beside the way back, closes the camera: not while a photo is taken, nor with a
+    /// panorama begun, which the phone is being turned for.
+    private var leavesEasily: Bool { model.state != .taking && model.state != .exposing && model.panorama.isEmpty }
+
     private var closeButton: some View {
         Button { dismiss() } label: {
             Label("Close the camera", systemImage: "chevron.backward").labelStyle(.iconOnly)
@@ -1537,22 +1579,27 @@ struct PhotoModeView: View {
     /// change which camera takes the capture in the standard capture mode"), a bracket's and a burst's too. Not with Three
     /// cameras, which are all of them.
     private var photoLenses: some View {
-        lensRow(lens.rawValue, tone: sideways ? .panel : .overPhoto, id: "photo.lens") { chosen in
+        lensRow(lens.rawValue, tone: sideways ? .panel : .overPhoto, id: "photo.lens", front: true) { chosen in
             photoLens = chosen.rawValue
         }
         .disabled(model.state != .ready)
     }
 
     /// In a row; sideways, one over the other.
-    private func lensRow(_ chosen: String, tone: ControlButtonStyle.Tone, id: String, pick: @escaping (CaptureCamera) -> Void) -> some View {
+    private func lensRow(_ chosen: String, tone: ControlButtonStyle.Tone, id: String, front: Bool = false, pick: @escaping (CaptureCamera) -> Void) -> some View {
         (sideways ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 4))) {
-            ForEach([CaptureCamera.ultraWide, .main, .telephoto]) { lens in
+            ForEach([CaptureCamera.ultraWide, .main, .telephoto] + (front && CaptureCamera.shown.contains(.front) ? [.front] : [])) { lens in
                 let on = chosen == lens.rawValue
                 Button {
                     pick(lens)
                 } label: {
                     VStack(spacing: 1) {
-                        Text(CaptureCamera.factors[lens] ?? "").font(.system(size: 15, weight: .semibold))
+                        // The front camera has no factor: Apple's glyph for the camera turned round.
+                        if let factor = CaptureCamera.factors[lens] {
+                            Text(factor).font(.system(size: 15, weight: .semibold))
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera").font(.system(size: 15, weight: .semibold))
+                        }
                         if on { Text(lens.name).font(.caption2) }
                     }
                     // Narrower than the other chips, as Apple's camera's lens buttons are: 6 points a side.
@@ -1734,7 +1781,7 @@ struct PhotoModeView: View {
         ZStack {
             Color.black
             if let layer = model.layer {
-                PhotoPreview(layer: layer, colour: model.inPhotoFormat ? nil : model.colour, turned: model.turned, press: press) { p in
+                PhotoPreview(layer: layer, colour: model.inPhotoFormat ? nil : model.colour, turned: model.turned, mirrored: lens == .front, press: press) { p in
                     // With a menu open the tap closes it, and focuses nothing.
                     if closeMenus() { return }
                     if model.focus(atLayerPoint: p) {
@@ -1800,8 +1847,8 @@ struct PhotoModeView: View {
 
     /// At the thumb's edge of the picture, after a tap that focused.
     private var focusSlider: some View {
-        FocusSlider(lens: model.handLens ?? model.lensNow.position, byHand: model.handLens != nil, nearest: model.lensNow.nearest, tap: focusTaps,
-                    set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, gone: { focusing = false })
+        FocusSlider(lens: model.handLens ?? model.lensNow.position, locked: model.focusLocked, nearest: model.lensNow.nearest, tap: focusTaps,
+                    set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, lock: { model.lockFocus() }, gone: { focusing = false })
             .padding(8)
             .task {
                 while !Task.isCancelled {
@@ -1928,6 +1975,8 @@ private struct PhotoPreview: UIViewRepresentable {
     /// The same frames in colour, drawn over it where it shows them, turned as it turns them.
     let colour: CALayer?
     let turned: CGFloat
+    /// The front camera's: the colour picture as a mirror shows it, as the preview under it is.
+    var mirrored = false
     /// Camera Control or a volume button pressed: the shutter.
     let press: () -> Void
     let tap: (CGPoint) -> Void
@@ -1936,6 +1985,7 @@ private struct PhotoPreview: UIViewRepresentable {
         var shown: AVCaptureVideoPreviewLayer?
         var colour: CALayer?
         var turned: CGFloat = 90
+        var mirrored = false
         var tap: ((CGPoint) -> Void)?
         var press: (() -> Void)?
 
@@ -1943,15 +1993,21 @@ private struct PhotoPreview: UIViewRepresentable {
             super.layoutSubviews()
             shown?.frame = bounds
             guard let colour, colour.superlayer === layer else { return }
-            // The whole frame in the view, as the preview under it fits it: 4224 × 3024, a little longer than 4:3.
+            // The whole frame in the view, as the preview under it fits it: 4224 × 3024, a little longer than 4:3; the
+            // front camera's frames stand, 3024 × 4224, and are not turned (the colour layer says its frames' shape once
+            // it has one, and asks for this layout then: StillMonitor).
             let side = Int(turned.rounded()) % 180 != 0
-            let shape = side ? CGSize(width: 3024, height: 4224) : CGSize(width: 4224, height: 3024)
+            var frame = CGSize(width: 4224, height: 3024)
+            if let drawn = (colour as? CAMetalLayer)?.drawableSize, drawn.width > 0, drawn.height > 0 { frame = drawn }
+            let shape = side ? CGSize(width: frame.height, height: frame.width) : frame
             let r = AVMakeRect(aspectRatio: shape, insideRect: bounds)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             colour.bounds = CGRect(x: 0, y: 0, width: side ? r.height : r.width, height: side ? r.width : r.height)
             colour.position = CGPoint(x: r.midX, y: r.midY)
-            colour.setAffineTransform(CGAffineTransform(rotationAngle: turned * .pi / 180))
+            // Mirrored on the screen: left for right after the turn.
+            let turn = CGAffineTransform(rotationAngle: turned * .pi / 180)
+            colour.setAffineTransform(mirrored ? turn.concatenating(CGAffineTransform(scaleX: -1, y: 1)) : turn)
             CATransaction.commit()
         }
 
@@ -1979,7 +2035,7 @@ private struct PhotoPreview: UIViewRepresentable {
             if let colour { v.layer.addSublayer(colour) }
             v.colour = colour
         }
-        v.turned = turned
+        (v.turned, v.mirrored) = (turned, mirrored)
         v.setNeedsLayout()
     }
 }

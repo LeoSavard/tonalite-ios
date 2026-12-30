@@ -101,6 +101,8 @@ public struct ServerClipEdit: Codable, Equatable, Sendable {
     /// `video.steady`.
     public static func notYet(_ edit: ClipEdit, on caps: Capabilities) -> String? {
         if edit.steady != nil, !caps.steadiesClips { return "Your server can’t steady a clip: the render would not be this clip. Turn Steady the picture off to render it there." }
+        // No server frames a clip on its people yet (docs/PEER.md, P-90).
+        if edit.framing != nil { return "Your server can’t follow the people in a clip yet: the render would not be this clip. Turn Follow the people off to render it there." }
         return nil
     }
 }

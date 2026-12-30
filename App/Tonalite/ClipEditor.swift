@@ -107,9 +107,10 @@ final class ClipModel {
         if timeline.project.items.first?.key != key || timeline.project.length != clip.duration {
             timeline.project = Self.alone(key, in: library)
         }
-        // In the clip's own shape, upright as turned (a portrait take is shown portrait), its long side a new
-        // timeline's (3840), so the viewer's picture is as fine as it was.
-        if let size = await Self.upright(clip.url, turns: library.turns[key] ?? 0), size.width > 0, size.height > 0 {
+        // In the clip's own shape, upright as turned (a portrait take is shown portrait) and as its grade crops it, its
+        // long side a new timeline's (3840), so the viewer's picture is as fine as it was.
+        if let whole = await Self.upright(clip.url, turns: library.turns[key] ?? 0), whole.width > 0, whole.height > 0 {
+            let size = Grade.size(of: (Double(whole.width), Double(whole.height)), grade: Grade.drawn(piece: nil, clip: edit.grade))
             let long = Double(Project.create(name: "").width), k = long / Double(max(size.width, size.height))
             let w = max(16, Int((size.width * k / 2).rounded()) * 2), h = max(16, Int((size.height * k / 2).rounded()) * 2)
             if timeline.project.width != w || timeline.project.height != h { (timeline.project.width, timeline.project.height) = (w, h) }
@@ -174,6 +175,28 @@ final class ClipModel {
         }
     }
 
+    /// Framed on its people, from where the camera found them while it recorded (Cut's Framing.swift). Off: the
+    /// whole picture again; the take itself never changes.
+    func setFraming(_ on: Bool, closeness: Double? = nil) {
+        guard on else { change { $0.framing = nil }; return }
+        guard let url = clip?.url else { return }
+        let close = closeness ?? edit.framing?.closeness ?? Framing.closenessDefault
+        Task {
+            do {
+                if let framing = try await Task.detached(priority: .userInitiated, operation: { try await SteadyAnalysis.framing(url, closeness: close) }).value {
+                    change { $0.framing = framing }
+                } else {
+                    library.problem = "The camera found nobody in this take: there is nothing to follow."
+                }
+            } catch {
+                library.problem = "The people could not be followed: \(error)"
+            }
+        }
+    }
+
+    /// The take has where its people were beside its film.
+    var hasPeople: Bool { clip.map { SteadyAnalysis.hasPeople($0.url) } ?? false }
+
     /// The clip is a take of Tonalité's camera, with the phone's motion beside its film.
     var hasMotion: Bool { clip.map { SteadyAnalysis.hasMotion($0.url) } ?? false }
 
@@ -225,6 +248,8 @@ struct ClipEditorView: View {
     @State private var jobs = ServerJobs.shared
     @State private var serverClips = ServerClips.shared
     @State private var deleting = false
+    /// The closeness being dragged, until the finger lifts.
+    @State private var closeness: Double?
     @State private var removing = false
     @Environment(\.dismiss) private var dismiss
 
@@ -240,6 +265,7 @@ struct ClipEditorView: View {
         if !Grade.isNone(e.grade) { parts.append("graded") }
         if e.muted { parts.append("muted") } else if e.volumeDB != 0 { parts.append(String(format: "%+.1f dB", e.volumeDB)) }
         if let s = e.steady { parts.append(s.byMotion ? "steadied by motion" : "steadied") }
+        if e.framing != nil { parts.append("follows the people") }
         return parts.isEmpty ? "As it came" : parts.joined(separator: " · ").capitalizedFirst
     }
 
@@ -260,6 +286,7 @@ struct ClipEditorView: View {
                 grade
                 sound
                 steady
+                if model.hasPeople || model.edit.framing != nil { framing }
                 if ServerClips.isServer(key) { onYourServer } else { server }
             }
             .padding(16)
@@ -430,6 +457,33 @@ struct ClipEditorView: View {
                     .font(.footnote).foregroundStyle(Color.fg2)
             } else {
                 Text("Your server can render films it developed from its takes (Settings → Your server).")
+                    .font(.footnote).foregroundStyle(Color.fg2)
+            }
+        }
+    }
+
+    /// Follow the people: offered where the take has them beside its film (a take of Tonalité's camera).
+    private var framing: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading("Framing")
+            Toggle("Follow the people", isOn: Binding(get: { model.edit.framing != nil }, set: { model.setFraming($0) }))
+                .identified("clip.framing")
+            if let f = model.edit.framing {
+                HStack {
+                    Text("How close").font(.footnote).foregroundStyle(Color.fg2)
+                    Slider(value: Binding(get: { closeness ?? f.closeness }, set: { closeness = $0 }), in: Framing.closenessRange, step: 0.05) { editing in
+                        if !editing, let c = closeness { model.setFraming(true, closeness: c); closeness = nil }
+                    }
+                    .tint(Color.pick)
+                    .accessibilityLabel("How close")
+                    .identified("clip.framing.close")
+                }
+                Text(String(format: "The picture follows the people the camera found, enlarged up to %.1f times. Off shows the whole take again.",
+                            f.mostEnlarged))
+                    .font(.footnote).foregroundStyle(Color.fg2)
+                    .identified("clip.framing.how")
+            } else {
+                Text("The camera noted where the people were. The picture can follow them; the take keeps its whole frame.")
                     .font(.footnote).foregroundStyle(Color.fg2)
             }
         }

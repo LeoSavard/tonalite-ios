@@ -481,24 +481,34 @@ public actor FootageQueue {
     /// Sends what is waiting, take after take, file after file, piece after piece, until everything is on the server
     /// or something stops it: the network (the queue keeps its place; run it again later), the task being cancelled
     /// (the system ending the time it gave in the background: the same), or the server's refusal (kept as the take's
-    /// `problem`). Throws only when the device is no longer paired.
-    public func run(client: ServerClient, server: URL, token: String,
-                    progress: (@Sendable (Progress) -> Void)? = nil) async throws {
-        for i in entries.indices where !entries[i].isOnServer {
+    /// `problem`). Throws only when the device is no longer paired. `diary`: how each take went, for the app's diary: no
+    /// name in it.
+    public func run(client: ServerClient, server: URL, token: String, progress: (@Sendable (Progress) -> Void)? = nil,
+                    diary: (@Sendable (String) -> Void)? = nil) async throws {
+        let waiting = entries.indices.filter { !entries[$0].isOnServer }
+        for (k, i) in waiting.enumerated() {
             entries[i].problem = nil
+            let files = entries[i].files.filter { !$0.isOnServer }, began = Date()
+            let what = "take \(k + 1) of \(waiting.count)"
+            diary?("\(what): \(files.count) file(s), \(DiaryWords.size(files.reduce(0) { $0 + $1.size - $1.sent })) to go")
             do {
                 try await send(i, client: client, server: server, token: token, progress: progress)
+                diary?("\(what): " + (entries[i].checked ? "on the server, checked" : "the server’s copy differs") + ", \(DiaryWords.seconds(since: began))")
             } catch let e as ServerError where e.unpaired {
+                diary?("\(what): \(DiaryWords.why(e))")
                 save()
                 throw e
             } catch ServerError.unreachable(let why) where !Task.isCancelled {
+                diary?("\(what): \(DiaryWords.why(ServerError.unreachable(why))), after \(DiaryWords.seconds(since: began))")
                 entries[i].problem = "Couldn’t reach your server: \(why)"
                 save()
                 return
             } catch where Task.isCancelled || error is CancellationError {
+                diary?("\(what): stopped after \(DiaryWords.seconds(since: began))")
                 save()
                 return
             } catch {
+                diary?("\(what): \(DiaryWords.why(error))")
                 entries[i].problem = "\(error)"
             }
             save()

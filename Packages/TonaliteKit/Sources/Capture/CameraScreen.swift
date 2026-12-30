@@ -6,7 +6,7 @@
 // mosaic, the sensor's frame through the monitor (NLECapture's SensorMonitor), in a look (HLG, or a standard-range
 // picture), with zebras or false colour judged by the sensels, its waveforms in stops under the sensor's clip with
 // middle grey marked, and the share of the frame clipped; recording developed, the output developed small. Tap to
-// focus and expose there, hold to keep both where they settle, double-tap to go back to the
+// focus and expose there, hold to keep the exposure where it settles, double-tap to go back to the
 // centre; exposure compensation; record and stop. Two layouts: the full one, the picture as large as it fits over a
 // grid of the controls, each two taps deep as in Final Cut Camera (CameraControlsView.swift), the tools among them
 // (the waveform, zebras or false colour, the look; the chosen one tapped again is off), the settings as a sheet; and the monitoring
@@ -180,6 +180,8 @@ public final class CameraModel: ObservableObject {
     @Published public var aspect: CGFloat = 4216.0 / 3016.0
     /// The preview's turn on screen, in degrees, for how the interface is held.
     @Published public var turn = 90
+    /// The camera's frames stand: they come already turned a quarter, upright with the phone upright.
+    @Published public var framesStand = false
     @Published public var mark: (point: CGPoint, held: Bool)?
     /// The shutter, ISO, white balance, focus, orientation and playback rate, as the screen has set them.
     @Published public var controls = CameraControls()
@@ -187,6 +189,8 @@ public final class CameraModel: ObservableObject {
     @Published public var fps = 30
     /// The lens the camera was opened with.
     @Published public var lens = CaptureCamera.main
+    /// What stopped the camera when it did not start, as the camera said it.
+    @Published public var failure: String?
     /// Whether the camera may be opened again with other settings: between takes, and when it did not start, so that
     /// a lens or a rate it refused can be changed without leaving the screen (the owner, 2026-12-27).
     public var canOpenAgain: Bool {
@@ -234,6 +238,14 @@ public final class CameraModel: ObservableObject {
 
     public func start(lab: CameraHost, settings: RecordSettings) {
         guard record == nil, !closing else { return }
+        #if targetEnvironment(simulator)
+        // No microphone is read there: a level that stands still, so that the meter has its place on the screen.
+        levels = [(-24, -11), (-27, -13)]
+        // Nor is there a camera: the picture's place is the one the lens's frames have on the phone, once it has opened.
+        DispatchQueue.main.async { [self] in
+            (aspect, framesStand) = settings.camera == .front ? (3018.0 / 4218.0, true) : (4216.0 / 3016.0, false)
+        }
+        #endif
         self.lab = lab
         previewMode = settings.shownPreview
         waveformsOn = settings.waveforms
@@ -263,6 +275,7 @@ public final class CameraModel: ObservableObject {
                 try r.open()
                 let range = r.biasRange
                 DispatchQueue.main.async { [self] in
+                    failure = nil
                     // Closed while the camera was starting: let it go at once.
                     if closing {
                         work.async {
@@ -273,6 +286,8 @@ public final class CameraModel: ObservableObject {
                     }
                     (record, dir, biasRange) = (r, d, range)
                     aspect = r.outputSize.width / r.outputSize.height
+                    // The front camera's frames stand, upright as the phone is held upright (FrameShape.swift).
+                    framesStand = r.outputSize.width < r.outputSize.height
                     if settings.shownPreview == .camera {
                         // As the sensor reads it, like ours: the view turns it for how the phone is held.
                         let l = r.previewLayer()
@@ -283,9 +298,9 @@ public final class CameraModel: ObservableObject {
                     if let m = r.monitor {
                         r.setMonitor(look: look, overlay: overlay)
                         r.setWaveform(waveform)
-                        screen.attach(m, fps: settings.fps)
+                        screen.attach(m, fps: r.runsAt)
                     } else {
-                        screen.attach(r.preview, fps: settings.fps)
+                        screen.attach(r.preview, fps: r.runsAt)
                     }
                     monitoring = r.monitor != nil
                     // Opened again, for a new rate or after the photo camera: at the compensation the screen shows.
@@ -307,6 +322,8 @@ public final class CameraModel: ObservableObject {
                     self.state = .failed(why.contains("frames a second") ? why
                         : lens == .main ? "The camera didn't start. Leave it and open it again."
                         : "The \(lens.label) camera didn't start. Choose another lens, or leave and open it again.")
+                    // What stopped it, as the camera said it: small under the message, for a report of it.
+                    self.failure = why.contains("frames a second") ? nil : why
                 }
             }
         }
@@ -496,6 +513,8 @@ public final class CameraModel: ObservableObject {
     }
 
     public func focus(at point: CGPoint, shownAt where_: CGPoint, hold: Bool) {
+        // Lock is meant for the focus found before this tap: it holds that, not the next one.
+        if lockingFocus { focus(lens: record?.lens?.position ?? status.lensPosition) }
         record?.focus(at: point, hold: hold)
         (focusedAt, focusTaps, focusing) = (point, focusTaps + 1, true)
         mark = (where_, hold)
@@ -510,12 +529,31 @@ public final class CameraModel: ObservableObject {
     public private(set) var focusTaps = 0
     private var focusedAt = CGPoint(x: 0.5, y: 0.5)
 
+    /// Lock was tapped, and the lens has not stopped yet.
+    @Published public private(set) var lockingFocus = false
+    private var lockTask: Task<Void, Never>?
+    public var focusLocked: Bool { controls.focus == .manual || lockingFocus }
+
+    /// The focus held where the camera finds it, the exposure left alone (FocusLock.swift).
+    public func lockFocus() {
+        guard !focusLocked else { return }
+        lockingFocus = true
+        lockTask = Task { @MainActor [weak self] in
+            let at = await FocusLock.settled { self?.record?.lens }
+            guard let self, !Task.isCancelled else { return }
+            focus(lens: at ?? status.lensPosition)
+        }
+    }
+
     /// The lens by hand, or by itself again where it was last tapped.
     public func focus(lens: Float?) {
+        lockTask?.cancel()
+        lockingFocus = false
         var c = controls
         if let lens { (c.focus, c.lensPosition) = (.manual, lens) } else { c.focus = .auto }
         setControls(c)
-        if lens == nil { record?.focus(at: focusedAt) }
+        // The focus alone: an exposure held by a long press stays held.
+        if lens == nil { record?.focus(at: focusedAt, exposing: false) }
     }
 
     /// The controls changed on the screen: the camera follows at once, and the next take is turned and plays as they
@@ -554,7 +592,8 @@ public final class CameraModel: ObservableObject {
     }
 
     public func resetFocus() {
-        record?.focus(at: CGPoint(x: 0.5, y: 0.5))
+        focusedAt = CGPoint(x: 0.5, y: 0.5)
+        record?.focus(at: focusedAt)
         mark = nil
     }
 
@@ -600,6 +639,10 @@ public final class PreviewSurface: UIView {
         }
     }
     public var onTurn: ((Int) -> Void)?
+    /// The front camera's picture: turned and mirrored as that side asks.
+    public var front = false
+    /// Its frames stand, already upright with the phone upright: turned a quarter less.
+    public var framesStand = false
     /// A point of the frame (0 to 1, as the sensor reads it), where it was tapped in this view, and whether to hold.
     public var onFocus: ((CGPoint, CGPoint, Bool) -> Void)?
     public var onReset: (() -> Void)?
@@ -622,14 +665,21 @@ public final class PreviewSurface: UIView {
 
     public override func layoutSubviews() {
         super.layoutSubviews()
-        // The sensor's frames are landscape, top of the phone to the left; the interface may be held any way.
-        let t: Int
+        // The sensor's frames are landscape, top of the phone to the left; the interface may be held any way. The
+        // front camera looks the other way: lying, its frames are the other way up.
+        var t: Int
         switch window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait {
         case .landscapeRight: t = 0
         case .landscapeLeft: t = 180
         case .portraitUpsideDown: t = 270
         default: t = 90
         }
+        if front, t % 180 == 0 { t = (t + 180) % 360 }
+        if framesStand { t = (t + 270) % 360 }
+        #if targetEnvironment(simulator)
+        // How the picture is laid, for the tests: there is none there to look at.
+        accessibilityValue = "turned \(t)\(front ? ", mirrored" : "")"
+        #endif
         if t != turn {
             turn = t
             let report = onTurn
@@ -643,7 +693,11 @@ public final class PreviewSurface: UIView {
         CATransaction.setDisableActions(true)
         l.bounds = CGRect(x: 0, y: 0, width: side ? b.height : b.width, height: side ? b.width : b.height)
         l.position = CGPoint(x: b.midX, y: b.midY)
-        l.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(t) * .pi / 180))
+        // The front camera's picture as a mirror shows it (the movie is not mirrored): flipped left to right on the
+        // screen, after the turn.
+        var turnIt = CGAffineTransform(rotationAngle: CGFloat(t) * .pi / 180)
+        if front { turnIt = turnIt.concatenating(CGAffineTransform(scaleX: -1, y: 1)) }
+        l.setAffineTransform(turnIt)
         CATransaction.commit()
     }
 
@@ -672,6 +726,16 @@ public struct PreviewView: UIViewRepresentable {
     /// The layer to show, passed in rather than read from the model: SwiftUI updates a view whose inputs change, and
     /// the camera's own preview layer arrives after the view is made (with only the model, it stayed black).
     public let shown: CALayer
+    /// The front camera's, and whether its frames stand: passed in for the same reason. Read from the model, they were not
+    /// looked at again when the lens was changed with the camera open, and the front picture lay on its side, small and not
+    /// mirrored (the owner's phone, 2026-12-29).
+    public let front: Bool
+    public let framesStand: Bool
+    /// How the screen is held: turned straight from one side to the other it keeps its size, so iOS lays nothing again by itself,
+    /// and the picture stayed as it was, upside down (the owner's phone, 2026-12-29).
+    public let held: UIInterfaceOrientation
+    /// The volume buttons are the sound's, heard in headphones, and not the shutter's.
+    public let volumeIsSound: Bool
 
     public func makeUIView(context: Context) -> PreviewSurface {
         let v = PreviewSurface()
@@ -685,7 +749,8 @@ public struct PreviewView: UIViewRepresentable {
 
     public func updateUIView(_ v: PreviewSurface, context: Context) {
         if v.layerToShow !== shown { v.layerToShow = shown }
-        v.shutter?.isEnabled = !(model.listening && model.headphones != nil)
+        (v.front, v.framesStand) = (front, framesStand)
+        v.shutter?.isEnabled = !volumeIsSound
         v.setNeedsLayout()
     }
 }
@@ -795,13 +860,14 @@ public struct CameraView: View {
                 Group {
                 if wide {
                     // Sideways (the owner, 2026-12-23: "make the side controls of the video camera stick to the side of
-                    // the screen using less space"): the controls in a narrow column against the hand's edge, the
-                    // sound's level standing between it and the picture, and the picture as large as the rest allows,
-                    // the whole height with no strip above it. It was a 340-point block with the meter over the top.
+                    // the screen using less space"): the controls in a narrow column against the hand's edge, and the
+                    // picture as large as the rest allows, the whole height with no strip above it. It was a 340-point
+                    // block with the meter over the top. The sound's level stands at the end of the screen opposite the
+                    // controls (the owner, 2026-12-28), in ground nothing else uses.
                     HStack(spacing: 8) {
-                        if controlsOnLeft { sideControls; levelMeterStanding }
+                        if controlsOnLeft { sideControls } else { levelMeterStanding }
                         preview.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if !controlsOnLeft { levelMeterStanding; sideControls }
+                        if controlsOnLeft { levelMeterStanding } else { sideControls }
                     }
                 } else {
                     // The sound's level in the middle of the grey between the island and the picture; the picture from wall
@@ -816,9 +882,11 @@ public struct CameraView: View {
                     .padding(.bottom, CameraEdges.bottom)
                 }
                 }
-                .padding(.leading, edges.leading).padding(.trailing, edges.trailing)
+                .padding(.leading, wide && !controlsOnLeft ? CameraEdges.level(safe, atLeft: true) : edges.leading)
+                .padding(.trailing, wide && controlsOnLeft ? CameraEdges.level(safe, atLeft: false) : edges.trailing)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(turning ? 0 : 1)
+                if leavesEasily { BackArea { model.close { dismiss() } } }
                 closeOrStop.padding(.leading, CameraEdges.backLeading).padding(.top, CameraEdges.backTop).opacity(turning ? 0 : 1)
             }
             .background(TurnWatcher { now in
@@ -826,6 +894,7 @@ public struct CameraView: View {
                 withAnimation(now ? nil : .easeOut(duration: 0.2)) { turning = now }
             })
             .frame(width: full.width, height: full.height)
+            .backSwipe(leavesEasily) { model.close { dismiss() } }
             .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
@@ -890,7 +959,8 @@ public struct CameraView: View {
     /// and what clips, and false colour's key.
     private var preview: some View {
         let side = model.turn % 180 != 0
-        return PreviewView(model: model, shown: model.shownLayer)
+        return PreviewView(model: model, shown: model.shownLayer, front: model.lens == .front, framesStand: model.framesStand,
+                           held: CameraEdges.held, volumeIsSound: model.listening && model.headphones != nil)
             .identified("camera.picture")
             .aspectRatio(side ? 1 / model.aspect : model.aspect, contentMode: .fit)
             // A tap on the picture beside an open menu closes it, and focuses nothing (the owner, 2026-12-24: "I want the
@@ -908,10 +978,10 @@ public struct CameraView: View {
             }
             .overlay(alignment: controlsOnLeft ? .leading : .trailing) {
                 if model.focusing, open == nil {
-                    let byHand = model.controls.focus == .manual
-                    FocusSlider(lens: byHand ? model.controls.lensPosition : model.status.lensPosition, byHand: byHand,
+                    FocusSlider(lens: model.controls.focus == .manual ? model.controls.lensPosition : model.status.lensPosition, locked: model.focusLocked,
                                 nearest: model.status.nearest > 0 ? model.status.nearest : nil, tap: model.focusTaps,
-                                set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, gone: { model.focusing = false })
+                                set: { model.focus(lens: $0) }, auto: { model.focus(lens: nil) }, lock: { model.lockFocus() },
+                                gone: { model.focusing = false })
                         .padding(8)
                 }
             }
@@ -937,7 +1007,14 @@ public struct CameraView: View {
             .overlay {
                 switch model.state {
                 case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
-                case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).padding().overPicture()
+                case .failed(let why):
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(why).font(.subheadline).foregroundStyle(Color.danger)
+                        if let detail = model.failure {
+                            Text(detail).font(.caption).foregroundStyle(Color.fg2).identified("camera.failure")
+                        }
+                    }
+                    .padding().overPicture()
                 default: EmptyView()
                 }
             }
@@ -947,7 +1024,9 @@ public struct CameraView: View {
         HStack(spacing: 6) {
             if model.state == .recording { Circle().fill(Color.danger).frame(width: 10, height: 10) }
             Text(recordLabel).font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Color.fg)
-            if model.status.held { Text("AE/AF held").font(.footnote).foregroundStyle(Color.pick) }
+            if let held = FocusLock.held(exposure: model.status.exposurePressed, focus: model.status.held) {
+                Text(held).font(.footnote).foregroundStyle(Color.pick).identified("camera.held")
+            }
             if model.monitoring, let e = model.status.exposure {
                 // The sensor's own: the share of the frame clipped, in amber once it is more than a trace.
                 Text(clipText(e.clipped)).font(.footnote.monospacedDigit())
@@ -1014,7 +1093,7 @@ public struct CameraView: View {
         .accessibilityValue(channels.map { String(format: "%.0f dB", $0.peak) }.joined(separator: ", "))
     }
 
-    /// The sound's level standing up beside the picture, held sideways: the same bars as `levelMeter`, from the
+    /// The sound's level standing up at the screen's end, held sideways: the same bars as `levelMeter`, from the
     /// bottom; its name over them. Nothing without a microphone.
     @ViewBuilder private var levelMeterStanding: some View {
         let channels = model.levels.count == 1 ? [model.levels[0], model.levels[0]] : Array(model.levels.prefix(2))
@@ -1042,6 +1121,7 @@ public struct CameraView: View {
         .accessibilityElement()
         .accessibilityLabel("Sound level")
         .accessibilityValue(channels.map { String(format: "%.0f dB", $0.peak) }.joined(separator: ", "))
+        .identified("camera.level")
     }
 
     /// The full view's controls held sideways: a narrow column against the screen's edge (the hand's), the controls
@@ -1071,6 +1151,10 @@ public struct CameraView: View {
 
     /// The column's width held sideways: two small chips side by side.
     static let sideWidth: CGFloat = 164
+
+    /// A swipe from the edge, or a tap beside the way back, closes the camera: not while it records, whose take that would
+    /// end, nor for a plan.
+    private var leavesEasily: Bool { script == nil && model.state != .recording && model.state != .busy }
 
     /// Back to Home, or a plan's Stop.
     @ViewBuilder private var closeOrStop: some View {
@@ -1224,7 +1308,12 @@ public struct CameraView: View {
                     model.restart(lab: lab, settings: settings.record)
                 } label: {
                     VStack(spacing: 1) {
-                        Text(CaptureCamera.factors[lens] ?? "").font(.system(size: 15, weight: .semibold))
+                        // The front camera has no factor: Apple's glyph for the camera turned round.
+                        if let factor = CaptureCamera.factors[lens] {
+                            Text(factor).font(.system(size: 15, weight: .semibold))
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera").font(.system(size: 15, weight: .semibold))
+                        }
                         if on { Text(lens.name).font(.caption2) }
                     }
                     .padding(.horizontal, 6)

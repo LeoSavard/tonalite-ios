@@ -11,6 +11,37 @@
 import SwiftUI
 import UIKit
 
+/// Tells how the screen is held, as it appears and after each turn. In a view's background. Turned straight from one side to the
+/// other the screen keeps its size and its safe edges, so SwiftUI draws nothing again by itself, and the island has changed ends.
+public struct HeldWatcher: UIViewControllerRepresentable {
+    let held: (UIInterfaceOrientation) -> Void
+
+    public init(_ held: @escaping (UIInterfaceOrientation) -> Void) { self.held = held }
+
+    public func makeUIViewController(context: Context) -> Controller { Controller() }
+    public func updateUIViewController(_ c: Controller, context: Context) { c.held = held }
+
+    public final class Controller: UIViewController {
+        var held: ((UIInterfaceOrientation) -> Void)?
+
+        private func tell() {
+            guard let now = view.window?.windowScene?.effectiveGeometry.interfaceOrientation else { return }
+            held?(now)
+        }
+
+        public override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            tell()
+        }
+
+        public override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+            super.viewWillTransition(to: size, with: coordinator)
+            // Within the turn, so that what moves for it moves with it.
+            coordinator.animate(alongsideTransition: { [weak self] _ in self?.tell() }, completion: { [weak self] _ in self?.tell() })
+        }
+    }
+}
+
 /// Tells when the screen is turning, and has the system's own animation of it skipped. In a view's background.
 struct TurnWatcher: UIViewControllerRepresentable {
     /// True as the turn begins, false when the screen has its new shape.

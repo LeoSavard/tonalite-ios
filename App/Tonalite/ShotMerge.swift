@@ -118,6 +118,7 @@ final class ShotMerge {
             return true
         } catch {
             let why = "The merge failed: " + (error as NSError).localizedDescription
+            Takes.shared.say("merge: \(folder.lastPathComponent) failed: \(Diagnostics.why(error))")
             problem = why
             failed(why)
             return false

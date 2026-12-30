@@ -45,15 +45,28 @@ final class CameraScreensCrawl: XCTestCase {
         app.buttons["photo.info"].tap()
         // A tap on the picture brings the focus slider at the thumb's edge; moved, it stays, with Auto; let be, it goes.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35)).tap()
-        let slider = app.descendants(matching: .any)["focus.slider"].firstMatch, auto = app.buttons["focus.auto"]
+        let slider = app.descendants(matching: .any)["focus.slider"].firstMatch, auto = app.buttons["focus.auto"], lock = app.buttons["focus.lock"]
         XCTAssertTrue(slider.waitForExistence(timeout: 3), "a tap brought no focus slider")
         XCTAssertGreaterThan(slider.frame.midX, app.frame.width * 0.8, "it is not at the edge")
+        // Auto over it, Lock under it (the owner, 2026-12-28). Locked, it stays, through a tap on the picture too; Lock again lets go.
+        XCTAssertTrue(auto.isSelected && !lock.isSelected, "the camera's own focus is not what is lit")
+        XCTAssertLessThan(auto.frame.maxY, lock.frame.minY - 150, "Auto and Lock are not at the slider's two ends")
+        keep(app, "the focus slider, on Auto")
+        lock.tap()
+        XCTAssertTrue(lock.isSelected && !auto.isSelected, "Lock is not lit")
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        XCTAssertTrue(slider.exists, "locked, it left")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)).tap()
+        XCTAssertTrue(lock.isSelected, "a tap on the picture unlocked the focus")
+        keep(app, "the focus slider, locked")
+        lock.tap()
+        XCTAssertTrue(auto.isSelected && !lock.isSelected, "Lock again did not let go")
         let knob = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         knob.press(forDuration: 0.05, thenDragTo: knob.withOffset(CGVector(dx: 0, dy: 60)))
-        XCTAssertTrue(auto.waitForExistence(timeout: 3), "moved, the focus is not by hand")
-        XCTAssertTrue((slider.value as? String ?? "").hasSuffix("by hand"), "\(slider.value ?? "")")
+        XCTAssertTrue(lock.isSelected, "moved, the focus is not locked")
+        XCTAssertTrue((slider.value as? String ?? "").hasSuffix("locked"), "\(slider.value ?? "")")
         RunLoop.current.run(until: Date().addingTimeInterval(5))
-        XCTAssertTrue(slider.exists, "by hand, it left")
+        XCTAssertTrue(slider.exists, "moved by hand, it left")
         keep(app, "the focus slider")
         auto.tap()
         let until = Date().addingTimeInterval(8)
@@ -126,6 +139,22 @@ final class CameraScreensCrawl: XCTestCase {
                 XCTAssertGreaterThan(edge, screen.width - 40, "an empty strip at the right")
             }
             keep(app, "photo mode, turned \(side)")
+            // The focus slider, with Auto and Lock at its ends, stands within the picture's height.
+            app.otherElements["photo.picture"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)).tap()
+            let auto = app.buttons["focus.auto"], lock = app.buttons["focus.lock"]
+            XCTAssertTrue(auto.waitForExistence(timeout: 3), "a tap brought no focus slider")
+            keep(app, "the focus slider, turned \(side)")
+            for (name, button) in [("Auto", auto), ("Lock", lock)] {
+                let f = button.frame
+                XCTAssertTrue(picture.contains(f), "\(name) at \(f) does not fit the picture at \(picture)")
+            }
+            // Reached by a finger: Lock, then Auto.
+            lock.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(lock.isSelected, "Lock does not answer, turned \(side)")
+            auto.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(auto.isSelected, "Auto does not answer, turned \(side)")
+            XCTAssertTrue(auto.isHittable && lock.isHittable, "something lies over Auto or Lock, turned \(side)")
+            XCTAssertTrue(auto.waitForNonExistence(timeout: 10), "on Auto, the slider stays")
         }
         app.buttons["photo.series"].tap()
         XCTAssertTrue(app.buttons["photo.hdr"].waitForExistence(timeout: 3) && app.buttons["photo.hdr"].isHittable, "Mode's menu is out of reach")
@@ -300,6 +329,11 @@ final class CameraScreensCrawl: XCTestCase {
             let b = app.buttons["camera.lens.\(lens)"]
             XCTAssertTrue(b.exists && picture.contains(b.frame), "video has no \(lens) lens on the picture's foot")
         }
+        // The lens is kept from one run to the next, whichever a run stopped half-way left lit.
+        if !app.buttons["camera.lens.main"].isSelected {
+            app.buttons["camera.lens.main"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+        }
         XCTAssertTrue(app.buttons["camera.lens.main"].isSelected, "the main lens is not the one lit")
         // A touch where the lens is chooses it: the camera opens again with it (and here, with no camera, fails again).
         app.buttons["camera.lens.telephoto"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -307,9 +341,20 @@ final class CameraScreensCrawl: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.telephoto"])], timeout: 10),
                        .completed, "a touch on the telephoto's button did not choose it")
         keep(app, "video mode, the telephoto chosen")
-        app.buttons["camera.lens.main"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.main"])], timeout: 10),
-                       .completed, "a touch on the main lens's button did not choose it")
+        // The front lens, whose frames stand where the others' lie: its picture has the same place on the screen, upright, and so
+        // has the main lens's after it (the owner's phone, 2026-12-29: chosen with the camera open, it lay on its side).
+        let shown = app.descendants(matching: .any)["camera.picture"].firstMatch
+        for lens in ["front", "main"] {
+            app.buttons["camera.lens.\(lens)"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.\(lens)"])], timeout: 10),
+                           .completed, "a touch on the \(lens) lens's button did not choose it")
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            keep(app, "video mode, the \(lens) lens chosen")
+            // Turned as its frames need, and the front one as a mirror shows it.
+            XCTAssertEqual(shown.value as? String, lens == "front" ? "turned 0, mirrored" : "turned 90", "\(lens): how the picture is laid")
+            XCTAssertEqual(shown.frame.height, picture.height, accuracy: 3, "\(lens): the picture is \(shown.frame.size), not \(picture.size)")
+            XCTAssertEqual(shown.frame.width, picture.width, accuracy: 3, "\(lens): the picture is \(shown.frame.size), not \(picture.size)")
+        }
         XCTAssertTrue(app.buttons["Settings"].firstMatch.isEnabled, "the camera's settings cannot be opened")
         photo.tap()
         XCTAssertTrue(shutter.waitForExistence(timeout: 15), "photo mode did not come")
@@ -317,6 +362,79 @@ final class CameraScreensCrawl: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         keep(app, "a panorama")
         app.buttons["photo.panorama"].tap()
+    }
+
+    /// Held sideways, the sound's level stands at the end of the screen opposite the controls (the owner, 2026-12-28), for either hand
+    /// and whichever way the phone is turned: beside the Dynamic Island where that end is the phone's top, clear of it, and nearer
+    /// the edge where it is the phone's foot; over nothing, and the picture as large as it can be.
+    @MainActor
+    func testTheLevelStandsOppositeTheControls() throws {
+        continueAfterFailure = false
+        for hand in ["right", "left"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-TonaliteVideoScreen", "-camera.mode", "video", "-handedness", hand]
+            app.launch()
+            let camera = app.buttons["camera.open"], close = app.buttons["camera.close"]
+            XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+            camera.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 15), "the camera did not open")
+            // Turned to the left, the phone's top is at the screen's left. Back to the first: turned right over, the screen keeps its size.
+            for turn in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .landscapeLeft] {
+                XCUIDevice.shared.orientation = turn
+                RunLoop.current.run(until: Date().addingTimeInterval(2))
+                let name = "\(hand) hand, turned \(turn == .landscapeLeft ? "left" : "right")"
+                keep(app, "the sound's level, \(name)")
+                let level = app.descendants(matching: .any)["camera.level"].firstMatch
+                XCTAssertTrue(level.exists, "\(name): no sound level")
+                let bars = level.frame, screen = app.frame, picture = app.descendants(matching: .any)["camera.picture"].firstMatch.frame
+                let grid = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shutter,'")).firstMatch.frame
+                XCTAssertEqual(grid.midX > screen.midX, hand == "right", "\(name): the controls are not at the hand's side")
+                XCTAssertEqual(bars.midX < screen.midX, hand == "right", "\(name): it is at the controls' end, \(bars)")
+                let inwards = hand == "right" ? bars.minX : screen.maxX - bars.maxX
+                if (turn == .landscapeLeft) == (hand == "right") {
+                    XCTAssertTrue((52...60).contains(inwards), "\(name): it is not just beside the island, \(inwards) in")
+                } else {
+                    XCTAssertTrue((24...36).contains(inwards), "\(name): it is not at the phone's foot, \(inwards) in")
+                }
+                XCTAssertEqual(bars.midY, screen.midY, accuracy: 12, "\(name): it is not half-way up")
+                for (what, other) in [("the picture", picture), ("the way back", close.frame), ("the settings", grid)] {
+                    XCTAssertFalse(bars.intersects(other), "\(name): it is over \(what), \(bars) on \(other)")
+                }
+                XCTAssertGreaterThan(picture.height, screen.height * 0.95, "\(name): the picture is \(picture.size)")
+            }
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+    }
+
+    /// Held sideways, then turned right over to the other side, the video picture is upright each time, with a back lens and with the
+    /// front one (the owner's phone, 2026-12-29: the front picture was upside down on one of the two sides). The screen keeps its
+    /// size from one side to the other, so nothing but the turn itself says that the picture must be laid again.
+    @MainActor
+    func testThePictureIsUprightOnBothSides() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteVideoScreen", "-camera.mode", "video", "-handedness", "right"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        XCTAssertTrue(app.buttons["camera.close"].waitForExistence(timeout: 15), "the camera did not open")
+        let shown = app.descendants(matching: .any)["camera.picture"].firstMatch
+        let lit = NSPredicate(format: "selected == true")
+        // The main lens last: it is kept from one run to the next.
+        for (lens, left, right, up) in [("front", "turned 90, mirrored", "turned 270, mirrored", "turned 0, mirrored"),
+                                        ("main", "turned 0", "turned 180", "turned 90")] {
+            app.buttons["camera.lens.\(lens)"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: lit, object: app.buttons["camera.lens.\(lens)"])], timeout: 10),
+                           .completed, "a touch on the \(lens) lens's button did not choose it")
+            for (side, name, laid) in [(UIDeviceOrientation.landscapeLeft, "left", left), (.landscapeRight, "right", right),
+                                       (.landscapeLeft, "left again", left), (.portrait, "upright", up)] {
+                XCUIDevice.shared.orientation = side
+                RunLoop.current.run(until: Date().addingTimeInterval(2))
+                keep(app, "video, the \(lens) lens, turned \(name)")
+                XCTAssertEqual(shown.value as? String, laid, "\(lens), turned \(name): how the picture is laid")
+            }
+        }
     }
 
     /// Monitoring on, then off: the settings' grid goes and a waveform is in its place, and nothing else moves by a point (the

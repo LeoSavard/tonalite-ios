@@ -51,6 +51,8 @@ enum Metrics {
     /// The tool strip, over the safe area; each group is `stripItem` wide.
     static let strip: CGFloat = 60
     static let stripItem: CGFloat = 64
+    /// The photo editor's bar on its side with no tool open: its buttons one over the other.
+    static let sideBar: CGFloat = 48
     static let icon: CGFloat = 18
     static let controlRadius: CGFloat = 8
     static let cardRadius: CGFloat = 10

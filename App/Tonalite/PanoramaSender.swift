@@ -150,6 +150,8 @@ final class PanoramaSender {
             }
             let job = waiting.removeFirst()
             current = job
+            let began = Date()
+            Diagnostics.note("send: a panorama, \(job.names.count) files, \(waiting.count) more waiting")
             let task = Task {
                 guard let from = await Task.detached(operation: { Self.source(job.folder, names: job.names) }).value else {
                     throw PanoramaSendError.missing(Shot.mergedName(in: job.folder))
@@ -168,13 +170,19 @@ final class PanoramaSender {
             work = nil
             // Not the one going any more: stopped, by the person (`pause`) or the system (`interrupt`).
             guard current?.id == job.id else {
+                Diagnostics.note(String(format: "send: the panorama stopped after %.0f s", Date().timeIntervalSince(began)))
                 if waiting.first?.id == job.id { return }
                 continue
             }
             current = nil
             going[job.id] = nil
             done += 1
-            if case .failure(let error) = result { failures[job.id] = "\(error)" }
+            if case .failure(let error) = result {
+                failures[job.id] = "\(error)"
+                Diagnostics.note("send: the panorama: \(Diagnostics.why(error))")
+            } else {
+                Diagnostics.note(String(format: "send: the panorama is on the server, %.0f s", Date().timeIntervalSince(began)))
+            }
             ended += 1
         }
     }

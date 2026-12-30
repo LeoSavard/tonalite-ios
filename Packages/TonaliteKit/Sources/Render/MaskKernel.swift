@@ -135,24 +135,25 @@ public final class MaskKernel {
     /// over the whole picture before the lens; `ModelMask`), which layers on a model's mask read. `lens`: the
     /// correction `source` went through, for the masks' size (`MaskRaster.lens`): the gradients, the strokes and the
     /// models' masks are read where the lens reads the picture; nil when `source` is the picture as decoded. Nil when
-    /// there are no layers.
+    /// there are no layers. With `scratch` the textures are its own, taken up again from one frame of a film to the next,
+    /// and the masks are not drawn again while the layers and the frame's size are the same and none reads the frame.
     public func encode(
         into commands: MTLCommandBuffer, layers: [MaskLayer], frame: SIMD2<Int>, source: MTLTexture,
         sourceOrigin: SIMD2<Float> = .zero, whiteBalance: Matrix3, models: [String: MTLTexture] = [:],
-        lens: LensModel.Params? = nil
+        lens: LensModel.Params? = nil, scratch: MapScratch? = nil
     ) -> MTLTexture? {
         let layers = Array(layers.prefix(MaskLayer.maxLayers))
         guard !layers.isEmpty else { return nil }
         let size = MaskRaster.size(frameWidth: frame.x, frameHeight: frame.y)
-        let d = MTLTextureDescriptor()
-        d.textureType = .type2DArray
-        d.pixelFormat = .r16Float
-        d.width = size.width
-        d.height = size.height
-        d.arrayLength = layers.count
-        d.usage = [.shaderRead, .shaderWrite]
-        d.storageMode = .private
-        guard let texture = device.makeTexture(descriptor: d), let encoder = commands.makeComputeCommandEncoder() else { return nil }
+        let made = scratch.map { $0.slices(device, width: size.width, height: size.height, count: layers.count, label: "masks", format: .r16Float) }
+            ?? Self.slices(device, width: size.width, height: size.height, count: layers.count, format: .r16Float)
+        guard let texture = made else { return nil }
+        if let scratch {
+            if let last = scratch.masksFor, last.layers == layers, last.frame == frame { return texture }
+            let still = models.isEmpty && lens == nil && !layers.contains { $0.mask == MaskLayer.colorKind }
+            scratch.masksFor = still ? (layers, frame) : nil
+        }
+        guard let encoder = commands.makeComputeCommandEncoder() else { return nil }
         encoder.label = "masks"
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(texture, index: 0)
@@ -228,11 +229,11 @@ public final class MaskKernel {
         // dispatches in order, so each pass reads what the one before wrote.
         for (i, layer) in layers.enumerated() {
             guard let edge = layer.edge, let plan = edge.plan(width: size.width, height: size.height) else { continue }
-            let s = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .r32Float, width: plan.small.width, height: plan.small.height, mipmapped: false)
-            s.usage = [.shaderRead, .shaderWrite]
-            s.storageMode = .private
-            guard let a = device.makeTexture(descriptor: s), let b = device.makeTexture(descriptor: s) else { continue }
+            func working(_ label: String) -> MTLTexture? {
+                scratch.map { $0.texture(device, width: plan.small.width, height: plan.small.height, label: "\(label) \(i)", format: .r32Float) }
+                    ?? LocalMapKernel.texture(device, width: plan.small.width, height: plan.small.height, label: label, format: .r32Float)
+            }
+            guard let a = working("mask edge a"), let b = working("mask edge b") else { continue }
             var e = MaskEdgeParams(
                 a: SIMD4(Float(i), Float(plan.scale), Float(plan.radius), 0),
                 b: SIMD4(0, 0, Float(plan.threshold), Float(plan.ramp)),
@@ -257,6 +258,19 @@ public final class MaskKernel {
         }
         encoder.endEncoding()
         return texture
+    }
+
+    /// A texture of `count` slices, one a layer.
+    static func slices(_ device: MTLDevice, width: Int, height: Int, count: Int, format: MTLPixelFormat) -> MTLTexture? {
+        let d = MTLTextureDescriptor()
+        d.textureType = .type2DArray
+        d.pixelFormat = format
+        d.width = width
+        d.height = height
+        d.arrayLength = count
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        return device.makeTexture(descriptor: d)
     }
 
     private struct MaskEdgeParams {

@@ -112,7 +112,7 @@ public final class LocalMapKernel {
     public func encode(into commands: MTLCommandBuffer, source: MTLTexture) -> RegionMap? { encode(into: commands, source: source, scratch: nil) }
 
     /// The same, with `scratch`'s textures taken up again: the map is then this source's until the next is encoded.
-    func encode(into commands: MTLCommandBuffer, source: MTLTexture, scratch: MapScratch?) -> RegionMap? {
+    public func encode(into commands: MTLCommandBuffer, source: MTLTexture, scratch: MapScratch?) -> RegionMap? {
         func texture(_ label: String, _ w: Int, _ h: Int, _ format: MTLPixelFormat = .rgba32Float) -> MTLTexture? {
             scratch.map { $0.texture(device, width: w, height: h, label: label, format: format) }
                 ?? Self.texture(device, width: w, height: h, label: label, format: format)

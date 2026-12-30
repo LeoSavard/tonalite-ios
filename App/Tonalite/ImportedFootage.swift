@@ -157,6 +157,7 @@ final class ImportedFootage {
         guard !sending, let (server, token) = YourServer.shared.credentials else { return }
         await YourServer.shared.refreshIfStale()
         guard case .ready(let caps) = YourServer.shared.state else {
+            Diagnostics.note("send: videos wait, the server is not reached")
             if asked { notice = "Your server can’t be reached now; the video waits and goes when you ask again." }
             return
         }
@@ -169,17 +170,18 @@ final class ImportedFootage {
             await queue.remove(key: e.key)
         }
         sending = true
+        Diagnostics.note("send: videos and pictures, " + (asked ? "asked" : "by itself"))
         // While the app is open; a little longer if it leaves the screen.
         let grace = UIApplication.shared.beginBackgroundTask(withName: "Sending videos") { [weak self] in self?.work?.cancel() }
         let queue = queue, client = client
         work = Task {
             do {
-                try await queue.run(client: client, server: server, token: token, inImmich: caps.footageInImmich) { p in
+                try await queue.run(client: client, server: server, token: token, inImmich: caps.footageInImmich, progress: { p in
                     Task { @MainActor in
                         ImportedFootage.shared.progress = p
                         await ImportedFootage.shared.readMarks()
                     }
-                }
+                }, diary: { Diagnostics.note("send: " + $0) })
             } catch {
                 self.notice = "Your server no longer knows this phone: pair it again in Settings → Your server."
             }

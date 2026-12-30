@@ -62,4 +62,16 @@ import Testing
         try Btp2Frame(width: 16, height: 12, bytesPerRow: 24, attachments: ["ProResRAW_BayerPattern": 7])
     }
 }
+
+/// The front camera's standing frames have rows longer than their sensels (3024 in 4608 bytes, 2026-12-28): read, as
+/// long as the row is whole words; a row too short for its sensels is not.
+@Test func aFrameWithPaddedRowsIsRead() throws {
+    let matrix = [Float](arrayLiteral: 1, 2, 3, 4, 5, 6, 7, 8, 9).flatMap { withUnsafeBytes(of: $0.bitPattern.littleEndian) { Array($0) } }
+    let said: [String: Any] = ["ProResRAW_BayerPattern": 0, "ProResRAW_BlackLevel": 256, "ProResRAW_WhiteLevel": 4095,
+                               "ProResRAW_GainFactor": 1, "ProResRAW_ColorMatrix": Data(matrix)]
+    let f = try Btp2Frame(width: 3024, height: 4224, bytesPerRow: 4608, attachments: said)
+    #expect(f.wordsPerRow == 1152 && f.width == 3024 && f.height == 4224 && f.pattern == 3)
+    #expect(throws: (any Error).self) { try Btp2Frame(width: 3024, height: 4224, bytesPerRow: 4532, attachments: said) }
+    #expect(throws: (any Error).self) { try Btp2Frame(width: 3024, height: 4224, bytesPerRow: 4538, attachments: said) }
+}
 #endif
