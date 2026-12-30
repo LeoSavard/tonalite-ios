@@ -111,7 +111,7 @@ public struct StorylineComposition {
             let sdr = try await Self.isSDR(source)
             // The piece's own grade; its clip's where it has none (Cut's Grade.swift).
             story.append((range,
-                          Layer(track: video.trackID, recipe: Grade.drawn(piece: item.grade, clip: edit.grade), transform: turn, steady: edit.steady,
+                          Layer(track: video.trackID, recipe: Grade.drawn(piece: item.grade, clip: edit.grade), transform: turn, steady: edit.steady, framing: edit.framing,
                                 start: cursor, clipStart: item.inS, item: item.id, placement: item.transform, live: live,
                                 speed: item.speed, fadeIn: item.fadeIn, fadeOut: item.fadeOut, end: range.end, sdr: sdr)))
         }
@@ -203,7 +203,7 @@ public struct StorylineComposition {
                 if let quarters = turns[o.key], quarters % 4 != 0 {
                     turn = Self.turned(turn, of: try await source.load(.naturalSize), clockwise: quarters)
                 }
-                over.append((range, o.lane, Layer(track: track.trackID, recipe: Grade.drawn(piece: o.grade, clip: edit.grade), transform: turn, steady: edit.steady,
+                over.append((range, o.lane, Layer(track: track.trackID, recipe: Grade.drawn(piece: o.grade, clip: edit.grade), transform: turn, steady: edit.steady, framing: edit.framing,
                                                   start: at, clipStart: o.inS, item: o.id, placement: o.transform, live: live,
                                                   opacity: o.opacity, speed: o.speed, fadeIn: o.fadeIn, fadeOut: o.fadeOut,
                                                   end: at + length, sdr: try await Self.isSDR(source))))
@@ -532,7 +532,7 @@ public struct StorylineComposition {
         guard reader.startReading() else { throw reader.error ?? Failure.write("the export could not start reading the timeline") }
         guard writer.startWriting() else { throw writer.error ?? Failure.write("the export could not start writing its movie") }
         writer.startSession(atSourceTime: .zero)
-        let duration = try await composition.load(.duration).seconds
+        let whole = try await composition.load(.duration), duration = whole.seconds
         let pump = Pump(reader: reader, writer: writer)
         // Cancelled (the web's 9ed0231: an export can be cancelled): the reading and the writing stop, and the
         // half-made film is thrown away.
@@ -556,9 +556,20 @@ public struct StorylineComposition {
             throw CancellationError()
         }
         if reader.status == .failed { throw reader.error ?? Failure.write("the export stopped reading the timeline") }
+        writer.endSession(atSourceTime: Self.lastFrameEnds(whole, frame: videoComposition.frameDuration))
         await writer.finishWriting()
         if writer.status == .failed { throw writer.error ?? Failure.write("the export stopped writing its movie") }
         progress(1)
+    }
+
+    /// Where the last frame of a storyline `length` long ends: the movie's end. The sound of a clip slowed down or sped up, whose
+    /// pitch is kept, comes out some samples longer or shorter from one reading to the next (up to 0.16 s past the picture in
+    /// the full suite of 2026-12-30), and what is past the last frame would play over it, held.
+    static func lastFrameEnds(_ length: CMTime, frame: CMTime) -> CMTime {
+        guard length.isNumeric, frame.isNumeric, frame > .zero else { return length }
+        // A length a hair past a frame's end, as the clock's ticks round it, is that frame's.
+        let frames = (length.seconds / frame.seconds - 0.01).rounded(.up)
+        return CMTimeMultiply(frame, multiplier: Int32(max(frames, 1)))
     }
 
     /// Moves each output's samples to its input as the writer asks for them; `finish` is called once, when every

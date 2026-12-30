@@ -51,6 +51,10 @@ public struct SoundLevel: Equatable, Sendable {
         return "\(r < 0 ? "−" : "+")\(n) dB"
     }
 
+    /// The same as the upright slider's figure, in its narrow column: Off, or the number alone (its name says dB; the web's
+    /// `levelFigure`).
+    public static func figure(_ v: Double) -> String { words(v).replacingOccurrences(of: " dB", with: "") }
+
     /// The gain it is heard at: 0 where it is muted.
     public var gain: Float { muted ? 0 : Float(pow(10, db / 20)) }
 

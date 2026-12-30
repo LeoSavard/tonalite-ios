@@ -788,13 +788,18 @@ final class ServerPhotoCrawl: XCTestCase {
             if light.waitForExistence(timeout: 10), !app.buttons["toneMap"].exists { light.tap() }
             let off = app.buttons["toneMap"]
             XCTAssertTrue(off.waitForExistence(timeout: 10), "no ProRAW tone map switch: \(file.lastPathComponent) isn't a ProRAW")
-            off.tap()
-            // Decoded again without it, and the loupe's tile with it.
-            let changed = NSPredicate { _, _ in digest.exists && digest.label != local }
-            let wait = XCTNSPredicateExpectation(predicate: changed, object: nil)
-            XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: 240), .completed, "the loupe didn't change with the tone map off")
-            shot("The loupe on \(file.lastPathComponent) opened on the phone, tone map on: \(local)")
-            local = digest.label
+            // The photo keeps its edit on this simulator, the switch as the last run left it: turned Off, not over. It was only
+            // tapped, and so every second run compared the server's picture with the one that has the tone map.
+            if off.isSelected {
+                off.tap()
+                // Decoded again without it, and the loupe's tile with it.
+                let changed = NSPredicate { _, _ in digest.exists && digest.label != local }
+                let wait = XCTNSPredicateExpectation(predicate: changed, object: nil)
+                XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: 240), .completed, "the loupe didn't change with the tone map off")
+                shot("The loupe on \(file.lastPathComponent) opened on the phone, tone map on: \(local)")
+                local = digest.label
+            }
+            XCTAssertFalse(off.isSelected, "the tone map is not off")
         }
         shot("The loupe on \(file.lastPathComponent) opened on the phone: \(local)")
         app.terminate()

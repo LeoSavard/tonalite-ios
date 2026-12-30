@@ -31,6 +31,20 @@ public enum Grade {
         return of(grade)
     }
 
+    /// The size of a film's picture of `size` (upright, turned as its clip is) once its grade has cropped, straightened and turned
+    /// it: what a timeline lays, and fits into its frame, in place of the clip's own; the timeline's Transform is on top (the owner,
+    /// 2026-12-29). As on the server (tonality-editor docs/VIDEO.md, "Placing a picture").
+    public static func size(of size: (width: Double, height: Double), geometry: Geometry?) -> (width: Double, height: Double) {
+        guard let geometry, !geometry.isIdentity, size.width >= 1, size.height >= 1 else { return size }
+        let out = geometry.outputSize(SIMD2(Int(size.width.rounded()), Int(size.height.rounded())))
+        return (Double(out.x), Double(out.y))
+    }
+
+    /// The same, of a film drawn with `grade` (`drawn`); nil is as it came.
+    public static func size(of size: (width: Double, height: Double), grade: EditRecipe?) -> (width: Double, height: Double) {
+        Self.size(of: size, geometry: grade?.geometry)
+    }
+
     /// Two grades that draw the same. Their numbers may differ by a hair: one that went to your server in its units and came
     /// back reads 19.999999999999996 for 20, which is no change to tell the person of.
     public static func same(_ a: EditRecipe?, _ b: EditRecipe?) -> Bool {

@@ -84,6 +84,7 @@ import Testing
 
 @Test func theLevelSlidersWordsAndSeveralPiecesMovedTogether() {
     #expect(SoundLevel.words(SoundLevel.off) == "Off")
+    #expect(SoundLevel.figure(SoundLevel.off) == "Off" && SoundLevel.figure(-6.5) == "−6.5" && SoundLevel.figure(0) == "0")
     #expect(SoundLevel.words(0) == "0 dB" && SoundLevel.words(-6) == "−6 dB" && SoundLevel.words(3.5) == "+3.5 dB")
     #expect(SoundLevel.at(-39.8) == SoundLevel(db: -40) && SoundLevel.at(-41, was: SoundLevel(db: -3)) == SoundLevel(db: -3, muted: true))
     #expect(SoundLevel(db: -3, muted: true).slider == SoundLevel.off)

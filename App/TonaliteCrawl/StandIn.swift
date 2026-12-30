@@ -204,8 +204,9 @@ struct StandIn {
     func exportEnds() -> String? {
         let export = app.buttons["video.export"].firstMatch
         let end = Date().addingTimeInterval(300)
-        // It begins: Export gives its place to the progress.
-        _ = export.waitForNonExistence(timeout: 15)
+        // It begins: Export gives its place to the progress, once the film is composed. Forty pieces on a Mac whose processor is
+        // taken took longer than the 15 s given here (2026-12-29), and the export was looked for before it was made.
+        _ = export.waitForNonExistence(timeout: 90)
         while Date() < end {
             if app.alerts.count > 0 {
                 let said = app.alerts.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " / ")

@@ -112,8 +112,9 @@ person starts asks first. The queue keeps its place in Application Support, and 
 has. Settings → Camera holds what a person sets (`CameraSettingsView.swift`); the lab's settings stay with the test app.
 Held sideways, video mode's controls are a narrow column (164 points) against the edge of the hand's side (Settings →
 Hand, as the editor's tools), its eight controls two by two as small chips (the name over the value), the line between
-takes, then the way back and Monitor beside the record button on the edge; the sound's level stands between the column
-and the picture, which takes the whole height and the rest of the width (the owner, 2026-12-23: "make the side
+takes, then the way back and Monitor beside the record button on the edge; the sound's level stands at the end of the
+screen opposite the controls (the owner, 2026-12-28; it was between the column and the picture): beside the Dynamic Island with
+the phone's top at that end, near the phone's foot turned the other way; and the picture takes the whole height and the rest of the width (the owner, 2026-12-23: "make the side
 controls of the video camera stick to the side of the screen using less space"; on an iPhone 17 Pro the picture went
 from 452 × 323 to 511 × 366 points). Upright is as it was.
 The simulator has no camera: there, video mode is a stand-in camera that plays a recorded take (docs/CRAWL.md). The app
@@ -1001,7 +1002,8 @@ page in docs/PEER.md P-34:
   `muted`; Cut's `Gain.swift`, the web's `gain.ts`): heard on top of its clip's own (the clip page's `volumeDB`,
   wherever the clip is used), silent where either is muted, the sum not clamped. A split copies it to both halves, a
   sound separated starts with its clip's, a clip brought back takes its one sound's, a move between a lane and the
-  storyline keeps it. The timeline's Level slider, under the timing row, sets the chosen pieces' (Off one step under
+  storyline keeps it. The timeline's Level slider, upright between the level meter and the tracks while a piece with sound is
+  chosen (the owner, 2026-12-29, as the web's; its place is kept, so the tracks don't move), sets the chosen pieces' (Off one step under
   −40 dB; several chosen move by as much as the first, each kept in range), noting the clip's own ("File −6 dB"); one
   step of Undo once let go. **Heard while dragged** (the owner, 2026-12-22, S-30: "should be heard whilst sliding", as
   the web's live timeline is): the composition knows each sound stretch's piece (`StorylineComposition.Level.piece`),
@@ -1058,6 +1060,39 @@ and once again after an update that changes the list (`CreditsView.swift`, `Cred
   server", with its every-library lists (Rust crates, npm) and its notices (`/api/credits/notice`,
   `/third-party-notices`, `/licence`, which answer without a session), fetched when opened. Absent or failing: not
   shown. Read through `ServerClient.credits`; `ContractTests` reads `contract/server/credits.json`.
+
+## Report a problem (the owner, 2026-12-28)
+
+The owner, away from the Mac with a front camera that would not start: "a remote reporting feature … a file … that
+contains the logs you would be pulling. I can then send that file from wherever I am … sent as diagnostics for beta
+testers, not just me." The app sends nothing itself: it keeps a diary, and makes one text file on demand, which the
+person sends as they like.
+
+- **The diary** (`Library/Diary.swift`, plain Swift): a text file in Application Support/Diagnostics, one line a
+  thing said, each written before the call returns so that a crash keeps what came before it. At a megabyte it starts
+  again, the file before kept: two megabytes at most. Anything may write to it (`Diagnostics.note`, from any queue);
+  the cameras' own words already do (`Takes.say`: the shots, the look on the camera's screen and what it costs, the
+  develops, the merges), and the app's starts, its going to the background and coming back; the sends to the server
+  (how many, how large, how long, what stopped them), the server's jobs, whether the server answers, the drive (there
+  or gone, chosen, files moved to it) and an export that fails. Never an address, a token, a name of a person or a
+  place, nor a name a person may have given: a photo's, a preset's, a timeline's, a drive's. So a failure is said by its
+  kind and number (`DiaryWords.why`), not by the screen's sentence, which may quote a file or an address.
+- **What stopped the app** (`App/Tonalite/Diagnostics.swift`): an exception nobody catches writes its name, its reason
+  and its stack into the diary (the camera's framework throws them for a setting a camera lacks); a trap writes its
+  signal and its stack with what a signal's handler may use, then goes on as it would have, so iOS still makes its own
+  report; and iOS's account of a crash or a hang (MetricKit, given at the next start) is kept as it comes, the last
+  five. A start after the app did not close by itself says so.
+- **The report** (Settings → Report a problem): the build, the phone's model and iOS, its room, heat and memory; the
+  diary's last 400 kB; iOS's last three crash accounts; the camera's last four runs (`log.txt`, the start and the end
+  of `events.jsonl`) and what the phone's cameras offer (`cameras.json`). Written as
+  Documents/Diagnostics/Tonalite-report-<date>.txt (Files: On My iPhone, Tonalité, Diagnostics; the last three kept)
+  and handed to the share sheet. The paired server's address and token and the phone's name are taken out of whatever
+  names them. No photo, video, sound or place is ever in it.
+- A stack in the diary is in the build's own symbols and offsets; an iOS account's is in addresses, read with the
+  build's dSYM (Xcode Cloud keeps a release's).
+
+`DiaryTests` (the file, its turning over, the report's text); `ReportCrawl` stops the app on purpose both ways and
+reads the next report. No web counterpart: the server has its logs.
 
 ## Open questions for the owner
 

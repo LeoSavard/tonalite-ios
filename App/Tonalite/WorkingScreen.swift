@@ -185,6 +185,7 @@ struct WorkingScreen<Done: View>: View {
         // Dimmed a few seconds after the last touch while it works; any touch brings the screen back.
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { if working { dimmer.wake() } })
+        .backSwipe(back != nil) { back?() }
         .background(ScreenReader { screen in if working { dimmer.arm(screen) } })
         .onChange(of: working) { if working { dimmer.wake() } else { dimmer.disarm() } }
         .onChange(of: phase) { if phase != .active { dimmer.disarm() } else if working { dimmer.wake() } }

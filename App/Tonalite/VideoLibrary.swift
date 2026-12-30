@@ -127,6 +127,7 @@ final class VideoLibrary {
     func load() async {
         if !loaded {
             readEdits()
+            GradeCompositor.cost = GradeCost { Diagnostics.note($0) }
             // The grader's kernels compile once, off the main thread (on the simulator this takes seconds).
             await Task.detached(priority: .userInitiated) {
                 if GradeCompositor.grader == nil, let gpu = try? GPU() { GradeCompositor.grader = try? FrameGrader(gpu: gpu) }

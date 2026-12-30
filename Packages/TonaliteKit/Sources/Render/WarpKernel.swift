@@ -15,9 +15,11 @@ public final class WarpKernel {
         pipeline = try gpu.pipeline("warp_catmull_rom")
     }
 
-    /// A texture of the geometry's output size, like `source` (RGBA16F, private), or nil without the memory for it.
-    public static func output(for source: MTLTexture, geometry: Geometry, on device: MTLDevice) -> MTLTexture? {
+    /// A texture of the geometry's output size, like `source` (RGBA16F, private), or nil without the memory for it. With
+    /// `scratch`, the one it has of that size is taken up again.
+    public static func output(for source: MTLTexture, geometry: Geometry, on device: MTLDevice, scratch: MapScratch? = nil) -> MTLTexture? {
         let size = geometry.outputSize(SIMD2(source.width, source.height))
+        if let scratch { return scratch.texture(device, width: size.x, height: size.y, label: "warped", format: .rgba16Float) }
         let d = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float, width: size.x, height: size.y, mipmapped: false)
         d.usage = [.shaderRead, .shaderWrite]

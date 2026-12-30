@@ -7,13 +7,27 @@
 // - every touch anywhere, seen but never taken: fine mode ends when the person moves on to something else, as the
 //   web's slider listens for any pointer down outside it.
 
+import Capture
 import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// One finger moving sideways. A touch that starts moving up or down fails it at once, and the scroll view it sits in
-/// (which waits for it) scrolls.
-struct HorizontalPan: UIGestureRecognizerRepresentable {
+extension View {
+    /// Goes back at a swipe from the screen's left edge while `on` (Capture's BackSwipe.swift). Here so that the app's other
+    /// files need not import Capture, whose style has names of its own.
+    func goesBack(bySwipe on: Bool, perform back: @escaping () -> Void) -> some View { backSwipe(on, perform: back) }
+
+    /// Told whether the phone's top, with the island, is at the screen's left (held sideways), as the screen is turned.
+    func watchesHeld(_ held: @escaping (UIInterfaceOrientation) -> Void) -> some View { background(HeldWatcher(held)) }
+}
+
+/// The edges the photo editor keeps held sideways (Capture's CameraEdges.swift).
+func sidewaysEdges(_ edges: EdgeInsets, held: UIInterfaceOrientation) -> EdgeInsets { CameraEdges.sideways(edges, held: held) }
+
+/// One finger moving sideways, or, `upright`, up and down. A touch that starts moving the other way fails it at once, and the
+/// scroll view it sits in (which waits for it) scrolls.
+struct AxisPan: UIGestureRecognizerRepresentable {
+    var upright = false
     /// The finger's position, and where it came down, in the view's own space.
     var changed: (_ location: CGPoint, _ start: CGPoint) -> Void
     var ended: () -> Void
@@ -25,7 +39,7 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
         return pan
     }
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(upright: upright) }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         switch recognizer.state {
@@ -45,12 +59,15 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var start = CGPoint.zero
+        let upright: Bool
 
-        /// Sideways, or not at all.
+        init(upright: Bool) { self.upright = upright }
+
+        /// Along its axis, or not at all.
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             guard let pan = gesture as? UIPanGestureRecognizer else { return true }
             let t = pan.translation(in: pan.view)
-            return abs(t.x) > abs(t.y)
+            return upright ? abs(t.y) > abs(t.x) : abs(t.x) > abs(t.y)
         }
 
         /// The sheet's scrolling waits until this has failed: a vertical swipe scrolls, a sideways one moves the

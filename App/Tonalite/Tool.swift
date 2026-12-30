@@ -24,6 +24,12 @@ enum ToolGroup: String, CaseIterable, Identifiable {
     }
     @MainActor private static var last: [ToolGroup: Tool] = [:]
 
+    /// The tool the group opens on: the last chosen in it, or, on a film's frame, the first of those a film has.
+    @MainActor func opens(onFilm: Bool) -> Tool {
+        let offered = tools(onFilm: onFilm)
+        return offered.contains(lastTool) ? lastTool : offered.first ?? tools[0]
+    }
+
     var label: String {
         switch self {
         case .crop: "Crop"
@@ -51,6 +57,9 @@ enum ToolGroup: String, CaseIterable, Identifiable {
         case .history: "clock.arrow.circlepath"
         }
     }
+
+    /// What the group offers on a photo, or on a film's frame being graded.
+    func tools(onFilm: Bool) -> [Tool] { onFilm ? tools.filter(\.onFilm) : tools }
 
     var tools: [Tool] {
         switch self {
@@ -96,6 +105,12 @@ enum Tool: String, CaseIterable, Identifiable {
         case .history: "History"
         }
     }
+
+    /// Whether a film's grade draws what it sets, on every frame of the film (Export's EditPasses.swift): one that does not is not
+    /// offered while a film's frame is graded (the owner, 2026-12-29: "The editor allows all the tools that a photo editor
+    /// features […] Obviously, many of those do not work"). Depth reads the map of one photo. So do the masks from models and the
+    /// lens's profile, which Masks and Lens leave out by themselves: a film's frame has none (`EditorModel.askModelMasks`).
+    var onFilm: Bool { self != .depth }
 
     var group: ToolGroup { ToolGroup.allCases.first { $0.tools.contains(self) }! }
 

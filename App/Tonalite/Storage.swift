@@ -112,7 +112,12 @@ final class Storage: @unchecked Sendable {
         }
         let name = found.map(Self.name(of:)) ?? UserDefaults.standard.string(forKey: Self.nameKey)
         if found != nil { UserDefaults.standard.set(name, forKey: Self.nameKey) }
-        lock.withLock { (drive, chosen, named) = (found, true, name) }
+        let before = lock.withLock {
+            defer { (drive, chosen, named) = (found, true, name) }
+            return chosen ? drive != nil : nil
+        }
+        // Only when it changed: looked for each time the app comes back.
+        if before != (found != nil) { Diagnostics.note("the drive: " + (found == nil ? "not there, files go to the phone" : "there")) }
     }
 
     private static func name(of url: URL) -> String {
@@ -121,12 +126,24 @@ final class Storage: @unchecked Sendable {
 
     /// A folder chosen in Files: new files go to it from now on. Nil, or why not.
     func choose(_ url: URL) -> String? {
-        guard url.startAccessingSecurityScopedResource() else { return "Tonalité can't use that folder." }
-        guard let data = try? url.bookmarkData() else { return "Tonalité can't keep that folder." }
+        guard url.startAccessingSecurityScopedResource() else {
+            Diagnostics.note("the drive: iOS gives no access to the folder chosen")
+            return "Tonalité can't use that folder."
+        }
+        let data: Data
+        do {
+            data = try url.bookmarkData()
+        } catch {
+            Diagnostics.note("the drive: the folder chosen can't be kept: \(Diagnostics.why(error))")
+            return "Tonalité can't keep that folder."
+        }
         let name = Self.name(of: url)
         UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
         UserDefaults.standard.set(name, forKey: Self.nameKey)
         lock.withLock { (drive, chosen, named) = (url, true, name) }
+        // How it is formatted: what iOS can do with a file there depends on it.
+        let format = (try? url.resourceValues(forKeys: [.volumeLocalizedFormatDescriptionKey]))?.volumeLocalizedFormatDescription
+        Task.detached(priority: .utility) { Diagnostics.note("the drive: chosen\(format.map { ", \($0)" } ?? ""), \(Storage.shared.room() ?? "its room unknown")") }
         return nil
     }
 
@@ -138,6 +155,7 @@ final class Storage: @unchecked Sendable {
             drive?.stopAccessingSecurityScopedResource()
             (drive, chosen, named) = (nil, false, nil)
         }
+        Diagnostics.note("the drive: forgotten, files go to the phone")
     }
 
     // MARK: Moving the phone's files to the drive
@@ -168,6 +186,9 @@ final class Storage: @unchecked Sendable {
             let fm = FileManager.default
             var moved = 0, bytes: Int64 = 0
             var problem: String?
+            // Why files stayed, each reason once, with how many.
+            var stayed: [String: Int] = [:]
+            Diagnostics.note("the drive: moving the phone's files to it")
             for name in Self.movable {
                 let top = phone.appendingPathComponent(name)
                 let walk = fm.enumerator(at: top, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey])
@@ -189,6 +210,7 @@ final class Storage: @unchecked Sendable {
                         guard copied == size else {
                             try? fm.removeItem(at: target)
                             problem = "\(url.lastPathComponent) didn't copy whole; it stays on this iPhone."
+                            stayed["not copied whole", default: 0] += 1
                             continue
                         }
                         try fm.removeItem(at: url)
@@ -197,9 +219,12 @@ final class Storage: @unchecked Sendable {
                         progress(bytes)
                     } catch {
                         problem = "\(url.lastPathComponent): \(error.localizedDescription)"
+                        stayed[Diagnostics.why(error), default: 0] += 1
                     }
                 }
             }
+            Diagnostics.note(String(format: "the drive: %d file(s) moved, %.2f GB", moved, Double(bytes) / 1e9)
+                             + stayed.sorted { $0.key < $1.key }.map { "; \($0.value) stayed: \($0.key)" }.joined())
             return (moved, problem)
         }.value
     }

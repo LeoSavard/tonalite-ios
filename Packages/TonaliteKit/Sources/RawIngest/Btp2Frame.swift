@@ -80,7 +80,9 @@ public struct Btp2Frame {
             return n.floatValue
         }
         (self.width, self.height, self.bytesPerRow) = (width, height, bytesPerRow)
-        guard bytesPerRow * 2 == width * 3, width % 8 == 0 else {
+        // Rows may be longer than their sensels (the front camera's standing frames: 3024 sensels in 4608 bytes), in
+        // whole words: the texture is `wordsPerRow` wide and each row read from its start.
+        guard bytesPerRow * 2 >= width * 3, bytesPerRow % 4 == 0, width % 8 == 0 else {
             throw SetupError("\(width) sensels in \(bytesPerRow) bytes a row is not packed 'btp2'")
         }
         pattern = Int(try number("ProResRAW_BayerPattern"))

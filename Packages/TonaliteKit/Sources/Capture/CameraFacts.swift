@@ -14,12 +14,44 @@ import Foundation
 enum CameraFacts {
     static let fileName = "cameras.json"
 
-    static func json() -> [String: Any] {
+    /// `lidarPhoto`: also asks what the LiDAR camera would give a photo output (below); not while that camera is in use.
+    static func json(lidarPhoto: Bool = false) -> [String: Any] {
         let found = AVCaptureDevice.DiscoverySession(
             deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera, .builtInTrueDepthCamera,
                           .builtInLiDARDepthCamera],
             mediaType: .video, position: .unspecified).devices
-        return ["cameras": found.map(camera)]
+        var out: [String: Any] = ["cameras": found.map(camera)]
+        if lidarPhoto, let lidar = found.first(where: { $0.deviceType == .builtInLiDARDepthCamera }) { out["lidarPhoto"] = photo(lidar) }
+        return out
+    }
+
+    /// What a photo output on `d` offers, asked of a session that is never started: the sensor's RAW, the flash, depth
+    /// with the photo and depth beside the preview. For the flash's focus in the dark (docs/SENSORS.md, "The outline"):
+    /// could the LiDAR's camera, the main lens with the scanner, stand in the main camera's place while the flash is
+    /// ready, and show where things are?
+    private static func photo(_ d: AVCaptureDevice) -> [String: Any] {
+        let session = AVCaptureSession()
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        guard session.canSetSessionPreset(.photo) else { return ["why": "no photo preset"] }
+        session.sessionPreset = .photo
+        guard let input = try? AVCaptureDeviceInput(device: d), session.canAddInput(input) else { return ["why": "the session refuses the camera"] }
+        session.addInput(input)
+        let photo = AVCapturePhotoOutput()
+        guard session.canAddOutput(photo) else { return ["why": "the session refuses a photo output"] }
+        session.addOutput(photo)
+        let size = CMVideoFormatDescriptionGetDimensions(d.activeFormat.formatDescription)
+        let raws = photo.availableRawPhotoPixelFormatTypes
+        return [
+            "format": [Int(size.width), Int(size.height)],
+            "raw": raws.map { ["pixels": fourcc($0), "bayer": AVCapturePhotoOutput.isBayerRAWPixelFormat($0),
+                               "proRAW": AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)] as [String: Any] },
+            "proRAWSupported": photo.isAppleProRAWSupported,
+            "flashModes": photo.supportedFlashModes.map(\.rawValue),
+            "depthWithPhoto": photo.isDepthDataDeliverySupported,
+            "depthBesidePreview": session.canAddOutput(AVCaptureDepthDataOutput()),
+            "hasFlash": d.hasFlash, "hasTorch": d.hasTorch,
+        ]
     }
 
     private static func fourcc(_ c: FourCharCode) -> String {
@@ -32,6 +64,7 @@ enum CameraFacts {
             "name": d.localizedName, "type": d.deviceType.rawValue,
             "position": d.position == .front ? "front" : d.position == .back ? "back" : "unspecified",
             "focalLength35mm": Double(d.nominalFocalLengthIn35mmFilm),
+            "hasFlash": d.hasFlash, "hasTorch": d.hasTorch,
             "formats": d.formats.map(format),
         ]
         if let monitor = d.smartFramingMonitor {

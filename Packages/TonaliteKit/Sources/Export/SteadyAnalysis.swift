@@ -108,6 +108,34 @@ public enum SteadyAnalysis {
                               seconds: seconds)
     }
 
+    /// The take has its people beside its film (Capture's People.swift).
+    public static func hasPeople(_ url: URL) -> Bool {
+        let folder = url.deletingLastPathComponent()
+        return ["people.csv", "frames.csv"].allSatisfy { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+    }
+
+    /// The framing of a take's film on its people (Cut's `Framing`), from the files beside it; nil where the take
+    /// never had anybody. The sensor's size as `fromMotion` reads it.
+    public static func framing(_ url: URL, closeness: Double = Framing.closenessDefault) async throws -> Framing? {
+        let folder = url.deletingLastPathComponent()
+        let people = try TakePeople(people: String(contentsOf: folder.appendingPathComponent("people.csv"), encoding: .utf8),
+                                    frames: String(contentsOf: folder.appendingPathComponent("frames.csv"), encoding: .utf8))
+        func json(_ name: String) -> [String: Any]? {
+            (try? Data(contentsOf: folder.appendingPathComponent(name))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+        let captured = (json("stats.json")?["captureSize"] as? [NSNumber])?.map(\.intValue)
+            ?? json("mosaic.json").flatMap { m in
+                (m["sensorWidth"] as? NSNumber).flatMap { w in (m["sensorHeight"] as? NSNumber).map { [w.intValue, $0.intValue] } }
+            }
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noPicture }
+        let size = try await track.load(.naturalSize)
+        let length = try await asset.load(.duration).seconds
+        let film = (Int(size.width), Int(size.height))
+        return Framing.from(people: people, length: length, film: film, sensor: captured.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil } ?? film,
+                            closeness: closeness)
+    }
+
     /// How far the picture moved from `a` to `b`, shares of the frame, x right and y down; none where Vision finds
     /// nothing.
     public static func moved(from a: CGImage, to b: CGImage) -> (Double, Double) {

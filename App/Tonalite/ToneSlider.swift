@@ -11,6 +11,9 @@
 // - double-tap resets; tap the value to type one;
 // - an ⓘ beside the label opens its glossary entry (VoiceOver: the slider's action "What is …?").
 // One row is always `Metrics.slider` tall: a 20-point line (label left, value right) and the track under it.
+// Upright (`upright`; the timeline's Level beside its meter, as the web's `orientation="vertical"`): a column the control's
+// width, a short caption over the track and the value's figure under it, as tall as it is given; the same gestures up and
+// down, the finger moved off to either side for the finer gain.
 
 import SwiftUI
 
@@ -27,6 +30,13 @@ struct ToneSlider: View {
     let format: (Double) -> String
     /// The glossary entry its ⓘ opens (Tonalité's `term`): precise terms stay, each explained a tap away.
     var term: String?
+    /// A column rather than a row: what stands over the track and under it, and its whole name, for VoiceOver.
+    struct Upright {
+        let caption: String
+        let name: String
+        let figure: (Double) -> String
+    }
+    var upright: Upright?
     /// A gesture ended: the value is one to keep (for undo).
     var onCommit: () -> Void = {}
 
@@ -37,6 +47,8 @@ struct ToneSlider: View {
     @State private var frame = CGRect.null
     @State private var windowLow = 0.0
     @State private var editing = false
+    /// Upright, a value is typed in a question of its own: the column has no room for it.
+    @State private var asking = false
     @State private var typed = ""
     @FocusState private var fieldFocused: Bool
     /// The drag in progress.
@@ -53,14 +65,15 @@ struct ToneSlider: View {
     private var low: Double { fine ? windowLow : range.lowerBound }
     private var unit: Double { fine ? step / 10 : step }
 
-    var body: some View {
+    /// The row: its line and its track.
+    private var row: some View {
         VStack(spacing: 0) {
             header.frame(height: 20)
             GeometryReader { geometry in
                 track(width: geometry.size.width)
                     .contentShape(Rectangle())
-                    .gesture(HorizontalPan(
-                        changed: { location, start in dragged(to: location, from: start, width: geometry.size.width) },
+                    .gesture(AxisPan(
+                        changed: { at, start in dragged(to: at.x, from: start.x, length: geometry.size.width, off: -at.y) },
                         ended: dragEnded))
                     .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
@@ -69,6 +82,50 @@ struct ToneSlider: View {
             }
         }
         .frame(height: Metrics.slider)
+    }
+
+    /// The column: its caption, its track, inset by half the thumb so that at either end it stays off the words, and its figure.
+    private func column(_ words: Upright) -> some View {
+        VStack(spacing: 4) {
+            Text(fine ? "FINE" : words.caption).font(.caption2).foregroundStyle(fine ? Color.fg : Color.fg2)
+                .lineLimit(1).minimumScaleFactor(0.7).frame(height: TimelineTracks.ruler)
+            GeometryReader { g in
+                let length = max(g.size.height - 24, 1)
+                uprightTrack(length: length)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle().inset(by: -4))
+                    .gesture(AxisPan(
+                        upright: true,
+                        changed: { at, start in
+                            dragged(to: -at.y, from: -start.y, length: length, off: max(-at.x, at.x - g.size.width))
+                        },
+                        ended: dragEnded))
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                        if !drag.moved { setFine(!fine) }
+                    })
+            }
+            Button {
+                typed = ""
+                asking = true
+            } label: {
+                Text(words.figure(value)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Color.fg)
+                    .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).frame(height: 14)
+                    .contentShape(Rectangle().inset(by: -4))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(width: Metrics.control)
+        .alert(accessibilityName, isPresented: $asking) {
+            TextField(format(value), text: $typed).keyboardType(.numbersAndPunctuation)
+            Button("Set") { take(typed) }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    var body: some View {
+        Group { if let upright { column(upright) } else { row } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
             frame = f
             if fine { FineMode.shared.frame = f }
@@ -82,7 +139,7 @@ struct ToneSlider: View {
             if fine, v < windowLow || v > windowLow + span { centreWindow(on: v) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(accessibilityName))
+        .accessibilityLabel(Text(upright?.name ?? accessibilityName))
         .accessibilityValue(fine ? "\(format(value)), fine" : format(value))
         .identified("slider.\(accessibilityName)")
         .accessibilityActions {
@@ -207,10 +264,33 @@ struct ToneSlider: View {
         .frame(maxHeight: .infinity)
     }
 
+    private func uprightTrack(length: CGFloat) -> some View {
+        // From the foot.
+        let y = { (v: Double) in CGFloat(pct(v)) * length }
+        let fillFrom = bipolar ? min(y(value), y(defaultValue)) : 0
+        let fillTo = bipolar ? max(y(value), y(defaultValue)) : y(value)
+        return ZStack(alignment: .bottom) {
+            Capsule().fill(Color.raised).frame(width: 4)
+            Capsule().fill(Color.fg2).frame(width: 4, height: max(0, fillTo - fillFrom)).offset(y: -fillFrom)
+            if defaultValue > low, defaultValue < low + span {
+                Rectangle().fill(Color.muted).frame(width: 12, height: 1).offset(y: 0.5 - y(defaultValue))
+            }
+            Circle()
+                .fill(Color.fg)
+                .overlay(Circle().strokeBorder(Color.ground, lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                .frame(width: 24, height: 24)
+                .scaleEffect(active ? 1.1 : 1)
+                .animation(.easeOut(duration: 0.1), value: active)
+                .offset(y: 12 - y(value))
+        }
+        .frame(height: length)
+    }
+
     // MARK: Behaviour
 
     private struct DragState {
-        var lastX: CGFloat = 0
+        var last: CGFloat = 0
         var raw = 0.0
         var moved = false
         /// Caught in the default's detent, and how far the finger has pushed against it since.
@@ -221,20 +301,19 @@ struct ToneSlider: View {
         var lag = 0.0
     }
 
-    /// The finger at `location`, having come down at `start`: the value moves by the finger's sideways travel since the
-    /// last call, at a gain that falls as the finger rises above the row.
-    private func dragged(to location: CGPoint, from start: CGPoint, width: CGFloat) {
+    /// The finger at `at` along the track, `length` long, having come down at `start`: the value moves by the finger's travel
+    /// since the last call, at a gain that falls as the finger goes `off` it (above a row, beside a column).
+    private func dragged(to at: CGFloat, from start: CGFloat, length: CGFloat, off: CGFloat) {
         if !active {
             active = true
-            drag = DragState(lastX: start.x, raw: value)
+            drag = DragState(last: start, raw: value)
         }
-        let dx = location.x - drag.lastX
-        drag.lastX = location.x
-        guard dx != 0, width > 0 else { return }
+        let d = at - drag.last
+        drag.last = at
+        guard d != 0, length > 0 else { return }
         drag.moved = true
-        let above = max(0, -location.y)
-        let gain = above < 44 ? 1.0 : above < 88 ? 0.5 : 0.25
-        var delta = Double(dx / width) * span * gain
+        let gain = off < 44 ? 1.0 : off < 88 ? 0.5 : 0.25
+        var delta = Double(d / length) * span * gain
         if drag.lag != 0, !drag.caught {
             let repay = (drag.lag < 0 ? -1.0 : 1.0) * min(abs(drag.lag), abs(delta) * 0.5)
             delta += repay
@@ -288,7 +367,12 @@ struct ToneSlider: View {
     private func finishTyping() {
         guard editing else { return }
         editing = false
-        let cleaned = typed.replacingOccurrences(of: ",", with: ".")
+        take(typed)
+    }
+
+    /// A value typed.
+    private func take(_ typed: String) {
+        let cleaned = typed.replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: ",", with: ".")
             .filter { "0123456789.+-".contains($0) }
         if let v = Double(cleaned), v.isFinite {
             value = snap(v, step / 10)

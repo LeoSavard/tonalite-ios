@@ -140,6 +140,29 @@ lens's distortion (the intrinsics are a pinhole's); the phone's movement as oppo
 acceleration is in `motion.csv`, but a shift of the phone moves near things more than far ones, which no single
 homography undoes); and a choice of how steady (the 0.6 s is fixed).
 
+### Framed on its people (2026-12-28)
+
+The owner's ask (2026-12-27): record the whole frame, and still have the path a Center Stage camera would have taken,
+on or off afterwards. The system's Center Stage never says where it crops (docs/SENSORS.md), so the path is ours. The
+camera writes where its detector finds people beside the take (`people.csv`, Capture's People.swift); the clip's page
+offers **Follow the people** where that file is there, and keeps the result in the clip's edit as `framing`
+(`Cut/Framing.swift`, plain Swift, tested on Linux):
+
+- At each of the detector's times, everyone found (a face widened to its head and shoulders; an animal only where no
+  person is) and the window that holds them: the picture's own shape, the people taking `closeness` of its side
+  (0.55, the slider How close: 0.3 to 0.85), no smaller than a quarter of the picture.
+- On an even clock, fifteen a second: the latest the detector said; when the people are lost, the window stays 1.5 s
+  where they were, then opens to the whole frame.
+- Eased by a Gaussian of one second (the centre, and the side by its logarithm), then kept on the picture.
+
+Kept as `{"times","cx","cy","size","closeness","seconds"}`: the window's centre and side in shares of the stored picture
+(before its rotation), from the top left. The compositor (`Export/VideoGrade.swift`'s `framed`) shows the window in the
+clip's place, after the steadying and before the turn and the grade; the clip keeps its size. Off forgets the window:
+the take was never cropped. How close asks for the window again from the same file, which takes no time.
+
+Not judged on a real take yet (the first builds with `people.csv` went on the phone 2026-12-28): the numbers above are
+a first guess for the owner's eye. No server renders it: a render there is refused while it is on (docs/PEER.md, P-91).
+
 ## Projects
 
 `Cut/Project.swift` (plain Swift, tested on Linux) reads and writes the web's JSON as it is: `id`, `name`, `width`,
@@ -470,12 +493,46 @@ is its next version. A clip opened from your server is graded the same way, and 
 settings written as its grade, the still let go. A lane's own grade is drawn by a server that says `video.laneGrades`;
 until one does, a timeline with a lane graded apart is exported on the phone.
 
-Each frame of a graded clip goes through the photo editor's own develop, the same kernel an exported photo goes
-through (`Export/VideoGrade.swift`: Render's `DevelopKernel`, Develop.metal), in the editor's working space (linear
+Each frame of a graded clip goes through an exported photo's own steps, in its order (`Export/EditPasses.swift`, which
+`Exporter` and `VideoGrade.swift`'s `FrameGrader` share), in the editor's working space (linear
 Rec. 2020, 1 the reference white), developed for an HLG screen's headroom (1000 cd/m² over 203, ITU-R BT.2408), and
 written back as HLG. A test on the Mac's GPU exports a grey HLG movie cut in two, the second clip graded a stop
 brighter: the first comes out within 3 % of its source, the second twice as bright, and the file is tagged HLG
 (`Tests/RenderTests/StorylineTests.swift`).
+
+**What a grade draws** (2026-12-29). The owner, grading a clip: "The editor allows all the tools that a photo editor features,
+including crop, rotation, depth, etc. Obviously, many of those do not work", and "In an ideal world, I would want all the visual
+changes applicable to an image to also be available for video, and not just our own in-app raw video." Until then a film's frame had a
+list of steps of its own, shorter than a photo's: the develop, and the map Highlights by region reads. What a tool set was kept with
+the grade and drawn by nobody but the server. Now there is one list for both, and what a film has no part in is not offered while a
+film's frame is graded (`Tool.onFilm`).
+
+| Tool | On a film | How |
+|---|---|---|
+| Light, Curve, Tone rendering, White balance, Mixer, Grading, LUT, black and white with its stocks, grain, Channels | drawn | |
+| Texture, Clarity, Dehaze | drawn | their maps made for each frame |
+| Crop and straighten, turns, mirror, perspective | drawn | the photo's warp, after the develop. The clip is then a picture of the crop's shape, wherever it is used ("The crop", below) |
+| Sharpening and noise | drawn | the noise measured on the clip's first frame seen, and held for the clip. Sharpening's radius is in the film's own pixels: on the viewer, smaller than the film, it is as much smaller, and left out under 0.3 of a pixel |
+| Defringe | drawn | |
+| Retouch (spots) | drawn | a spot stays at its place in the frame: right for dust, or where the camera and the subject hold still. The panel says so |
+| Masks: brush, gradients, colour range | drawn | one drawn by hand stays at its place, which the panel says; a colour range is found in each frame |
+| Colour film stocks | as on any developed photo: not | they start from a RAW's own colour |
+| Masks of people, the sky, the subject; Depth (lens blur, haze by distance) | not offered | a mask or a depth map for every frame: found ahead of playing, on the phone or the server, and steady from one frame to the next |
+| Lens correction | not offered | a film does not say its lens; our own takes do |
+
+`FilmGradeTests` and `FilmToolsTests` hold each tool on a film's frame to the same on a photo, and to the place it was put at, and
+a frame to itself whatever came before it: the textures are kept from frame to frame, never made anew for each (below).
+
+What a tool draws is the same whatever the clip: a film from another camera goes through the same steps as our own takes.
+
+**The crop** (the owner, 2026-12-29: yes to "a crop made in a clip's grade follows the clip everywhere, with the timeline's Transform
+applied on top"). In the server's order (its docs/VIDEO.md, "Placing a picture"): the steadying, the clip's turn, the grade with its
+crop, and what comes out is fitted into the timeline's frame, or fills it, as a clip of that shape would be; then the piece's
+Transform. `Grade.size(of:grade:)` is the size of it, which the outline on the viewer and the clip's page go by. A frame is made
+smaller before it is graded, to what is shown of it: of the crop, not of the whole (`FrameGrader.shrink`).
+
+**What it costs** is in the diary, a line for each stretch of graded frames played (`Export/GradeCost.swift`): how many, the time each
+took, their size and the steps. Not measured on the phone yet with the new steps.
 
 *The crash on playing and exporting a graded clip (2026-12-15).* The owner: the app died at once playing the 14 s
 take, graded, and on export; the ungraded 18 s take played. The phone kept no report (a kill by the system, signal
@@ -483,7 +540,7 @@ take, graded, and on export; the ungraded 18 s take played. The phone kept no re
 footprint: on export (frames 3840 wide) it grew 170 MB a frame, 92 MB to 3447 MB in thirty frames, then the kill at
 the app's 3.4 GB; at playback speed the memory came back between frames. The grader made two rgba16Float textures
 a frame (two 102 MB at 4216 × 3016), not returned before the next frame's. Now the compositor's frames go through
-`FrameGrader.grade(_:recipe:into:)`, which keeps the two textures between frames while the size holds and drains
+`FrameGrader.compose`, which keeps a layer's textures between frames while the size holds and drains
 each frame's objects, and the frame is scaled to the output first (the viewer renders at half size).
 
 ## The timeline's settings

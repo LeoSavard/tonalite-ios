@@ -32,6 +32,18 @@ public final class LiveDevelop: @unchecked Sendable {
 
         /// A new photo as the editor opens it.
         public static let developed = Look(EditRecipe())
+
+        /// What it names beside its sliders and whether that was found, for the app's log: no name in it.
+        public var words: String {
+            var out: [String] = []
+            if recipe.lut != nil { out.append(table == nil ? "its LUT not there" : "a LUT") }
+            if recipe.monochrome?.stock != nil {
+                out.append(stock == nil ? "its stock not there" : "a stock")
+            } else if let id = recipe.film?.stock, !id.isEmpty, recipe.monochrome == nil {
+                out.append(slide == nil ? "its colour stock not there" : "a colour stock")
+            }
+            return out.isEmpty ? "sliders alone" : out.joined(separator: ", ")
+        }
     }
 
     /// What a frame says of itself (`Btp2Frame`), its first sensel blue.
@@ -203,14 +215,27 @@ public final class LiveDevelop: @unchecked Sendable {
 
 /// Textures a map's kernels take up again from one picture to the next of the same size, by their labels: a map made for
 /// each of the camera's frames would otherwise allocate its own thirty times a second. One queue's: Metal orders the
-/// commands that write and read them.
-final class MapScratch {
+/// commands that write and read them. A film's grade takes them up too, a set for each of its layers (Export's VideoGrade.swift).
+public final class MapScratch {
     private var kept: [String: MTLTexture] = [:]
+    /// What the mask layers' texture was last made for, where it does not depend on the picture (`MaskKernel`).
+    var masksFor: (layers: [MaskLayer], frame: SIMD2<Int>)?
+
+    public init() {}
 
     func texture(_ device: MTLDevice, width: Int, height: Int, label: String, format: MTLPixelFormat) -> MTLTexture? {
         if let t = kept[label], t.width == width, t.height == height, t.pixelFormat == format { return t }
         let t = LocalMapKernel.texture(device, width: width, height: height, label: label, format: format)
         kept[label] = t
+        return t
+    }
+
+    /// A texture of `slices` slices.
+    func slices(_ device: MTLDevice, width: Int, height: Int, count: Int, label: String, format: MTLPixelFormat) -> MTLTexture? {
+        if let t = kept[label], t.width == width, t.height == height, t.arrayLength == count, t.pixelFormat == format { return t }
+        let t = MaskKernel.slices(device, width: width, height: height, count: count, format: format)
+        kept[label] = t
+        masksFor = nil
         return t
     }
 }

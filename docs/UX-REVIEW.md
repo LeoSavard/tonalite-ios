@@ -140,6 +140,23 @@ All are white now, from one style (`ControlButtonStyle`'s primary, `WideButton`)
 photos the white moves with the next step: From Photos and From Files until two photos are chosen, then Merge. The tick on a
 photo chosen in Recent had stayed white; it is blue since 2026-12-27, dark on the blue (white on it is 1.9 to 1), as on the web.
 
+## Watched in use (2026-12-28)
+
+The first files of Usage recording: the owner's own two days, 654 touches, most of them in the cameras. What they showed:
+
+- **Back by the edge.** Seven swipes from the left edge to go back; one was answered, in Settings, where iOS does it. Three on a develop
+  watched, two on the video camera and one on the photo in the editor did nothing. *Done: `BackSwipe` (Capture), told from a slider
+  moved from its end by its speed (650 points a second and more, against 130 at most). Not while a take records, a photo is taken or
+  a panorama is under way, nor on a photo that is zoomed or under a tool.*
+- **Back in the cameras stands 45 points higher than on every other screen** (beside the island), and coming from the editor two
+  taps in a row fell under it. *Done: the ground around it, to the corner and down to the picture, goes back too (`BackArea`); the button is as it was.*
+- **A develop watched dims after 8 seconds**, and was touched every 9, ten times in a row. It read as a screen that goes dark too
+  soon; it was not that. *Left at 8 seconds (the owner, 2026-12-28).* A file says what fingers did, not why: ask.
+- **A pinch on the camera's picture**, three times, does nothing. *Left so (the owner, 2026-12-28): a lens takes long to open, so one is
+  not changed on the fly.*
+- **The lens was changed in the camera's Settings** until the lens buttons came, and never since.
+- What is iOS's own (its bars' buttons, menus, pickers) has no name in the files: 123 of 418 taps.
+
 ## For the next study
 
 Watch one: turn on Usage recording for a week. The questions its files can answer that reading could not: which tools are opened and

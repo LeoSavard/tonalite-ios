@@ -22,6 +22,8 @@ public struct ClipEdit: Codable, Equatable, Sendable {
     public var muted = false
     /// The steadying measured on the clip; none is the clip as it was shot.
     public var steady: Steadying?
+    /// The clip framed on its people (Framing.swift); none is the whole picture.
+    public var framing: Framing?
 
     public init() {}
 
@@ -34,7 +36,7 @@ public struct ClipEdit: Codable, Equatable, Sendable {
     /// The range the level slider offers.
     public static let volumeRange = -40.0...12.0
 
-    enum CodingKeys: String, CodingKey { case grade, gradeFrom = "grade_from", volumeDB = "volume_db", muted, steady }
+    enum CodingKeys: String, CodingKey { case grade, gradeFrom = "grade_from", volumeDB = "volume_db", muted, steady, framing }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -43,6 +45,7 @@ public struct ClipEdit: Codable, Equatable, Sendable {
         volumeDB = try c.decodeIfPresent(Double.self, forKey: .volumeDB) ?? 0
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         steady = try c.decodeIfPresent(Steadying.self, forKey: .steady)
+        framing = try c.decodeIfPresent(Framing.self, forKey: .framing)
     }
 }
 

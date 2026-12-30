@@ -5,6 +5,7 @@
 #if canImport(Metal) && canImport(CoreImage) && canImport(ImageIO)
 import ColorScience
 import CoreGraphics
+import CoreImage
 import Decode
 import Develop
 import Export
@@ -118,6 +119,45 @@ extension RenderTests {
         // HEVC at 8 bits: a few levels of difference.
         #expect(abs(Int(topLeft) - expected(255)) <= 4, "white: \(topLeft), expected \(expected(255))")
         #expect(abs(Int(bottomRight) - expected(118)) <= 4, "grey: \(bottomRight), expected \(expected(118))")
+    }
+
+    /// The HEIC's two pictures, for an SDR and an HDR screen, are developed from the photo one after the other, and a step before
+    /// the develop (the spots, Sharpening and noise, the lens, Defringe) must leave the photo as it was for the second. Defringe finds
+    /// no fringe on a grey picture, so with it and without it the file is the same.
+    @Test("An export's HDR picture is developed from the photo, whichever steps come before the develop")
+    func exportHEICTwice() throws {
+        let gpu = try GPU()
+        let (w, h) = (64, 48)
+        var bytes = [UInt8](repeating: 118, count: w * h * 4)
+        for y in 0..<h / 2 { for x in 0..<w / 2 { for c in 0..<3 { bytes[4 * (y * w + x) + c] = 255 } } }
+        let source = try writePNG(bytes, width: w, height: h)
+        defer { try? FileManager.default.removeItem(at: source) }
+        func hdr(_ change: (inout EditRecipe) -> Void) throws -> [Float] {
+            var recipe = EditRecipe()
+            recipe.exposure = 1
+            change(&recipe)
+            let output = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID()).heic")
+            defer { try? FileManager.default.removeItem(at: output) }
+            try Exporter(gpu: gpu).renderHEIC(source: source, recipe: recipe, to: output)
+            let image = try #require(CIImage(contentsOf: output, options: [.expandToHDR: true]))
+            var px = [Float](repeating: 0, count: w * h * 4)
+            CIContext().render(image, toBitmap: &px, rowBytes: w * 16, bounds: image.extent, format: .RGBAf,
+                               colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!)
+            return px
+        }
+        let plain = try hdr { _ in }
+        #expect((plain.max() ?? 0) > 1.2, "nothing brighter than SDR white: \(plain.max() ?? 0)")
+        let steps: [(String, (inout EditRecipe) -> Void)] = [
+            ("Defringe", { $0.defringe = Defringe(purple: 50) }),
+            ("Sharpening", { $0.detail = Detail(sharpenAmount: 1) }),
+        ]
+        for (name, change) in steps {
+            let with = try hdr(change)
+            // The corners of the grey and of the white, away from the edge between them.
+            for i in [2 * w + 2, (h - 3) * w + w - 3] {
+                #expect(abs(with[4 * i] - plain[4 * i]) < 0.03, "\(name): \(with[4 * i]) for \(plain[4 * i])")
+            }
+        }
     }
 
     @Test("Export's JPEG and TIFF: the format, size and colour space chosen, the tones kept")

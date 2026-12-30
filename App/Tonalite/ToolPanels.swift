@@ -139,6 +139,7 @@ struct RetouchPanel: View {
                  more: "Size is the circle, as a share of the photo's long side. Feather is how gradually the fix fades out at its edge. Opacity is how much of it shows.")
         }
         .padding(.bottom, 4)
+        if model.grading != nil { StaysInFrame(what: "A spot") }
         let shown = model.shownSpotSettings
         ToneSlider(
             label: "Size", accessibilityName: "Size", value: Binding(get: { Spot.sizeValue(shown.radius) }, set: { model.setSpotSettings(radius: Spot.radius(sizeValue: $0)) }),
@@ -169,6 +170,17 @@ struct RetouchPanel: View {
             .accessibilityLabel("Spots")
             .padding(.top, 6)
         }
+    }
+}
+
+/// On a film's frame: what is put somewhere on the picture stays there while the film moves.
+struct StaysInFrame: View {
+    let what: String
+
+    var body: some View {
+        Caption(text: "\(what) stays at its place in the frame; it doesn't follow what moves.")
+            .padding(.vertical, 2)
+            .identified("film.stays")
     }
 }
 

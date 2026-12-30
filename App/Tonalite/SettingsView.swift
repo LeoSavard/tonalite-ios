@@ -59,6 +59,7 @@ struct SettingsView: View {
                 LibrarySection()
                 YourServerSection()
                 UsageSection()
+                ReportSection()
                 #if DEBUG
                 // Debug builds alone: docs/SHADER-COMPARISON.md step 3, the generated develop against the hand-written one.
                 section("Debug") {

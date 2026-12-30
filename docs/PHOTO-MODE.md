@@ -315,6 +315,22 @@ On the iPhone 17 Pro (2026-12-13): 1/250 at ISO 400 exactly as asked; 2 s as two
 frames written as a 4 s exposure. The first frame comes about 2 s after the shutter: the camera leaves out three
 while it changes to 1 s frames (the notes count them). No alignment yet: a tripod, or the phone set down.
 
+**What spoiled some of them** (2026-12-29, thirteen of the owner's, 2 to 8 s at ISO 400). A tap on the picture put the camera back
+on its own exposure, under the hand's numbers still on the screen. Of the five presses that followed a tap, two added a frame of a
+third or half a second at ISO 5000 as one of 1 s at ISO 400, and in three iOS's camera service hung and was started again ten
+seconds later (error −11819): one frame of 4, one of 8, and one photo lost. The other nine were as asked. Now
+(`Still/ExposureByHand.swift`):
+
+- A tap leaves an exposure set by hand alone. With the shutter or the ISO alone by hand, the camera meters the place tapped at its
+  own pace, and the hand's is set again, the other keeping that light. It focuses as before. This is so for every photo, not a long
+  exposure's alone.
+- A frame is added only if its own metadata shows the exposure asked for, and is from after the press. When none does, the exposure
+  is asked for again, twice at most.
+- When no frame comes for three frames' time and 2 s, the camera has stopped: what was added is kept and the screen says how many
+  of the frames it has; with none, it says to try again.
+
+Not tried on the phone yet.
+
 ## Brackets and bursts
 
 The owner (2026-12-17): "Multiple exposures could be nice", and, of what a phone's pictures lack: "On a phone, focus
@@ -330,7 +346,8 @@ that leaves open is at the end ("Not tried on the phone").
 **With the video camera's** (the owner, 2026-12-25). Both screens go to the display's edges. The way back is in one place, beside
 the Dynamic Island (`Capture/CameraEdges.swift`); each has the other's button at the end of the shutter's row, whose controls share
 the shutter's middle. Video's level of sound stands in the middle of the grey over the picture, "Standby" and the take's time at the
-foot of the picture, the monitoring view behind a glyph beside the light's. **Mode** is Single, HDR or Burst, one always lit, and is
+foot of the picture, the monitoring view behind a glyph beside the light's. The way back answers in the screen's corner and down to
+the picture, and a swipe from the left edge does the same (`BackSwipe`), but while something is being taken. **Mode** is Single, HDR or Burst, one always lit, and is
 not there with Three cameras. What is set by hand (the shutter, the ISO, the histogram, video's compensation, waveform and monitoring
 view) and the last shot are kept while the app runs (`PhotoSession`, `CameraMemory`). **Back from the editor**, for a photo opened
 from the camera, is the camera (`HomeNavigation.backToCamera`). The info glyph says what is on, its name and then what it does; what
@@ -353,8 +370,16 @@ compensation set by hand is set again too: they were lost, and the next photo wa
 numbers. The session's diary says when each was `restored`, and from which frame it was `settledFrom`.
 
 **The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
-top, near at the foot with the nearest the lens goes. It leaves after 4 s; moved, the focus is by hand until Auto or another tap.
-In video another tap only moves where the camera exposes, as before, while the focus is by hand.
+top, near at the foot with the nearest the lens goes. **Auto** stands at its far end and **Lock** at its near one, one of them lit
+(the owner, 2026-12-28: "a lock button in place of the auto button […] The auto button would move to the other end of the slider. I
+don't want to lock focus and exposure at the same time"). On Auto it leaves after 4 s. Lock holds the lens where the camera found the
+focus, once it has stopped (`Capture/FocusLock.swift`); a finger on the slider locks it too, where it leaves it. Locked, it stays on
+the picture, and a tap there sets where the camera exposes and leaves the focus: in photo as in video, where it was so already (in
+photo such a tap gave the focus back to the camera until then). Auto, or Lock again, gives it back, on the place last tapped. In
+photo the camera opens on Auto; in video a locked focus is kept with the other controls. A long press on the picture in video
+exposes there and holds the exposure alone, which the chip at the foot says ("AE held"; "AF held" for a locked focus, "AE, AF held" for
+both, each held by itself); it focuses there as a tap does. Another tap, or two for the centre, lets the exposure go; the focus put
+back on Auto leaves it held.
 
 **Held sideways** (the owner, 2026-12-25: a picture no larger than a stamp; then "not making great use of the extra space to the
 right"), the picture lies as the sensor does and takes the height, the controls in a column at the hand's edge: the modes and the

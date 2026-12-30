@@ -91,7 +91,7 @@ public struct CameraControlsGrid: View {
         }
     }
 
-    private var focusText: String { (c.focus == .auto ? (s.held ? "AF held" : "AF") : String(format: "MF %.2f", s.lensPosition)) }
+    private var focusText: String { c.focus == .auto ? "AF" : String(format: "MF %.2f", s.lensPosition) }
 
     private var rateText: String {
         c.playsAt(model.fps) == model.fps ? "\(model.fps) fps" : "\(model.fps)→\(c.playsAt(model.fps))"
@@ -345,7 +345,7 @@ public struct CameraControlPanel: View {
             : .init("wb.\(c.kelvin).\(c.tint)", topic: "wb.manual", "White balance", "held at your temperature and tint until you choose Auto."))
         all.append(c.focus == .manual
             ? .init("focus.manual", "Manual focus", "a tap on the picture still sets where it exposes.")
-            : .init("focus.auto", "Auto focus", "tap to focus and expose there, hold to keep both, double-tap for the centre."))
+            : .init("focus.auto", "Auto focus", "tap to focus and expose there, hold to keep the exposure, double-tap for the centre."))
         let plays = c.playsAt(model.fps)
         if plays != model.fps {
             all.append(.init("plays.\(plays)", topic: "plays", "Plays at \(plays) fps", String(

@@ -51,6 +51,56 @@ final class GradeCrawl: XCTestCase {
         back.tap()
     }
 
+    /// A film's frame is offered the tools its grade draws and no other (the owner, 2026-12-29: "The editor allows all the tools that a
+    /// photo editor features […] Obviously, many of those do not work"), and its crop is the clip's: turned a quarter there, the
+    /// clip is turned on its page.
+    @MainActor
+    func testAFilmIsOfferedTheToolsItsGradeDraws() throws {
+        let s = try StandIn(self, "grade-tools")
+        let app = s.app
+        XCTAssertTrue(s.openVideos(), "Videos didn't open")
+        let clip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'videos.clip.' AND label CONTAINS 'stress-b'")).firstMatch
+        XCTAssertTrue(s.reach(clip), "the stand-in library's clips are not listed")
+        clip.tap()
+        let grade = s.element("clip.grade"), graded = s.element("clip.graded"), viewer = s.element("clip.viewer")
+        XCTAssertTrue(grade.waitForExistence(timeout: 15), "the clip's page didn't open")
+        s.pause(2)
+        let before = viewer.frame.size
+        XCTAssertGreaterThan(before.width, before.height * 1.2, "the clip is not a lying one: \(before)")
+        s.keep(self, "The clip as it came")
+        grade.tap()
+        guard editor(s) != nil else { return }
+        func open(_ group: String) {
+            let b = app.buttons["group.\(group)"]
+            XCTAssertTrue(app.reachGroup(b), "no \(group)")
+            b.tap()
+            s.pause(1)
+        }
+        open("effects")
+        XCTAssertTrue(app.buttons["tab.film"].exists && app.buttons["tab.channels"].exists, "Effects has not a film's tools")
+        XCTAssertFalse(app.buttons["tab.depth"].exists, "Depth is offered on a film")
+        s.keep(self, "A film's Effects")
+        open("masks")
+        XCTAssertTrue(app.buttons["mask.group.tools"].exists && app.buttons["mask.group.gradients"].exists, "no masks to draw")
+        XCTAssertFalse(app.buttons["mask.group.people"].exists || app.buttons["mask.group.features"].exists || app.buttons["mask.server"].exists,
+                       "a model's masks are offered on a film")
+        XCTAssertTrue(s.element("film.stays").exists, "it isn't said that a mask stays where it is")
+        s.keep(self, "A film's Masks")
+        open("crop")
+        XCTAssertTrue(app.buttons["crop.right"].waitForExistence(timeout: 5), "no crop on a film")
+        app.buttons["crop.right"].tap()
+        s.pause(1)
+        s.keep(self, "A film's frame turned a quarter")
+        leave(s)
+        XCTAssertTrue(graded.waitForExistence(timeout: 15) && graded.label == "Graded", "the clip isn't graded: \(graded.label)")
+        s.pause(3)
+        s.keep(self, "The clip, turned by its grade")
+        XCTAssertGreaterThan(viewer.frame.height, viewer.frame.width * 1.2, "the clip's page shows it as it came: \(viewer.frame.size)")
+        XCTAssertTrue(s.tap("clip.clearGrade"))
+        s.pause(3)
+        XCTAssertGreaterThan(viewer.frame.width, viewer.frame.height * 1.2, "its grade cleared, the clip is still turned: \(viewer.frame.size)")
+    }
+
     @MainActor
     func testAClipsGradeGoesOnFromFrameToFrameAndTimelinesKeepTheirs() throws {
         let s = try StandIn(self, "grade")

@@ -27,6 +27,16 @@ private final class Asked: @unchecked Sendable {
     }
 }
 
+/// What a queue says for the app's diary.
+private final class Said: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [String] = []
+    var lines: [String] { lock.withLock { kept } }
+    func note(_ line: String) { lock.withLock { kept.append(line) } }
+    /// The lines without their times, which vary.
+    var timeless: [String] { lines.map { $0.replacingOccurrences(of: "[0-9]+ s$", with: "N s", options: .regularExpression) } }
+}
+
 final class FootageServer: URLProtocol, @unchecked Sendable {
     struct Upload {
         var day: String, take: String, name: String, size: Int, sha256: String, data = Data()
@@ -411,7 +421,9 @@ extension Requests {
         #expect(await !queue.add(key: "Videos/gone.mov", day: "2026-12-14"), "not on the phone")
         #expect(await queue.marks()[v.key] == .phone)
         // Without Immich the check isn't asked.
-        try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: false)
+        let said = Said()
+        try await queue.run(client: ServerClient(session: session), server: server, token: token, inImmich: false, diary: { said.note($0) })
+        #expect(said.timeless == ["file 1 of 1: \(DiaryWords.size(Int64(v.movie.count))) to go", "file 1 of 1: filed on the server, N s"])
         let e = try #require(await queue.entry(v.key))
         let path = "2026/2026-12-14/imported/My-vid-o.mov"
         #expect(e.held == .filed(path: path) && e.problem == nil)
@@ -578,6 +590,28 @@ extension Requests {
         }
         #expect(received == all, "nothing sent twice")
         #expect(FootageServer.lock.withLock { FootageServer.filed.values.contains(t.movie) })
+    }
+
+    /// The diary of a send (docs/DESIGN.md, "Report a problem"): how each take went, and no name of one.
+    @Test func theDiarySaysHowASendWentWithoutAName() async throws {
+        let session = FootageServer.session()
+        FootageServer.lock.withLock { FootageServer.dropPieces = [3] }
+        let t = try TakeOnDisk()
+        let queue = FootageQueue(root: t.root, stateURL: t.state)
+        await queue.add(t.folder)
+        let client = ServerClient(session: session), said = Said()
+        try await queue.run(client: client, server: server, token: token, diary: { said.note($0) })
+        #expect(said.lines.count == 2)
+        #expect(said.lines.first?.hasPrefix("take 1 of 1: 4 file(s), ") == true)
+        #expect(said.lines.last?.hasPrefix("take 1 of 1: the server was not reached: ") == true, "\(said.lines)")
+        try await queue.run(client: client, server: server, token: token, diary: { said.note($0) })
+        #expect(said.timeless.last == "take 1 of 1: on the server, checked, N s", "\(said.lines)")
+        // Nothing waits: nothing said.
+        let before = said.lines.count
+        try await queue.run(client: client, server: server, token: token, diary: { said.note($0) })
+        #expect(said.lines.count == before)
+        let all = said.lines.joined(separator: "\n")
+        for name in ["take-01", "20261213", "mosaic", token, server.host ?? "-"] { #expect(!all.contains(name), "\(name) in \(all)") }
     }
 
     @Test func aDamagedFileIsSentAgainOnce() async throws {

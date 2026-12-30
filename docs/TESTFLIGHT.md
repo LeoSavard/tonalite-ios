@@ -50,6 +50,9 @@ The team's identifier is still in no file of the repository: Xcode Cloud knows t
 
 After that a build is `git tag v0.2.0 && git push origin v0.2.0`, by Claude at the owner's word or by the owner.
 
+A tag with a letter after it (`v0.2.8b`, the owner, 2026-12-28) is another build of the same version: the version
+stays 0.2.8, since Apple takes numbers alone, and Settings tells the builds apart by the build number and the commit.
+
 ## When a build fails
 
 Xcode Cloud's result is in Xcode's Cloud tab and on App Store Connect, not in GitHub: Claude cannot read it unless

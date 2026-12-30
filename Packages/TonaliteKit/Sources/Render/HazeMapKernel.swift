@@ -71,7 +71,7 @@ public final class HazeMapKernel {
     }
 
     /// The same, with `scratch`'s textures taken up again, as `LocalMapKernel`'s.
-    func encode(into commands: MTLCommandBuffer, region: RegionMap, whiteBalance: Matrix3, scratch: MapScratch?) -> HazeTexture? {
+    public func encode(into commands: MTLCommandBuffer, region: RegionMap, whiteBalance: Matrix3, scratch: MapScratch?) -> HazeTexture? {
         func texture(_ label: String, _ w: Int, _ h: Int) -> MTLTexture? {
             scratch.map { $0.texture(device, width: w, height: h, label: label, format: .rgba32Float) }
                 ?? LocalMapKernel.texture(device, width: w, height: h, label: label)
