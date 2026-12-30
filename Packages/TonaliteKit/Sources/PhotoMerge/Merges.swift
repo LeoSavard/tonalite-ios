@@ -46,10 +46,18 @@ extension PhotoMerge {
                               ingest: Photo.Ingester? = nil) throws -> Merge.Outcome {
         let shot = try Shot.read(folder)
         guard let kind = shot.series, let frames = shot.frames else { throw MosaicDNG.Failure.shape("neither a bracket nor a burst") }
-        guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a \(kind.rawValue) needs two frames") }
+        // Low light's has its own merge (docs/MERGES.md, "Low light"), which cleans one frame alone too.
+        guard frames.count >= (kind == .lowLight ? 1 : 2) else { throw MosaicDNG.Failure.shape("a \(kind.rawValue) needs two frames") }
         let sources = frames.map { Source(url: folder.appendingPathComponent($0.file), name: $0.file) }
         let url = folder.appendingPathComponent(Shot.mergedName(in: folder))
         let taken = ImageDecoder.taken(sources[0].url)
+        if kind == .lowLight {
+            let merged = try LowLight.series(folder, to: url, make: taken.make, model: taken.model ?? "Tonalite merge",
+                                             dateTime: taken.date.map { Shot.exifDate($0, timeZone: .current) }, progress: progress)
+            return Merge.Outcome(url: url, result: Stitcher.Result(width: merged.width, height: merged.height, projection: .flat,
+                                                                    baselineExposure: merged.baselineExposure, empty: 0),
+                                 notes: merged.notes)
+        }
         do {
             let merged = try Bracket.series(folder, to: url, budget: budget,
                                             make: taken.make, model: taken.model ?? "Tonalite merge",

@@ -108,7 +108,7 @@ final class ShotMerge {
                     } else {
                         try Merge.panorama(folder, projection: projection, ingest: PanoramaIngest.make(), progress: progress)
                     }
-                case .bracket, .burst: try PhotoMerge.series(folder, progress: progress, ingest: PanoramaIngest.make())
+                case .bracket, .burst, .lowLight: try PhotoMerge.series(folder, progress: progress, ingest: PanoramaIngest.make())
                 case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
                 }
             }.value
@@ -131,6 +131,7 @@ final class ShotMerge {
         case .panorama?: "Merging the panorama"
         case .bracket?: "Merging the bracket"
         case .burst?: "Merging the burst"
+        case .lowLight?: "Merging the low light photo"
         case .cameras?, .single?, nil: "Merging the three cameras"
         }
     }

@@ -92,6 +92,7 @@ final class ShotLibrary {
             let (title, what): (String, String) = switch last.kind {
             case .bracket: ("HDR", "\(s.frames?.count ?? s.cameras.count) exposures")
             case .burst: ("Burst", "\(s.frames?.count ?? s.cameras.count) frames")
+            case .lowLight: ("Low light", "\(s.frames?.count ?? s.cameras.count) frames")
             case .cameras: ("Three cameras", "\(s.cameras.count) frames")
             case .panorama, .single: ("Photo", lens(main.name))
             }

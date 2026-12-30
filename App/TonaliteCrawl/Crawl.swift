@@ -448,6 +448,78 @@ final class Crawler {
         seriesBesideALongExposure()
     }
 
+    /// Photo mode's Low light (docs/PHOTO-MODE.md, "Low light"): the fourth value of Mode. Lit, the flash is away; the
+    /// shutter says to hold still and how far along it is, and takes the stand-in's four frames of the chart, merged
+    /// behind the camera as a burst's is and opened in the editor; a second one is ended early by the shutter button,
+    /// and what it has is merged all the same.
+    func lowLight() {
+        let at = "Camera, low light"
+        step(at) {
+            let button = app.buttons["camera.open"]
+            guard button.waitForExistence(timeout: 3) else { return }
+            button.press(forDuration: 1.0)
+            guard tap("camera.mode.photo", at: at) else { return }
+            let chip = app.buttons["photo.series"], shutter = app.buttons["camera.shutter"], last = app.buttons["photo.last"]
+            defer {
+                singleAgain(at)
+                tapIfThere(app.buttons["camera.close"])
+            }
+            let three = app.buttons["photo.threeCameras"]
+            if three.waitForExistence(timeout: 5), three.isSelected { three.tap() }
+            guard chip.waitForExistence(timeout: 5) else { return problem(at, "missing", "no “photo.series” chip in photo mode") }
+            guard tap("photo.series", at: at) else { return }
+            look(at + ", its menu")
+            guard app.buttons["photo.lowLight"].waitForExistence(timeout: 3) else { return problem(at, "missing", "the menu has no “photo.lowLight”") }
+            // The four modes whole in the menu, as far from its end as from its start.
+            let (single, fourth) = (app.buttons["photo.single"].frame, app.buttons["photo.lowLight"].frame)
+            if fourth.maxX > app.frame.width - single.minX + 2 { problem(at, "clipped", "“Low light” ends at \(fourth.maxX), “Single” begins at \(single.minX)") }
+            if !app.buttons["photo.lowLight"].isSelected, !tap("photo.lowLight", at: at) { return }
+            if !waitUntil(3, { chip.isSelected && chip.label == "Mode Low light" && !app.buttons["photo.lowLight"].exists }) {
+                problem(at, "chip", "“Low light” chosen: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit")")
+            }
+            // No flash in this mode, and no depth.
+            if app.buttons["photo.flash"].exists { problem(at, "flash", "Low light lit, the flash is still offered") }
+            if app.buttons["photo.depth"].exists { problem(at, "depth", "Low light lit, Depth is still offered") }
+            look(at)
+            /// The shutter pressed: "Hold still" at once, the shutter a stop button; `early`, that button tapped once a
+            /// frame is in. Then the merge.
+            @MainActor
+            func take(_ what: String, early: Bool) -> Bool {
+                let before = last.exists
+                guard tap("camera.shutter", at: at) else { return false }
+                let words = app.staticTexts["photo.frames"]
+                if !waitUntil(3, { words.exists && words.label.hasPrefix("Hold still") }) {
+                    problem(at, "words", "\(what): no “Hold still” within 3 s of the shutter")
+                } else {
+                    if shutter.label != "Stop, and keep the photos so far" { problem(at, "shutter", "\(what): while it shoots the shutter is “\(shutter.label)”") }
+                    if early, waitUntil(5, { words.exists && !words.label.hasPrefix("Hold still · 0 ") }), shutter.exists { shutter.tap() }
+                }
+                if before { _ = waitUntil(20, { last.label != "Open the merged photo" }) }
+                if !waitUntil(180, { last.exists && last.label == "Open the merged photo" }) {
+                    problem(at, "merge", "\(what): no merge within 180 s" + (app.staticTexts.matching(
+                        NSPredicate(format: "label BEGINSWITH 'The merge failed'")).firstMatch.exists ? ": it failed"
+                        : last.exists ? ": its frames came, unmerged" : ": no frame came"))
+                    return false
+                }
+                return true
+            }
+            guard take("the first", early: false) else { return }
+            look(at + ", merged")
+            last.tap()
+            guard app.buttons["Back to the camera"].waitForExistence(timeout: 20) else { return problem(at, "edit", "the merge did not open in the editor") }
+            let histogram = app.descendants(matching: .any)["histogram"]
+            if !(histogramCounted(histogram)) {
+                problem("Low light in the editor", "open", app.staticTexts["Can’t open this photo"].exists ? "Can’t open this photo" : "no picture within 30 s")
+            }
+            look("Low light in the editor", audit: false)
+            tap("Back to the camera", at: "Low light in the editor")
+            if !waitUntil(10, { chip.exists && chip.label == "Mode Low light" }) { return problem(at, "navigation", "Back from the editor was not the camera as it was left") }
+            // Ended early by the shutter button: what it has is merged.
+            _ = waitUntil(10, { shutter.exists && shutter.isEnabled })
+            _ = take("one ended early", early: true)
+        }
+    }
+
     /// A long exposure is neither a bracket nor a burst: HDR is not offered a shutter of 30 s, a single photo is; Burst lit
     /// over that shutter is a burst at the camera's own.
     func seriesBesideALongExposure() {
@@ -624,6 +696,7 @@ final class Crawler {
             if !app.buttons["photo.panorama"].waitForExistence(timeout: 10) { problem("Camera, panorama", "navigation", "Back from the editor was not the camera") }
         }
         series()
+        lowLight()
         let standIn = !(ProcessInfo.processInfo.environment["TONALITE_STAND_IN_TAKE"] ?? "").isEmpty
         step("Camera, video") {
             let button = app.buttons["camera.open"]

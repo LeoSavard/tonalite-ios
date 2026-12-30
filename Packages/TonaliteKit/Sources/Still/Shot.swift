@@ -29,6 +29,9 @@ public struct Shot: Codable, Equatable, Sendable {
         case bracket
         /// Frames of one exposure: merged, their noise is one frame's over the square root of their number.
         case burst
+        /// Frames of one exposure in little light, each as long as the hand allows (`LowLightPlan`), merged by the
+        /// merge for little light (docs/MERGES.md, "Low light"). `low-light` in `shot.json` and in the folder's name.
+        case lowLight = "low-light"
     }
 
     public struct Camera: Codable, Equatable, Sendable {

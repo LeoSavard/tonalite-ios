@@ -133,6 +133,18 @@ Published methods implemented from their papers (no code copied):
   differs from the reference; how far a hand moves between frames); A. Foi, M. Trimeche, V. Katkovnik,
   K. Egiazarian, "Practical Poissonian-Gaussian Noise Modeling and Fitting for Single-Image Raw-Data", IEEE
   Transactions on Image Processing 17(10), 2008, and DNG's NoiseProfile (a sensel's variance, a · x + b).
+- The merge for little light (MultiFrame/LowLight*.swift), written from the papers: C. D. Kuglin, D. C. Hines, "The
+  phase correlation image alignment method", IEEE Conference on Cybernetics and Society, 1975 (a frame's place);
+  J. W. Cooley, J. W. Tukey, "An algorithm for the machine calculation of complex Fourier series", Mathematics of
+  Computation 19, 1965 (the transform); R. G. Keys, "Cubic convolution interpolation for digital image
+  processing", IEEE Transactions on Acoustics, Speech, and Signal Processing 29(6), 1981 (the demosaic: each colour
+  from its own sensels, by the four-point rule);
+  J.-L. Starck, F. Murtagh, A. Bijaoui, "Image Processing and Data Analysis: The Multiscale Approach", Cambridge
+  University Press, 1998 (the à trous transform, B3's weights); N. Wiener, "Extrapolation, Interpolation, and
+  Smoothing of Stationary Time Series", 1949 (the gain); C. A. R. Hoare, "Algorithm 65: Find", Communications of the
+  ACM 4(7), 1961 (the selection); Hasinoff et al. 2016 (the reference among the first frames; a frame counts by how
+  it agrees with it); G. L. Steele, D. Lea, C. H. Flood, "Fast splittable pseudorandom number generators", OOPSLA
+  2014 (SplitMix64, for the measure of white noise).
 - A panorama's survey and guide (Still/PanoramaSurvey.swift, Still/PanoramaGuide.swift): Hasinoff et al. 2016 (one
   exposure for the highlights, frames for the shadows); O. Liba, K. Murthy, Y.-T. Tsai, T. Brooks, T. Xue, N. Karnad,
   Q. He, J. T. Barron, D. Sharlet, R. Geiss, S. W. Hasinoff, Y. Pritch, M. Levoy, "Handheld Mobile Photography in

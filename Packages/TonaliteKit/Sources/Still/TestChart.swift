@@ -110,12 +110,42 @@ public enum TestChart {
     /// first.
     /// `progress` has the frames taken and written so far, and how many there will be. `depth`: the chart's depth, after
     /// the last frame. `lens`: the one it is taken with.
+    ///
+    /// Low light's are those `LowLightPlan` asks of a phone on a rest, four frames, each a pixel or two off the first;
+    /// `pause` seconds pass before each, for a screen to show how far along it is, and `stopped` ends it early.
     @discardableResult
     public static func series(_ kind: Shot.Series, into folder: URL, date: Date, depth: Bool = false, lens: String = "main", width: Int = 1024, height: Int = 768,
-                              timeZone: TimeZone = .current,
-                              progress: (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
+                              timeZone: TimeZone = .current, pause: Double = 0,
+                              progress: (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }, stopped: () -> Bool = { false }) throws -> Shot {
         let limits = Bracketing.Limits(iso: 25...6400, shortest: 1.0 / 8000, longest: 1.0 / 15)
         let moves: [(x: Double, y: Double)] = [(0, 0), (1.3, -0.6), (-0.8, 1.7), (2.1, 0.9), (-1.6, -1.2), (0.4, 2.2), (-2.3, 0.3), (1.1, -1.9)]
+        if kind == .lowLight {
+            let zoom: Double = lens == "ultraWide" ? 0.5 : lens == "telephoto" ? 3 : 1
+            let film: Double = lens == "ultraWide" ? 13 : lens == "telephoto" ? 100 : lens == "front" ? 20 : 24
+            let hand = LowLightPlan.Hand(rate: 0.002, seconds: LowLightPlan.listens, blur: LowLightPlan.times.map { 0.6 * $0 }, focal: Double(width) * zoom)
+            // The made-up camera's own exposure in the dark, for the plan; the frames are the chart at its own brightness.
+            let choice = LowLightPlan.choose(hand: hand, focal35: film, own: (1.0 / 15, 6400), limits: Bracketing.Limits(iso: 25...6400, shortest: 1.0 / 8000, longest: 1))
+            var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: 1, model: "Simulator", timeZone: timeZone)
+            var shakes: [Double?] = [], why: LowLightPlan.Stop?
+            progress(0, 0, choice.frames)
+            while why == nil {
+                if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+                let k = shakes.count
+                if !stopped() {
+                    var f = frame(camera: lens, width: width, height: height, zoom: zoom, time: Double(k) * choice.seconds,
+                                  shift: moves[k % moves.count], seed: UInt64(k + 1))
+                    (f.camera.exposureSeconds, f.camera.iso) = (choice.seconds, choice.iso)
+                    progress(k + 1, k, choice.frames)
+                    try writer.add(f)
+                    shakes.append(0.3 + 0.1 * Double(k % 3))
+                    progress(k + 1, k + 1, choice.frames)
+                }
+                why = LowLightPlan.stop(shakes: shakes, choice: choice, ended: Double(shakes.count) * choice.seconds, elapsed: Double(shakes.count) * choice.seconds, tapped: stopped(), silent: 0)
+            }
+            guard !shakes.isEmpty else { throw MosaicDNG.Failure.shape("Low light was stopped before its first frame.") }
+            return try writer.finish(reference: LowLightPlan.reference(shakes), notes: ["a made-up low light series: no camera here"]
+                                     + LowLightPlan.notes(hand: hand, choice: choice, shakes: shakes, stop: why ?? .frames, first: 0, all: Double(shakes.count) * choice.seconds))
+        }
         var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: 1, model: "Simulator", timeZone: timeZone,
                                            depthToCome: depth)
         func taken(_ k: Int, seconds: Double, iso: Double) -> ShotWriter.Frame {

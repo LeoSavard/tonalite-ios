@@ -43,6 +43,8 @@ let package = Package(
         .library(name: "Capture", targets: ["Capture"]),
         .executable(name: "take-develop", targets: ["take-develop"]),
         .executable(name: "panorama-merge", targets: ["panorama-merge"]),
+        .executable(name: "series-merge", targets: ["series-merge"]),
+        .executable(name: "photo-develop", targets: ["photo-develop"]),
     ],
     targets: [
         .target(name: "ColorScience"),
@@ -82,6 +84,12 @@ let package = Package(
         // stack into one sharp one; each one linear DNG.
         .target(name: "MultiFrame", dependencies: ["Develop", "Still", "RawDecode"], swiftSettings: optimised),
         .target(name: "PhotoMerge", dependencies: ["Decode", "Stitch", "Still", "MultiFrame"], swiftSettings: optimised),
+        // A bracket's or a burst's folder merged from a command line, with the processor's demosaic: for measuring
+        // the merge on real series (docs/MERGES.md, "From the sensels").
+        .executableTarget(name: "series-merge", dependencies: ["MultiFrame", "Still"], swiftSettings: optimised),
+        // A photo developed from a command line as the app exports it, and a picture written as a merge's linear DNG:
+        // for looking at merges as the app shows them. The develop needs a Mac (built by xcodebuild, for the shaders).
+        .executableTarget(name: "photo-develop", dependencies: ["Export", "Render", "Develop", "Still"], swiftSettings: optimised),
         // The video editor's projects: the web NLE's, each clip graded by the photo editor's recipe.
         .target(name: "Cut", dependencies: ["Develop"]),
         // The fuzz tests' generator of timelines, their changes and the rules they must keep (docs/TESTING.md): a

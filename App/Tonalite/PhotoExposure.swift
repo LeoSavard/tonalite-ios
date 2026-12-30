@@ -6,7 +6,7 @@
 // when tapped (docs/UX-REVIEW.md, "Switches and choices"). A shutter alone keeps the brightness the camera had by its ISO, an ISO alone by the
 // shutter. A shutter longer than one frame may be is a long exposure: its frames are added while the picture shows the
 // sum growing brighter, and the shutter button stops it short. A chip at the row's far end, Mode, says what the shutter
-// takes: a single photo, HDR (a bracket) or a burst ("Brackets and bursts"). One of the three always is, so none is
+// takes: a single photo, HDR (a bracket), a burst ("Brackets and bursts") or low light ("Low light"). One always is, so none is
 // tapped again to leave it (the owner, 2026-12-25). Between them Look, the picture as it is developed: Developed or a
 // preset (PhotoLook.swift).
 
@@ -207,39 +207,60 @@ struct ExposureControls: View {
         }
     }
 
-    private static let modes: [Shot.Series?] = [nil, .bracket, .burst]
+    private static let modes: [Shot.Series?] = [nil, .bracket, .burst, .lowLight]
 
     private static func id(mode: Shot.Series?) -> String {
         switch mode {
         case .bracket: "photo.hdr"
         case .burst: "photo.burst"
+        case .lowLight: "photo.lowLight"
         case nil: "photo.single"
         }
     }
 
-    static func title(_ series: Shot.Series?) -> String { series == nil ? "Single" : series == .bracket ? "HDR" : "Burst" }
+    static func title(_ series: Shot.Series?) -> String {
+        switch series {
+        case nil: "Single"
+        case .bracket: "HDR"
+        case .burst: "Burst"
+        case .lowLight: "Low light"
+        }
+    }
 
     /// A series as VoiceOver says it.
     static func name(_ series: Shot.Series?) -> String {
-        series == nil ? "Single, one photo" : series == .bracket ? "HDR, a few photos brighter and darker" : "a burst of \(Bracketing.burstFrames) photos"
+        switch series {
+        case nil: "Single, one photo"
+        case .bracket: "HDR, a few photos brighter and darker"
+        case .burst: "a burst of \(Bracketing.burstFrames) photos"
+        case .lowLight: "Low light, a few seconds of photos merged"
+        }
     }
 
     private func values<V: Equatable & Hashable>(_ all: [V], chosen: V?, label: @escaping (V) -> String, id: @escaping (V) -> String,
                                                  name: ((V) -> String)? = nil, auto: (id: String, pick: () -> Void)? = nil, pick: @escaping (V) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        func row(_ inset: CGFloat) -> some View {
             HStack(spacing: 6) {
                 if let auto {
-                    chip("Auto", on: chosen == nil, action: auto.pick)
+                    chip("Auto", on: chosen == nil, inset: inset, action: auto.pick)
                         .accessibilityLabel("Auto, the camera's own")
                         .identified(auto.id)
                 }
                 ForEach(all, id: \.self) { v in
-                    chip(label(v), on: v == chosen) { pick(v) }
+                    chip(label(v), on: v == chosen, inset: inset) { pick(v) }
                         .accessibilityLabel(name?(v) ?? label(v))
                         .identified(id(v))
                 }
             }
         }
+        // As they are; a little closer where that is all it takes to show them whole (Mode's four on an iPhone 17 Pro); else
+        // a row that scrolls.
+        return ViewThatFits(in: .horizontal) {
+            row(10)
+            row(4)
+            ScrollView(.horizontal, showsIndicators: false) { row(10) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// A control over its value, small, as the top row's chips and the video camera's are: with Look and the scopes, two
@@ -258,8 +279,8 @@ struct ExposureControls: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).lineLimit(1).fixedSize().padding(.horizontal, 10) }
+    private func chip(_ title: String, on: Bool, inset: CGFloat = 10, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).lineLimit(1).fixedSize().padding(.horizontal, inset) }
             .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: true))
             .accessibilityAddTraits(on ? .isSelected : [])
     }
