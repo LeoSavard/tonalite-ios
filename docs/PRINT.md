@@ -15,6 +15,35 @@ overlapping the last by a third or more, in rows. One photo of the whole print m
 others and fills what they missed, and counts for little where they saw. Light from the side, the phone's own shadow
 off the print.
 
+## Taking one: the guide (2026-12-30, the engine alone)
+
+The owner (2026-12-30, on the printed photo): "add a grid like the panorama mode". A panorama's guide places its
+points by how the phone turns (Core Motion). Over a print the phone moves and does not turn, so its motion says
+nothing: the camera's own picture has to. `Packages/TonaliteKit/Sources/Stitch/PrintGuide.swift`, plain Swift:
+
+- **The first photo is of the whole print**, filling the frame. Its details are kept at three sizes (1600, 1130
+  and 800 pixels long), since a close-up shows them two to four times larger.
+- **Where the camera is** (`find`): any picture after it (a close-up taken, or a frame of the preview: 420 pixels
+  long is what is read) is found on the first photo by the details they share and the one map most agree on, as a
+  print's photos are placed. Its four corners and its middle there, and how many times closer it is. Nil where
+  fewer than 16 details agree: the guide then shows nothing rather than a guess.
+- **The grid** (`plan`): from the first close-up found, rows and columns of points over the first photo (less a
+  margin of 4 % for what lies around the print), 0.4 of a close-up shared between two neighbours (the merge wants
+  a third), the outermost close-ups reaching the margin. Asked again when the hand comes nearer, with what was
+  taken kept.
+- **What is taken, what is next, what was left out**: `took(at:)` marks the point nearest a close-up's middle;
+  `next` goes along the rows, back and forth; `holes` are points not taken between taken ones.
+
+The test (`PrintTests`, the guide's): a first photo from 2.2 times as far as the close-ups; a close-up is found
+within a hundredth of the first photo's width (79 details agree), 2.3 times closer; the grid is three by three; a
+frame from another place, leaning, is found within two hundredths.
+
+**Not built: the camera's screen.** Nothing in the app calls the guide yet: there is no print mode in the photo
+camera, no points drawn, no exposure, white or focus held, no stand-in print for the simulator, and the merge is
+still asked from Merge photos. How long `find` takes on a phone is not known (on Linux a call is a few
+milliseconds of details and three matchings of 500 against 1500). The grid takes the print to fill the first
+photo: the print's own edge is not found.
+
 ## What it does
 
 `Packages/TonaliteKit/Sources/Stitch/PrintSolve.swift`, `PrintMerge.swift`: plain Swift, tested on Linux.

@@ -32,8 +32,10 @@ private func curled() -> PrintSolve.Surface {
 }
 
 private func photo(_ name: String, _ pose: PrintSolve.Pose, _ surface: PrintSolve.Surface, gain: Double = 1, veil: Double = 0,
-                   sparkle: Bool = false) -> Frame {
-    let (w, h) = (480, 360)
+                   sparkle: Bool = false, times k: Int = 1) -> Frame {
+    // `k` times as many pixels each way, of the same view.
+    let (w, h) = (480 * k, 360 * k)
+    let lens = Intrinsics(focal: lens.focal * Double(k), cx: lens.cx * Double(k), cy: lens.cy * Double(k))
     var rgb = [UInt16](repeating: 0, count: w * h * 3)
     for y in 0..<h {
         for x in 0..<w {
@@ -166,4 +168,30 @@ private func off(_ frames: [Frame], _ options: PrintMerge.Options = .init()) thr
     try handle.close()
     try Data("{\"width\": \(ready.sheet.width), \"height\": \(ready.sheet.height)}".utf8).write(to: folder.appendingPathComponent("merged.json"))
     print(String(format: "%d × %d in %.0f s", ready.sheet.width, ready.sheet.height, Date().timeIntervalSince(t)))
+}
+
+@Test func theGuideFindsTheCameraOverThePrintAndPlansTheCloseUps() throws {
+    // The first photo from far, of the whole print; close-ups from under half as far.
+    let flat = PrintSolve.Surface.flat((-2, -2), (2, 2))
+    var guide = PrintGuide(overview: photo("whole", over(0, 0, distance: 2.2), flat, times: 3))
+    let first = try #require(guide.find(photo("a", over(-0.3, -0.2, distance: 1), flat)))
+    // The print's (x, y) is at 240 + 600 x / 2.2 of the first photo's 480 pixels across.
+    func expected(_ x: Double, _ y: Double) -> PrintGuide.Place { .init(x: (240 + 600 * x / 2.2) / 480, y: (180 + 600 * y / 2.2) / 360) }
+    let e = expected(-0.3, -0.2)
+    print(String(format: "found at %.3f, %.3f (%.3f, %.3f), %.2f times closer, %d details agree", first.middle.x, first.middle.y, e.x, e.y, first.closer, first.agree))
+    #expect(abs(first.middle.x - e.x) < 0.01 && abs(first.middle.y - e.y) < 0.01)
+    #expect(abs(first.closer - 2.2) < 0.15)
+    guide.plan(for: first)
+    // A close-up sees 1 / 2.2 of the first photo each way: three across and three down share 0.4 between two.
+    #expect(guide.columns == 3 && guide.rows == 3)
+    #expect(guide.next == 0)
+    guide.took(at: first.middle)
+    #expect(guide.spots[0].taken && guide.next == 1)
+    // A small frame of the preview, the camera moved on: found where it is.
+    let moved = try #require(guide.find(photo("b", over(0.25, 0.15, distance: 1.1, lean: (0.02, -0.02, 0.05)), flat)))
+    let m = expected(0.25, 0.15)
+    #expect(abs(moved.middle.x - m.x) < 0.02 && abs(moved.middle.y - m.y) < 0.02)
+    // Two taken with one between them not: a hole.
+    guide.took(at: guide.spots[2].at)
+    #expect(guide.holes == [1])
 }
