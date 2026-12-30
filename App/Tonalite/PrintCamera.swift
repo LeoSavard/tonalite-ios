@@ -44,7 +44,7 @@ final class PrintCameraModel {
     private(set) var leftOut: [String] = []
 
     /// The sensor's frames merged into each photo, as a panorama's direction without a survey.
-    static let burst = 4
+    nonisolated static let burst = 4
 
     private var folder: URL?
     private var package: PrintCapture.Package?
