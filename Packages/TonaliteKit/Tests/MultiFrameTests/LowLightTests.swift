@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
+// The merge for little light (docs/MERGES.md, "Low light"), on made-up frames whose noise is as the phone's is in
+// little light: a part of it coarse, and that part shared from one frame to the next; the last rows noisier.
+
+import Foundation
+import RawDecode
+import Testing
+@testable import MultiFrame
+@testable import Still
+
+private let (w, h, fine) = (384, 288, 2)
+private let black: Float = 16, level: Float = 30
+/// What each colour's sensels get of the light.
+private let gains: [Float] = [0.6, 1, 0.45]
+private let pattern: [UInt8] = [0, 1, 1, 2]
+
+/// Something that moves across the frames: where its middle is at frame `k`, and how far it has turned.
+private struct Mover {
+    var x: Double, y: Double, radius: Double
+    var step: (x: Double, y: Double) = (0, 0)
+    var turn = 0.0
+
+    /// Its light at (`x`, `y`) of frame `k`: stripes, or nil outside it.
+    func light(_ px: Double, _ py: Double, _ k: Int) -> Float? {
+        let (dx, dy) = (px - x - step.x * Double(k), py - y - step.y * Double(k))
+        guard dx * dx + dy * dy < radius * radius else { return nil }
+        let t = turn * Double(k)
+        return 0.55 + 0.35 * Float(sin((dx * cos(t) + dy * sin(t)) * 0.9))
+    }
+}
+
+/// A fast thing, a slow one, and one that turns where it is.
+private let movers = [Mover(x: 70, y: 70, radius: 13, step: (9, 1)), Mover(x: 280, y: 80, radius: 13, step: (0.6, 0.3)), Mover(x: 150, y: 210, radius: 18, turn: 0.12)]
+
+/// How far frame `k` lies from the first, by hand.
+private let moves: [(x: Double, y: Double)] = [(0, 0), (1.3, 2.6), (-3.2, 0.7), (2.4, -1.5), (0.6, 0.3), (-1.8, -2.3)]
+
+private struct Burst {
+    var frames: [MosaicDNG] = []
+    /// What each frame shows, without noise: red, green and blue, levels above black.
+    var truths: [[[Float]]] = []
+
+    func frames(_ which: [Int], lights: [Double]? = nil) -> [LowLight.Frame] {
+        which.enumerated().map { n, k in
+            let f = frames[k]
+            return LowLight.Frame(name: "frame-\(k)", light: lights?[n] ?? 8) { f }
+        }
+    }
+}
+
+/// A burst of `count` frames of a scene. `moving`: with the three movers. `lamps`: discs many times over white.
+/// `other`: this frame shows another scene.
+private func burst(_ count: Int, seed: UInt64 = 5, moving: Bool = false, lamps: Bool = false, other: Int? = nil) -> Burst {
+    func scene(_ seed: UInt64) -> [Float] {
+        var s = card(w * fine, h * fine, seed: seed, count: 500, radius: (5, 40))
+        // A dark corner, where the noise goes under black as often as over.
+        for y in 0..<(64 * fine) { for x in 0..<(96 * fine) { s[y * w * fine + x] = 0.004 } }
+        return gauss(s, w * fine, h * fine, sigma: 1.4 * Float(fine))
+    }
+    let (here, there) = (scene(seed), scene(seed + 40))
+    var rng = Rng(s: seed &* 977 + 13), out = Burst(), shared = [Float](repeating: 0, count: w * h)
+    for k in 0..<count {
+        let s = other == k ? there : here, move = moves[k % moves.count]
+        var truth = [[Float]](repeating: [Float](repeating: 0, count: w * h), count: 3)
+        for y in 0..<h { for x in 0..<w {
+            let (px, py) = (Double(x) + move.x, Double(y) + move.y)
+            var v = bilinear(s, w * fine, h * fine, px * Double(fine), py * Double(fine))
+            if moving { for m in movers { if let l = m.light(px, py, k) { v = l } } }
+            if lamps, (px - 200) * (px - 200) + (py - 150) * (py - 150) < 400 || (px - 300) * (px - 300) + (py - 220) * (py - 220) < 144 { v = 400 }
+            for c in 0..<3 { truth[c][y * w + x] = min(v * level * gains[c], 4079) }
+        } }
+        // The noise: white, and a coarse part of which most stays from a frame to the next.
+        let fresh = gauss((0..<(w * h)).map { _ in Float(rng.n()) }, w, h, sigma: 1.5).map { $0 * 2 * Float.pi.squareRoot() * 1.5 }
+        for i in 0..<(w * h) { shared[i] = k == 0 ? fresh[i] : 0.85 * shared[i] + (1 - 0.85 * 0.85).squareRoot() * fresh[i] }
+        var sensels = [UInt16](repeating: 0, count: w * h)
+        for y in 0..<h { for x in 0..<w {
+            let i = y * w + x, clean = truth[Int(pattern[(y & 1) * 2 + (x & 1)])][i], rows: Float = y >= h - 6 ? 3 : 1
+            let noise = rows * ((1.2 + 0.02 * clean).squareRoot() * Float(rng.n()) + 0.5 * shared[i])
+            sensels[i] = UInt16(min(max((black + (clean >= 4079 ? 4079 : clean + noise)).rounded(), 0), 4095))
+        } }
+        out.frames.append(MosaicDNG(width: w, height: h, sensels: sensels, pattern: pattern, black: black, white: 4095, cameraToXYZ: LinearDNGWriter.rec2020ToXYZ))
+        out.truths.append(truth)
+    }
+    return out
+}
+
+/// The root of the mean squared distance of `rgb` from `truth` over a part of the picture, levels.
+private func off(_ rgb: [[Float]], _ truth: [[Float]], _ part: (x: Int, y: Int, w: Int, h: Int) = (16, 16, w - 32, h - 32)) -> Double {
+    var sum = 0.0
+    for c in 0..<3 { for y in part.y..<(part.y + part.h) { for x in part.x..<(part.x + part.w) {
+        let d = Double(rgb[c][y * w + x] - truth[c][y * w + x])
+        sum += d * d
+    } } }
+    return (sum / Double(3 * part.w * part.h)).squareRoot()
+}
+
+/// The bands' constant is what white noise gives.
+@Test func thePlainestPlacesOfNoiseAreAsMeasured() {
+    for (a, b) in zip(LowLightBands.measure(size: 512), LowLightBands.plainest).prefix(4) { #expect(abs(a - b) < 0.03) }
+}
+
+/// The demosaic draws each colour from its own sensels: a slope of light comes back as it is, each colour's own, and
+/// values under black stay under it.
+@Test func theDemosaicKeepsASlopeAndWhatIsUnderBlack() {
+    let (n, colours) = (32, pattern.map(Int.init))
+    func scene(_ c: Int, _ x: Int, _ y: Int) -> Float { gains[c] * (Float(x) * 0.5 - Float(y) * 0.25) - 3 }
+    let rgb = LowLightBands.demosaic((0..<(n * n)).map { scene(colours[($0 / n & 1) * 2 + ($0 % n & 1)], $0 % n, $0 / n) }, n, n, colours: colours)
+    var (most, least): (Float, Float) = (0, 0)
+    for c in 0..<3 { for y in 4..<(n - 4) { for x in 4..<(n - 4) {
+        most = max(most, abs(rgb[c][y * n + x] - scene(c, x, y))); least = min(least, rgb[c][y * n + x])
+    } } }
+    #expect(most < 1e-3 && least < -5)
+}
+
+/// Two pictures a few pixels and a part of one apart are found so; two of nothing in common have no place.
+@Test func aShiftIsFoundUnderNoise() {
+    let b = burst(3, other: 2), grey = b.frames.map { f in
+        MosaicMerge.grey(of: f.sensels.map { Float($0) - black }, w, h, pattern.map(Int.init))
+    }
+    let place = PhaseShift.place(grey[0], grey[1], w / 2, h / 2)
+    #expect(place.found && abs(place.dx + Float(moves[1].x / 2)) < 0.15 && abs(place.dy + Float(moves[1].y / 2)) < 0.15)
+    #expect(!PhaseShift.place(grey[0], grey[2], w / 2, h / 2).found)
+}
+
+/// A still scene: every frame gives nearly all of itself, the merge is far nearer the scene than one frame cleaned
+/// the same way, and the dark corner keeps its values under black, its mean where the scene's is.
+@Test func aStillSceneIsMergedWhole() throws {
+    let b = burst(6), merged = try LowLight.merge(b.frames(Array(0..<6)))
+    let truth = b.truths[merged.reference], one = try LowLight.merge(b.frames([merged.reference]))
+    print(merged.notes.joined(separator: "\n"))
+    #expect(merged.reference < 3 && merged.used.allSatisfy { $0 } && merged.placed.allSatisfy { $0 })
+    #expect(merged.gave.allSatisfy { $0 > 0.9 })
+    let (all, alone) = (off(merged.rgb, truth), off(one.rgb, truth))
+    print(String(format: "still: %.3f levels from the scene, one frame %.3f", all, alone))
+    #expect(all < 0.7 * alone)
+    let dark = (x: 16, y: 16, w: 64, h: 32)
+    var (sum, least, mean) = (0.0, Float.infinity, 0.0)
+    for y in dark.y..<(dark.y + dark.h) { for x in dark.x..<(dark.x + dark.w) {
+        sum += Double(merged.rgb[1][y * w + x]); mean += Double(truth[1][y * w + x]); least = min(least, merged.rgb[1][y * w + x])
+    } }
+    #expect(least < 0 && abs(sum - mean) / Double(dark.w * dark.h) < 0.1)
+}
+
+/// What moved is left to the reference: around each mover the merge is no further from the scene than one frame
+/// is, nothing of the other frames shows where the fast one passed, and the still part is merged as before.
+@Test func whatMovedIsTheReferencesOwn() throws {
+    let b = burst(6, moving: true), merged = try LowLight.merge(b.frames(Array(0..<6)))
+    let k = merged.reference, truth = b.truths[k], one = try LowLight.merge(b.frames([k]))
+    for (n, m) in movers.enumerated() {
+        // Where it is in the reference, and a margin.
+        let (cx, cy, r) = (Int(m.x + m.step.x * Double(k) - moves[k].x), Int(m.y + m.step.y * Double(k) - moves[k].y), Int(m.radius) + 6)
+        let part = (x: cx - r, y: cy - r, w: 2 * r, h: 2 * r), (all, alone) = (off(merged.rgb, truth, part), off(one.rgb, truth, part))
+        print(String(format: "mover %d: %.3f levels from the scene, one frame %.3f", n, all, alone))
+        #expect(all < 1.1 * alone)
+    }
+    // The fast one's path through the other frames, where the reference shows the scene behind it.
+    let path = (x: Int(movers[0].x) + 9 * 3 + 8, y: Int(movers[0].y) - 12, w: 16, h: 28), (all, alone) = (off(merged.rgb, truth, path), off(one.rgb, truth, path))
+    print(String(format: "its path: %.3f levels from the scene, one frame %.3f", all, alone))
+    #expect(all < 1.1 * alone)
+    let still = (x: 200, y: 140, w: 150, h: 120)
+    #expect(off(merged.rgb, truth, still) < 0.75 * off(one.rgb, truth, still))
+}
+
+/// Lights over white: where the reference measured nothing its own white stands, and the ring around a light is no
+/// further from the scene than one frame's.
+@Test func aLightOverWhiteStaysTheReferences() throws {
+    let b = burst(5, lamps: true), merged = try LowLight.merge(b.frames(Array(0..<5)))
+    let k = merged.reference, truth = b.truths[k], one = try LowLight.merge(b.frames([k]))
+    let (cx, cy) = (200 - moves[k].x, 150 - moves[k].y)
+    var (inside, ring, alone, n) = (0.0, 0.0, 0.0, 0)
+    for y in 0..<h { for x in 0..<w {
+        let d = ((Double(x) - cx) * (Double(x) - cx) + (Double(y) - cy) * (Double(y) - cy)).squareRoot()
+        if d < 14 { inside = max(inside, Double(abs(merged.rgb[1][y * w + x] - 4079))) }
+        if d > 24, d < 34 {
+            for c in 0..<3 {
+                ring += pow(Double(merged.rgb[c][y * w + x] - truth[c][y * w + x]), 2); alone += pow(Double(one.rgb[c][y * w + x] - truth[c][y * w + x]), 2)
+            }
+            n += 1
+        }
+    } }
+    print(String(format: "a light: %.1f levels from white inside; its ring %.3f from the scene, one frame's %.3f", inside, (ring / Double(3 * n)).squareRoot(), (alone / Double(3 * n)).squareRoot()))
+    #expect(inside < 41 && ring < 1.2 * alone)
+}
+
+/// A frame of something else has no place: it gives next to nothing, and the merge is as good as without it.
+@Test func aFrameThatShowsSomethingElseGivesNothing() throws {
+    let b = burst(5, other: 3), merged = try LowLight.merge(b.frames(Array(0..<5)))
+    let truth = b.truths[merged.reference], without = try LowLight.merge(b.frames([0, 1, 2, 4]))
+    print(merged.notes.joined(separator: "\n"))
+    #expect(merged.gave[3] == 0 && merged.gave[4] > 0.9 && merged.notes.contains { $0.hasPrefix("frame-3: shows something else") })
+    #expect(off(merged.rgb, truth) < 1.08 * off(without.rgb, b.truths[without.reference]))
+}
+
+/// One frame alone is cleaned, and nearer the scene for it.
+@Test func oneFrameAloneIsCleaned() throws {
+    let b = burst(1), merged = try LowLight.merge(b.frames([0])), f = b.frames[0]
+    let plain = LowLightBands.demosaic(f.sensels.map { Float($0) - black }, w, h, colours: pattern.map(Int.init))
+    #expect(merged.reference == 0 && merged.used == [true] && merged.gave == [1])
+    #expect(merged.notes[0].hasPrefix("Low light merge of 1 photo of one exposure"))
+    #expect(off(merged.rgb, b.truths[0]) < 0.7 * off(plain, b.truths[0]))
+}
+
+/// A frame of another exposure is left out and said so.
+@Test func aFrameOfAnotherExposureIsLeftOut() throws {
+    let b = burst(4), merged = try LowLight.merge(b.frames([0, 1, 2, 3], lights: [8, 8, 16, 8]))
+    #expect(merged.used == [true, true, false, true] && merged.gave[2] == 0 && merged.reference != 2)
+    #expect(merged.notes[0].hasPrefix("Low light merge of 3 photos") && merged.notes.contains { $0.contains("frame-2: left out, another exposure (+1.0 EV)") })
+}
+
+/// The file: a linear DNG the size its frames open at, upright, as bright as its reference, its notes saying what
+/// each frame gave and how it was cleaned.
+@Test func theFileOpensAsBrightAsItsReference() throws {
+    let dir = try scratch("low-light")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let b = burst(4)
+    var writer = try ShotWriter.Series(.burst, into: dir, date: Date(), orientation: 6, depthToCome: false)
+    for (k, f) in b.frames.enumerated() {
+        var camera = Shot.Camera(name: "telephoto", file: "", width: w, height: h, time: Double(k) / 4)
+        (camera.exposureSeconds, camera.iso) = (0.25, 800)
+        try writer.add(ShotWriter.Frame(camera: camera, packed: Data(Btp2.pack(f.sensels, width: w, height: h)), bytesPerRow: w * 3 / 2, pattern: pattern,
+                                        black: black, white: 4095, cameraToXYZ: LinearDNGWriter.rec2020ToXYZ, gain: 1))
+    }
+    _ = try writer.finish(depth: nil)
+    var said: [String] = []
+    let url = dir.appendingPathComponent("merged.dng")
+    let merged = try LowLight.series(dir, to: url, settings: LowLight.Settings(smoothing: 1.5, grain: 0.25)) { what, _ in if said.last != what { said.append(what) } }
+    #expect(said == ["Reading the photos", "Merging", "Cleaning", "Writing"])
+    let file = try readLinearDNG(url), unit = pow(2, file.baselineExposure) * 4079
+    // On its side: the sensor's width is the file's height.
+    #expect(file.w == merged.width && file.h == merged.height && file.w == h && file.h == w)
+    #expect(file.notes.contains("Low light merge of 4 photos") && file.notes.contains("smoothing 1.50, grain 0.25") && file.notes.contains("gave"))
+    #expect(merged.underBlack > 0 && merged.underBlack < 0.1)
+    // As bright as the scene: the green of the whole, in the sensor's levels.
+    let truth = b.truths[merged.reference][1]
+    var (sum, mean) = (0.0, 0.0)
+    for i in 0..<(file.w * file.h) { sum += Double(file.rgb[i * 3 + 1] * unit) }
+    for v in truth { mean += Double(v) }
+    #expect(abs(sum / mean - 1) < 0.02)
+}

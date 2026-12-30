@@ -343,6 +343,124 @@ bright as the reference opens. Frames that are not the phone's own mosaics are m
 owner's burst and on a bracket, on Linux with the processor's demosaic, the process held 1.1 GB at most, while a frame was
 demosaicked in the first merge. The burst took 27 s on six cores, 12 of them for the correction; a bracket 10 s.
 
+## Low light
+
+A burst of one exposure taken in little light (`LowLight.series`), since 2026-12-30: the engine only, with the
+command line (`series-merge <folder> <merged.dng> low-light [smoothing grain]`); the camera's mode is to come. The
+owner, 2026-12-29: a mode for little light beside Single, HDR and Burst.
+
+**Why another merge.** In little light a frame of the phone's is noise with a picture under it: on the owner's five
+bursts (eight frames of 1/15 to 1/4 s by the telephoto) the picture's mean is 1.7 to 3 levels over black of the
+4,079, and a sensel's noise about one. The burst merge above cuts a frame at black before it sums it, so the
+noise under black is lost and the dark comes out lighter and tinted; it looks for corners to place a frame by, and
+noise has many; and the phone's noise is not white (it has been worked on: stronger at coarse scales, and that part
+stays from a frame to the next), so eight frames take off less than the square root of eight says, and a noise
+reduction made for white noise leaves blotches. Burst and HDR keep the merge above, unchanged.
+
+**The merge** (`MosaicMerge`, on the mosaic, one frame in memory at a time):
+
+1. **The reference** is the sharpest of the first three frames: the power of its grey between two blurs (sigma 2 and
+   6), where the picture still shows and noise adds the same to every frame.
+2. **A frame's place** is found by phase correlation (Kuglin and Hines 1975; `PhaseShift`), which adds up every
+   sensel's say and needs no corner: the whole frame's shift first, on the middle of the grey at half its size; then
+   each tile's beside it (512 wide, 256 apart), a tile further than a pixel from the middle of its nine neighbours
+   taken to it. The whole's shift is believed when its peak stands 9 spreads over the rest (noise alone reaches 5);
+   a frame without one is taken as it lies. On the owner's bursts the frames lay 0.7 to 25 px from their reference.
+3. **Each colour's sensels are drawn on the reference's** by lines between their own (no demosaic yet), and the
+   frame is held against the reference: in each colour the squared distance, in its noise there, over 3 × 3
+   places and the four colours. The noise is measured on the distance itself: by the light in twelve bins (the middle
+   of the distances from their middle, which what moved does not move), times what a tile of 32 has more than that
+   (1 to 2.5: the lens's shading is made up for towards the corners), times what its row and its column have (the
+   phone's first and last rows are three to four times noisier). A place counts whole under 2 and not at all over 4,
+   the picture's middle put at 0.8; the same on the grey blurred by 3 sees a faint thing a little larger; then the
+   least of 3 × 3 and a blur of 0.7, so a place around what moved goes with it.
+4. **Lights.** A sensel from 0.97 of the way to white measured nothing: it gives nothing, and what was drawn from
+   it gives nothing. Where the reference itself is there, its own value stands. (The first version summed the others'
+   values around a light: the ring around it came out 9 to 60 times further from the scene than one frame's.)
+5. **A frame that shows something else.** The rule measures a frame by itself, so one that differs everywhere would
+   pass for a noisy one. Its noise is held against the reference's own fine noise (what is left of each colour
+   under B3's weights): frames of one scene have 0.6 to 2 times it; one over 6 is left out whole, and the notes say so.
+6. **The sum of the weights** is kept: how many frames each sensel had. Frames whose light (seconds × ISO) is more
+   than a tenth of a stop from the first's are left out, and said.
+
+The merge is a mosaic still, with its values under black.
+
+**The picture** is made by a demosaic that only adds and subtracts, so the values under black stay what they are and
+noise is not bent before it is measured. Each colour is drawn from its own sensels alone, by the four-point cubic
+rule between them (−1, 9, 9, −1 over 16; Keys 1981): along rows and columns for red and blue, along the two
+diagonals for green. No colour corrects another's. Without noise it keeps 0.93 of green's swing at 0.2 cycles a
+sensel and 0.75 at 0.3, and 0.77 and 0.34 of red's; an edge's green is 2.2 % of its step off within four sensels.
+White noise of 1 on the mosaic comes out 0.82 to 0.84.
+
+**The noise reduction** (`LowLightBands`) works on the light (red, green and blue weighted by how little noise
+each has: about 0.42, 0.42, 0.16) and on two colours (red and blue less the light), each in eight bands (the à trous
+transform with B3's weights: Starck, Murtagh and Bijaoui 1998), the two finest at the picture's size and the rest at
+half (a band that coarse holds nothing finer).
+
+- **A band's noise is measured on the band**: the 15th centile of its power around each place, over what white
+  noise gives (0.72 to 0.66, measured once: `plainest`). A coarse band's plainest places still hold the scene, so
+  its noise is held under the finer band's times what the camera's noise falls by (0.75, then 0.66 in the light; 0.56
+  to 0.78 in colour: measured in the plainest tiles of the owner's bursts merged, through this demosaic).
+- **The gain** is Wiener's: S / (S + k V), S the power around the place less k V. k is the **smoothing**. The light's
+  six finest bands are cleaned, its two coarsest kept; colour's eight are, at 2 k.
+- **One sensel far out with nothing around it is no detail**: at the finest band its own share of the power is
+  taken out; in the four finest a spot with nothing in the ring around it is the camera's noise, unless it stands
+  30 times over it (a lamp).
+- **Colour follows the light**: a colour's band is first explained by the light's cleaned band around the place
+  (a slope over six sensels at least), and only the rest is judged.
+- **Grain**: a share of what was taken off the light's two finest bands is given back, held within 1.5 spreads.
+  That is the **grain**. What the noise reduction takes under 12 sensels is grain, not picture: two bursts of one
+  scene share none of it (0.00 ± 0.02).
+- **Where fewer frames were summed** (what moved, the border) more noise is left: there each band's noise is
+  between the merge's and one frame's (measured the same way on the reference's middle), by the sum of the weights.
+
+Smoothing and grain are `LowLight.Settings`; `standard` is little smoothing (1, grain 0.5), the one place that says
+so. Medium is 1.5 and 0.25. The owner has not chosen yet.
+
+**The file** is the linear DNG the other merges write: Rec. 2020, upright, the size its frames open at, as bright as
+its reference. Its notes: each frame's distance and the share of its weight it gave, how many frames a sensel had in
+the mean, the smoothing, the grain, the light's noise by band. **Values under black end at black there**: the
+writer's values begin at 0 and the editor's develop takes none under it. After the noise reduction 0.1 to 6 % of the
+values are under black (the darkest burst: 6 %), by 0.3 to 1.5 levels; ending them raises the darkest tenth of that
+burst by 0.09 levels where its mean is 0.2, and the others' by 0.002 to 0.03. If the dark shows a lift, a black
+level in the writer would keep them.
+
+**The border** is not cropped: where a frame does not reach, fewer frames are summed, and the noise reduction is
+told. On the owner's bursts the first and last 8 rows and columns had 2.3 to 7.1 frames of 8, and at +2 EV a rim of
+10 to 25 sensels still shows along the top and the left as coarser specks: these are the sensor's noisier rows,
+which today's merge has too, under its own noise.
+
+**Measured** (a Mac of 16 threads, Release, eight frames of 4224 × 3024):
+
+| | Today's burst merge | Low light |
+|---|---|---|
+| Time | 121 s | 12 s |
+| Processor time | 387 s | 57 s |
+| Held at most | 1,085 MB | 438 MB |
+
+Held at most: with the allocator's cache of freed blocks off (`MallocLargeCache=0`). With it on macOS counts a
+block taken from the cache as not held, and says 231 MB and 724 MB. Seven frames added take 6 s, the noise
+reduction 4 s. The phone is to be measured.
+
+On made-up bursts with the phone's noise and three things moving (dB nearer the scene than today's merge cleaned
+the same way; little, medium):
+
+| | Still | Moving fast | Moving slowly | Turning and bending |
+|---|---|---|---|---|
+| 1/4 s | +1.1, +0.5 | +0.7, +0.4 | +1.4, +1.0 | +2.9, +2.5 |
+| 1/15 s | +0.5, +0.7 | +3.0, +3.5 | +1.3, +1.9 | +0.7, +2.2 |
+
+On the owner's five bursts each frame gave 94.7 to 97.8 % of its weight; 0.8 to 2.6 % of its samples were dropped,
+nearly all at the border; a sensel had 7.65 to 7.80 frames of 8 in the mean.
+
+**Its tests** (`LowLightTests`, ten, 6 s): made-up frames of 384 × 288 whose noise is shared from a frame to the
+next: a still scene, three movers, lights over white, a frame of something else, one frame alone, a frame of another
+exposure, the file.
+
+**Not done.** The transforms and the blurs are plain Swift on the processor, eight values at a time. The bands'
+blurs are the same B3 passes `Render`'s à trous kernels make on the GPU: the noise reduction could go there, for
+its 4 s; proposed, not done.
+
 ## The depth of a series
 
 The owner, 2026-12-24: "look at upscaling the depth map or generating by using a mix of lidar and point tracking/paralax
@@ -511,7 +629,7 @@ Not measured on the phone.
 
 ## Tests
 
-`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (36 tests, plain Swift) and, on a Mac, the seven of
+`cd Packages/TonaliteKit && swift test --filter MultiFrameTests` (36 tests, plain Swift, and the ten of "Low light") and, on a Mac, the seven of
 `RenderTests/MergesTests.swift`.
 
 On Linux (the CI's `swift:6.3-noble`, Swift 6.3.3, 2026-12-17): the merges' tests pass with Still's and Stitch's,
