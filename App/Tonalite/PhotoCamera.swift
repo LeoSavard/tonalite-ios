@@ -914,7 +914,7 @@ struct PhotoModeView: View {
     /// or a burst the main camera alone (its frames at their full size and rate, whichever way this phone gives depth),
     /// and the depth after them if Depth is lit; else as Three cameras and Depth say.
     private var opened: String {
-        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(depth) \(lens.rawValue)" : "\(threeCameras) \(depth) \(lens.rawValue)"
+        panoramaOn ? "panorama " + panoramaLens : series != nil ? "series \(takesDepth) \(lens.rawValue)" : "\(threeCameras) \(depth) \(lens.rawValue)"
     }
 
     /// The flash, for a single photo of one lens; it is kept, and out, meanwhile.
@@ -924,6 +924,8 @@ struct PhotoModeView: View {
     @AppStorage(PhotoOptions.lensKey) private var photoLens = CaptureCamera.main.rawValue
     /// The LiDAR sees all of the main lens's picture and of the telephoto's; of the ultra wide's, the middle quarter.
     private var lidarSees: Bool { lens != .ultraWide && lens != .front }
+    /// A photo has its depth: not by low light, whose frames are the hand's few still seconds and nothing else.
+    private var takesDepth: Bool { depth && lidarSees && series != .lowLight }
     /// The lens a photo, a bracket or a burst is taken with: the one chosen, but the main one with Three cameras (which a
     /// series puts out).
     private var lens: CaptureCamera { series != nil || !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
@@ -1250,7 +1252,7 @@ struct PhotoModeView: View {
         } else {
             all.append(("Look", "The picture as the editor opens a new photo. Choose one of your presets to see it on the picture."))
         }
-        if depth, lidarSees, series != .lowLight {
+        if takesDepth {
             all.append(("Depth", model.measuresDepth ? "The LiDAR scanner measures how far things are, for blur and haze in the editor."
                             + (threeCameras && series == nil ? " Merged, the photo keeps it; around what the main lens sees, it is estimated." : "")
                         : "This iPhone can't measure depth now, so the photo has none."))
@@ -1429,7 +1431,7 @@ struct PhotoModeView: View {
 
     private func start() {
         (focused, focusing) = (nil, false)
-        model.start(threeCameras: series == nil && threeCameras, depth: depth && lidarSees, lens: lens, series: series != nil,
+        model.start(threeCameras: series == nil && threeCameras, depth: takesDepth, lens: lens, series: series != nil,
                     panoramaLens: panoramaOn ? CaptureCamera(rawValue: panoramaLens) ?? .main : nil)
     }
 
@@ -1492,12 +1494,15 @@ struct PhotoModeView: View {
                 seriesChoice = ""
             }
                 .identified("photo.threeCameras")
-            modeChip("Depth", symbol: "cube.transparent", on: depth && lidarSees, words: words) {
-                // With the ultra wide it is out, and lit again brings the main lens back.
-                if !lidarSees { (depth, photoLens) = (true, CaptureCamera.main.rawValue) } else { depth.toggle() }
-                if depth { flashChoice = FlashChoice.off.rawValue }
+            // Low light takes none, and an option that is unavailable is not shown (the owner, 2026-12-26).
+            if series != .lowLight {
+                modeChip("Depth", symbol: "cube.transparent", on: depth && lidarSees, words: words) {
+                    // With the ultra wide it is out, and lit again brings the main lens back.
+                    if !lidarSees { (depth, photoLens) = (true, CaptureCamera.main.rawValue) } else { depth.toggle() }
+                    if depth { flashChoice = FlashChoice.off.rawValue }
+                }
+                    .identified("photo.depth")
             }
-                .identified("photo.depth")
         }
     }
 
@@ -1889,7 +1894,7 @@ struct PhotoModeView: View {
         if panoramaOn {
             model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
         } else {
-            model.shutter(threeCameras: threeCameras, depth: depth && lidarSees, lens: lens, series: series)
+            model.shutter(threeCameras: threeCameras, depth: takesDepth, lens: lens, series: series)
         }
     }
 

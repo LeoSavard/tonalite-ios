@@ -104,22 +104,35 @@ private func sway(_ rate: Double, hertz: Double = 5, from: Double = 8, to: Doubl
 
 @Test func itStopsAtItsLimitsATapOrACameraGoneQuiet() {
     let c = LowLightPlan.Choice(seconds: 0.25, iso: 1600, frames: 16, wanted: 16, atRest: false, why: [])
+    // `elapsed` as the frame just in has it: its end, and a moment.
     func stop(_ n: Int, elapsed: Double = 0, tapped: Bool = false, silent: Double = 0, choice: LowLightPlan.Choice = c) -> LowLightPlan.Stop? {
-        LowLightPlan.stop(shakes: [Double?](repeating: 1, count: n), choice: choice, elapsed: elapsed, tapped: tapped, silent: silent)
+        LowLightPlan.stop(shakes: [Double?](repeating: 1, count: n), choice: choice, ended: elapsed, elapsed: elapsed + 0.1, tapped: tapped, silent: silent)
     }
     #expect(stop(0) == nil && stop(5, elapsed: 1.25) == nil)
     #expect(stop(16, elapsed: 4) == .frames)
     #expect(stop(5, elapsed: 1.25, tapped: true) == .tapped && stop(0, tapped: true) == .tapped)
     // Frames missed: after 4.5 s from the first one's start no other is begun.
     #expect(stop(12, elapsed: 4.2) == nil && stop(12, elapsed: 4.3) == .time)
+    // The frame being exposed is waited for: the fourth of 1 s, and the eighth of 1/2 s, come 0.07 s after they end.
+    for (seconds, frames) in [(1.0, 4), (0.5, 8), (0.25, 16)] {
+        var long = c
+        (long.seconds, long.frames, long.wanted) = (seconds, frames, frames)
+        for n in 1..<frames {
+            for part in [0.0, 0.5, 0.999] {
+                #expect(LowLightPlan.stop(shakes: [Double?](repeating: 1, count: n), choice: long, ended: Double(n) * seconds,
+                                          elapsed: (Double(n) + part) * seconds + 0.07, tapped: false, silent: part * seconds) == nil, "\(n) of \(frames)")
+            }
+        }
+        #expect(LowLightPlan.stop(shakes: [Double?](repeating: 1, count: frames - 1), choice: long, ended: 4, elapsed: 5.6, tapped: false, silent: 0) == .time)
+    }
     // No frame of any exposure for three frames' time and 2 s.
     #expect(stop(3, elapsed: 2, silent: 2.7) == nil && stop(3, elapsed: 2, silent: 2.8) == .camera && stop(0, silent: 3) == .camera)
     // Fewer steady frames wanted than the limit: enough of them end it, shaken ones do not count, and a shake not
     // known waits for the limit.
     let few = LowLightPlan.Choice(seconds: 0.25, iso: 1600, frames: 16, wanted: 4, atRest: false, why: [])
-    #expect(LowLightPlan.stop(shakes: [1, 1, 1, 1], choice: few, elapsed: 1, tapped: false, silent: 0) == .enough)
-    #expect(LowLightPlan.stop(shakes: [1, 9, 9, 1, 1], choice: few, elapsed: 1, tapped: false, silent: 0) == nil)
-    #expect(LowLightPlan.stop(shakes: [1, 1, nil, 1, 1], choice: few, elapsed: 1, tapped: false, silent: 0) == nil)
+    #expect(LowLightPlan.stop(shakes: [1, 1, 1, 1], choice: few, ended: 1, elapsed: 1, tapped: false, silent: 0) == .enough)
+    #expect(LowLightPlan.stop(shakes: [1, 9, 9, 1, 1], choice: few, ended: 1, elapsed: 1, tapped: false, silent: 0) == nil)
+    #expect(LowLightPlan.stop(shakes: [1, 1, nil, 1, 1], choice: few, ended: 1, elapsed: 1, tapped: false, silent: 0) == nil)
 }
 
 @Test func theNotesSayWhatWasReadChosenAndWhy() throws {

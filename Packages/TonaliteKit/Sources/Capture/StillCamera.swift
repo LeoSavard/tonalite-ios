@@ -1291,13 +1291,15 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let iso = min(max(Float(choice.iso), format.minISO), format.maxISO)
         progress(0, 0, choice.frames)
 
-        let before = (min: dev.activeVideoMinFrameDuration, max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
+        let before = (max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
                       duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
         let run = SeriesRun()
         try dev.lockForConfiguration()
+        // The longest frame time raised, then the exposure, as a shutter set by hand is (`expose`): each of the owner's long
+        // shutters chosen so was taken. The shortest is left alone: set to the same as the longest at the moment of the press,
+        // with the exposure the camera's own until then, is how iOS's camera service hung three times on 2026-12-29.
         let frameTime = CMTime(seconds: max(duration.seconds, 1.0 / 30), preferredTimescale: 1_000_000)
-        dev.activeVideoMaxFrameDuration = max(frameTime, dev.activeVideoMaxFrameDuration)
-        dev.activeVideoMinFrameDuration = frameTime
+        if frameTime > dev.activeVideoMaxFrameDuration { dev.activeVideoMaxFrameDuration = frameTime }
         if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
         if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
         let ask = { dev.setExposureModeCustom(duration: duration, iso: iso) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) } }
@@ -1307,7 +1309,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let restored = Once()
         let restore: @Sendable () -> Void = {
             guard restored.first(), (try? dev.lockForConfiguration()) != nil else { return }
-            dev.activeVideoMinFrameDuration = before.min
             dev.activeVideoMaxFrameDuration = before.max
             if dev.isWhiteBalanceModeSupported(before.white) { dev.whiteBalanceMode = before.white }
             if dev.isFocusModeSupported(before.focus) { dev.focusMode = before.focus }
@@ -1353,9 +1354,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             if let got = run.next(seconds: 0.1, goingOn: true) { try keep(got) }
             let now = clock()
             let first = frames.first.map { Shake.exposed(time: $0.time, seconds: duration.seconds).from } ?? now
+            let ended = frames.last.map { Shake.exposed(time: $0.time, seconds: duration.seconds).to } ?? now
             // A shake not known when its frame came (the gyroscope's last samples come after it) may be by now.
             for i in shakes.indices where shakes[i] == nil { shakes[i] = shake(frames[i]) }
-            why = LowLightPlan.stop(shakes: shakes, choice: choice, elapsed: now - first, tapped: stopped(), silent: now - run.lastCame)
+            why = LowLightPlan.stop(shakes: shakes, choice: choice, ended: ended - first, elapsed: now - first, tapped: stopped(), silent: now - run.lastCame)
             // Frames, and none of the exposure asked for: asked once or twice more, as a long exposure does.
             if why == nil, run.count == 0, now > askAgain {
                 guard asks < 3 else { break }

@@ -165,9 +165,11 @@ public enum LowLightPlan {
         case camera = "the camera stopped giving frames"
     }
 
-    /// Whether to stop. `shakes`: each frame's so far (nil: not known). `elapsed`: seconds since the first frame's
-    /// start. `silent`: seconds since the camera's last frame, of any exposure.
-    public static func stop(shakes: [Double?], choice: Choice, elapsed: Double, tapped: Bool, silent: Double) -> Stop? {
+    /// Whether to stop. `shakes`: each frame's so far (nil: not known). `ended`: when the last of them ended, and
+    /// `elapsed`: now, both in seconds since the first frame's start. `silent`: seconds since the camera's last frame, of
+    /// any exposure. The time's limit is for the next frame, by when it would end: one being exposed now, which ends
+    /// within the limit, is waited for (four of 1 s would else be three).
+    public static func stop(shakes: [Double?], choice: Choice, ended: Double, elapsed: Double, tapped: Bool, silent: Double) -> Stop? {
         if tapped { return .tapped }
         if shakes.count >= choice.frames { return .frames }
         let known = shakes.compactMap { $0 }
@@ -175,7 +177,7 @@ public enum LowLightPlan {
         if known.count == shakes.count, !known.isEmpty, choice.wanted < choice.frames, Shake.enough(known, wanted: choice.wanted, limit: choice.frames) {
             return .enough
         }
-        if !shakes.isEmpty, elapsed + choice.seconds > longest + 1e-6 { return .time }
+        if !shakes.isEmpty, ended + choice.seconds > longest + 1e-6 || elapsed > longest + choice.seconds { return .time }
         if silent > ExposureByHand.patience(frameSeconds: choice.seconds) { return .camera }
         return nil
     }

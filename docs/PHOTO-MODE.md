@@ -640,17 +640,18 @@ Decided in `Still/LowLightPlan.swift`, plain Swift with tests; `StillCamera.seri
 - **By hand's settings**: a shutter set by hand is the frame's time, an ISO set by hand the ISO; with an ISO alone
   the time is no longer than the camera's own light gives. Shutters longer than a frame are not offered here.
 - **How many**: 4 s of frames at most and sixteen at most: 4 of 1 s, 8 of 1/2 s, 16 of 1/4 s or shorter.
-- **It stops** (`LowLightPlan.stop`) at that many frames; when another frame would end later than 4.5 s after the
-  first began; when enough steady frames are in (`Shake.enough`: with today's numbers that is the
+- **It stops** (`LowLightPlan.stop`) at that many frames; when the frame after the last would end later than 4.5 s after the
+  first began (one being exposed then is waited for); when enough steady frames are in (`Shake.enough`: with today's numbers that is the
   frames' limit, since no time by hand reaches the owner's 2 within 4 s); when the shutter is tapped, with what
   there is; and when the camera gives no frame at all for three frames' time and 2 s (`ExposureByHand.patience`),
   with what there is and the long exposure's words on the screen.
 - **Only frames of the exposure asked for** are taken (`Bracketing.shows`, each frame's own metadata; a frame that
   states none, from when the camera says it is in place). When none comes, the exposure is asked again, twice.
-- **The frame time is changed as a long exposure's is, and no other way** (the longest frame time raised, then the
-  shortest, then the exposure; put back after): the change to frames of 1 s is where iOS's camera service hung
-  ("What spoiled some of them").
-- No depth is taken, and no flash is offered.
+- **The frame time is changed as a shutter chosen by hand is, and no other way** (`StillCamera.expose`: the longest frame time
+  raised, then the exposure; put back after): each long shutter the owner chose so was taken. A long exposure's press also
+  raises the shortest, at once with the exposure; pressed while the camera exposed by itself, that is where iOS's
+  camera service hung ("What spoiled some of them").
+- No depth is taken, and no flash is offered: neither is on the screen.
 
 **Memory while it shoots.** A frame is written as it comes (`ShotWriter.Series`), so the camera holds the one being
 written and those that came meanwhile: 19 MB each as the sensor packs them (4224 × 3024 at 12 bits), and one

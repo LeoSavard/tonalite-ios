@@ -140,7 +140,7 @@ public enum TestChart {
                     shakes.append(0.3 + 0.1 * Double(k % 3))
                     progress(k + 1, k + 1, choice.frames)
                 }
-                why = LowLightPlan.stop(shakes: shakes, choice: choice, elapsed: Double(shakes.count) * choice.seconds, tapped: stopped(), silent: 0)
+                why = LowLightPlan.stop(shakes: shakes, choice: choice, ended: Double(shakes.count) * choice.seconds, elapsed: Double(shakes.count) * choice.seconds, tapped: stopped(), silent: 0)
             }
             guard !shakes.isEmpty else { throw MosaicDNG.Failure.shape("Low light was stopped before its first frame.") }
             return try writer.finish(reference: LowLightPlan.reference(shakes), notes: ["a made-up low light series: no camera here"]
