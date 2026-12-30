@@ -433,6 +433,10 @@ A folder `Shots/bracket-<yyyyMMdd-HHmmss>/` or `Shots/burst-…/`:
   own; none for a burst's own). `cameras` has the one
   frame the shot is until it is merged: the first. The notes say how each frame came: what it got, how long after it
   was asked, how many frames were let go meanwhile, what the camera's limits allowed. `depth` as any shot's.
+- `motion.csv`, since 2026-12-30: how the phone moved, as beside a video take (Capture's `MotionLog`: attitude, rotation rate, gravity
+  and acceleration on the frames' clock, about a hundred rows a second), from a second and a half before the press until the
+  frames are written; the notes say how many rows. A long exposure's folder has one too, from the press. For the low light
+  mode to tell a still moment from a shaken one; nothing reads it yet.
 - `merged_<the folder's name>.dng`: the merge. A linear DNG (Rec. 2020, half floats) as every merge here is, not a mosaic: the frames
   stay beside it.
 

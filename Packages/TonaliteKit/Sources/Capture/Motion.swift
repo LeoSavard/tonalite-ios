@@ -101,7 +101,7 @@ public final class MotionLog {
     public var available: Bool { manager.isDeviceMotionAvailable }
 
     public func start() {
-        guard manager.isDeviceMotionAvailable else { return }
+        guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         manager.deviceMotionUpdateInterval = 1 / MotionLog.askedRate
         manager.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: queue) { [weak self] m, _ in
             guard let self, let m else { return }
@@ -148,6 +148,8 @@ public final class MotionLog {
             file = f
         }
     }
+
+    public var running: Bool { manager.isDeviceMotionActive }
 
     /// Stops writing; what was written, for the take's stats.
     @discardableResult

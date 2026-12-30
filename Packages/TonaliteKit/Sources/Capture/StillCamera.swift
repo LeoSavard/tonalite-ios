@@ -312,6 +312,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         say("photo: the session starts")
         session.startRunning()
         say("photo: the session runs: \(session.isRunning)")
+        // For a series' `motion.csv`, with what came before the press; a panorama has a reader of its own.
+        if options.series { motion.start() }
         lock.withLock { running = true }
         watchSession()
         if depthWay == .after { watchTurns() }
@@ -890,6 +892,15 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             throw err("no exposure")
         }
         let frames = max(1, Int((seconds / hand.seconds - 1e-6).rounded(.up)))
+        // How the phone moved meanwhile, beside the photo, as a series' (`series`).
+        let motionWasOn = motion.running
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        motion.start()
+        motion.begin(in: folder)
+        defer {
+            motion.end()
+            if !motionWasOn { motion.stop() }
+        }
         let before = (min: dev.activeVideoMinFrameDuration, max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
                       duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
         let run = StackRun(frames: frames, asked: (hand.seconds, Double(hand.iso)), from: CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) + hand.seconds,
@@ -1121,6 +1132,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let wantsDepth = depthWay == .after
         var writer = try ShotWriter.Series(kind, into: folder, date: date, orientation: Self.tiffOrientation(rotation: angle), model: Self.model,
                                            depthToCome: wantsDepth)
+        // How the phone moved meanwhile, beside the frames (`motion.csv`, Motion.swift), from a second and a half before the press:
+        // what the hand's shake did to each frame (the owner, 2026-12-30: "Integrate the motion sensors if it helps to counteract
+        // some motion blur by ignoring moments when the camera was moving").
+        motion.begin(in: folder)
+        let moved = Once()
+        let endMotion: @Sendable () -> String? = { [motion] in moved.first() ? Self.motionNote(motion.end()) : nil }
+        defer { _ = endMotion() }
         // The first frame as the camera has it: the moment the shutter was pressed, and what the others are exposed
         // from and held against. Those after it are asked for with it, so that none is missed while it is looked at.
         run.want(Bracketing.burstFrames, after: started)
@@ -1211,11 +1229,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
         }
         let files = Result { try write(ready.count) }
+        let motionSaid = endMotion()
         var depth: (depth: ShotWriter.Depth?, notes: [String]) = wantsDepth ? after.wait() : (nil, [])
         depth.depth = turned(depth.depth, since: first.frame.camera)
         try files.get()
         shotNotes.append("\(kind.rawValue): " + said.joined(separator: "; "))
         shotNotes.append(String(format: "%.0f ms from the shutter to the last frame", (last - started) * 1000))
+        if let motionSaid { shotNotes.append(motionSaid) }
         shotNotes += depth.notes
         if let d = depth.depth {
             shotNotes.append(Self.turnNote(d))
@@ -1242,6 +1262,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             done.wait()
             return came
         }
+    }
+
+    /// What `motion.csv` holds, for the shot's notes.
+    private static func motionNote(_ said: [String: Any]) -> String? {
+        guard let n = said["samples"] as? Int, n > 0, let rate = said["rate"] as? Double else { return nil }
+        return String(format: "motion: %d samples, %.0f a second", n, rate)
     }
 
     /// A shutter as the screen writes it: `1/60 s`, `2.0 s`.
