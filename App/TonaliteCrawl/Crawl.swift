@@ -1020,6 +1020,10 @@ final class Crawler {
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         shot(at)
         guard audit else { return }
+        // What a setting does, said over the cameras' picture, goes by itself after 4 to 12 s: gone while the audit looked at it, it
+        // failed the whole walk (the full suite of 2026-12-30, twice).
+        let note = app.staticTexts["camera.note"].firstMatch
+        if note.exists { _ = note.waitForNonExistence(timeout: 15) }
         var issues: [String] = []
         // XCTest's audit gives up past its own time limit (code -56) on a screen still busy, such as a row of video
         // thumbnails being made: tried once more, then noted with the screen's issues rather than as a problem.
