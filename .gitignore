@@ -23,3 +23,6 @@ dev/reference-server
 dev/reference/target/
 # The Linux test build (docs/CI.md: swift test --scratch-path Packages/TonaliteKit/.build-linux in a container)
 Packages/TonaliteKit/.build-linux/
+
+# What a test run with coverage leaves where it was started.
+*.profraw
