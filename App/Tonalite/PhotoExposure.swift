@@ -239,20 +239,28 @@ struct ExposureControls: View {
 
     private func values<V: Equatable & Hashable>(_ all: [V], chosen: V?, label: @escaping (V) -> String, id: @escaping (V) -> String,
                                                  name: ((V) -> String)? = nil, auto: (id: String, pick: () -> Void)? = nil, pick: @escaping (V) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        func row(_ inset: CGFloat) -> some View {
             HStack(spacing: 6) {
                 if let auto {
-                    chip("Auto", on: chosen == nil, action: auto.pick)
+                    chip("Auto", on: chosen == nil, inset: inset, action: auto.pick)
                         .accessibilityLabel("Auto, the camera's own")
                         .identified(auto.id)
                 }
                 ForEach(all, id: \.self) { v in
-                    chip(label(v), on: v == chosen) { pick(v) }
+                    chip(label(v), on: v == chosen, inset: inset) { pick(v) }
                         .accessibilityLabel(name?(v) ?? label(v))
                         .identified(id(v))
                 }
             }
         }
+        // As they are; a little closer where that is all it takes to show them whole (Mode's four on an iPhone 17 Pro); else
+        // a row that scrolls.
+        return ViewThatFits(in: .horizontal) {
+            row(10)
+            row(4)
+            ScrollView(.horizontal, showsIndicators: false) { row(10) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// A control over its value, small, as the top row's chips and the video camera's are: with Look and the scopes, two
@@ -271,8 +279,8 @@ struct ExposureControls: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).lineLimit(1).fixedSize().padding(.horizontal, 10) }
+    private func chip(_ title: String, on: Bool, inset: CGFloat = 10, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).lineLimit(1).fixedSize().padding(.horizontal, inset) }
             .buttonStyle(ControlButtonStyle(tone: .panel, pressed: on, chip: true))
             .accessibilityAddTraits(on ? .isSelected : [])
     }

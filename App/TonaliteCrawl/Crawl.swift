@@ -464,12 +464,16 @@ final class Crawler {
             guard tap("photo.series", at: at) else { return }
             look(at + ", its menu")
             guard app.buttons["photo.lowLight"].waitForExistence(timeout: 3) else { return problem(at, "missing", "the menu has no “photo.lowLight”") }
+            // The four modes whole in the menu, as far from its end as from its start.
+            let (single, fourth) = (app.buttons["photo.single"].frame, app.buttons["photo.lowLight"].frame)
+            if fourth.maxX > app.frame.width - single.minX + 2 { problem(at, "clipped", "“Low light” ends at \(fourth.maxX), “Single” begins at \(single.minX)") }
             if !app.buttons["photo.lowLight"].isSelected, !tap("photo.lowLight", at: at) { return }
             if !waitUntil(3, { chip.isSelected && chip.label == "Mode Low light" && !app.buttons["photo.lowLight"].exists }) {
                 problem(at, "chip", "“Low light” chosen: the chip is “\(chip.label)”, \(chip.isSelected ? "lit" : "not lit")")
             }
-            // No flash in this mode.
+            // No flash in this mode, and no depth.
             if app.buttons["photo.flash"].exists { problem(at, "flash", "Low light lit, the flash is still offered") }
+            if app.buttons["photo.depth"].exists { problem(at, "depth", "Low light lit, Depth is still offered") }
             look(at)
             /// The shutter pressed: "Hold still" at once, the shutter a stop button; `early`, that button tapped once a
             /// frame is in. Then the merge.
