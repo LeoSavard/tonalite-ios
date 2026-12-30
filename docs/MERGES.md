@@ -359,8 +359,9 @@ reduction made for white noise leaves blotches. Burst and HDR keep the merge abo
 
 **The merge** (`MosaicMerge`, on the mosaic, one frame in memory at a time):
 
-1. **The reference** is the sharpest of the first three frames: the power of its grey between two blurs (sigma 2 and
-   6), where the picture still shows and noise adds the same to every frame.
+1. **The reference** is the steadiest frame where the burst has the hand's motion beside it ("The hand's shake"
+   below); else the sharpest of the first three frames: the power of its grey between two blurs (sigma 2 and 6),
+   where the picture still shows and noise adds the same to every frame.
 2. **A frame's place** is found by phase correlation (Kuglin and Hines 1975; `PhaseShift`), which adds up every
    sensel's say and needs no corner: the whole frame's shift first, on the middle of the grey at half its size; then
    each tile's beside it (512 wide, 256 apart), a tile further than a pixel from the middle of its nine neighbours
@@ -385,6 +386,16 @@ reduction made for white noise leaves blotches. Burst and HDR keep the merge abo
 
 The merge is a mosaic still, with its values under black.
 
+**Black by sensel** (`LowLight.dark`, `Settings.dark`; 2026-12-30). With the lens covered the back cameras do not
+read the 16 their files state. Three sensels of each 2 × 2 read 0.12 to 0.40 of a level under it, and the last,
+whatever its colour (blue on the telephoto and the ultra wide, red on the main), 0.42 to 0.52 over those three: six
+bursts, three cameras, 1/15 and 1/4 s. Where a frame's light is 1.5 to 3 levels that is a tint in the darks, blue
+on the telephoto. The merge takes each camera's four readings off its mosaic (`series` knows the camera by its
+name in the shot's notes); the front camera's are even and nothing is taken. On a burst made of a long exposure's
+light and covered frames (below) the middle of what is left moved from −0.39, −0.37 and +0.04 levels (red, green,
+blue) to +0.01, +0.02 and −0.01. Measured on one iPhone 17 Pro in one night: the three sensels' common level moved
+by 0.04 to 0.25 between two bursts of a camera, the last one's step by 0.05 at most.
+
 **The picture** is made by a demosaic that only adds and subtracts, so the values under black stay what they are and
 noise is not bent before it is measured. Each colour is drawn from its own sensels alone, by the four-point cubic
 rule between them (−1, 9, 9, −1 over 16; Keys 1981): along rows and columns for red and blue, along the two
@@ -402,7 +413,7 @@ half (a band that coarse holds nothing finer).
   its noise is held under the finer band's times what the camera's noise falls by (0.75, then 0.66 in the light; 0.56
   to 0.78 in colour: measured in the plainest tiles of the owner's bursts merged, through this demosaic).
 - **The gain** is Wiener's: S / (S + k V), S the power around the place less k V. k is the **smoothing**. The light's
-  six finest bands are cleaned, its two coarsest kept; colour's eight are, at 2 k.
+  six finest bands are cleaned, its two coarsest kept; colour's eight are, at 3 k (2 k until 2026-12-30).
 - **One sensel far out with nothing around it is no detail**: at the finest band its own share of the power is
   taken out; in the four finest a spot with nothing in the ring around it is the camera's noise, unless it stands
   30 times over it (a lamp).
@@ -414,8 +425,10 @@ half (a band that coarse holds nothing finer).
 - **Where fewer frames were summed** (what moved, the border) more noise is left: there each band's noise is
   between the merge's and one frame's (measured the same way on the reference's middle), by the sum of the weights.
 
-Smoothing and grain are `LowLight.Settings`; `standard` is little smoothing (1, grain 0.5), the one place that says
-so. Medium is 1.5 and 0.25. The owner has not chosen yet.
+Smoothing and grain are `LowLight.Settings`; `standard` is little smoothing (1.25, grain 0.5), the one place that
+says so. Medium is 1.5 and 0.25. The owner, 2026-12-30, of the first pictures (little then 1, colour at 2 k):
+little; and a round against their long exposures, which moved it to 1.25 and colour to 3 k ("Against the owner's
+long exposures" below).
 
 **The file** is the linear DNG the other merges write: Rec. 2020, upright, the size its frames open at, as bright as
 its reference. Its notes: each frame's distance and the share of its weight it gave, how many frames a sensel had in
@@ -430,7 +443,105 @@ told. On the owner's bursts the first and last 8 rows and columns had 2.3 to 7.1
 10 to 25 sensels still shows along the top and the left as coarser specks: these are the sensor's noisier rows,
 which today's merge has too, under its own noise.
 
-**Measured** (a Mac of 16 threads, Release, eight frames of 4224 × 3024):
+**The frames with the lens covered** (2026-12-30: eight bursts of eight, 1/15 and 1/4 s, four cameras; the front's
+at 1/4 s was not dark, 2.5 levels over black, and is left out). What they say, and what was wrong before:
+
+- **A frame holds the one before, moved.** On the telephoto a frame's noise matches the one before's at 0.3 to 0.7
+  once shifted, by up to 44 sensels at 1/4 s and 10 at 1/15 s, and at 0.00 to 0.02 where it lies; on the main lens
+  the shifts are a quarter of that, as its focal length is. With no picture to follow the camera carries its average
+  along the hand's turn. The match is at every scale, and the last frame on the first is 0.03 to 0.19: little is
+  fixed to the sensor (rows' and columns' means repeat at 0.5 to 0.95, but are 0.07 to 0.18 of a level). The
+  front camera's frames match at 0.33 where they lie, and not two frames on.
+- **The merge follows that noise**: with nothing else to see, phase correlation placed the covered frames 27 to
+  49 px apart. In a lit burst the noise goes with the picture. Whether it still does in a scene too dark for the
+  camera to follow is not known: a burst with its motion file will tell.
+- **Covered frames are noisier than lit ones**: their merge of eight has 0.14, 0.18 and 0.14 of a level in the three
+  finest bands, a lit burst's at the same frame time 0.12, 0.14 and 0.10. The camera averages more when it has a
+  picture.
+- **The noise measured on the picture is right.** On a burst made of a long exposure's light and these frames, the
+  measure of the four finest bands is within 5 % of what the frames alone give; the two coarsest read 18 and 26 %
+  over (the light's own noise, and the scene). A table by camera would not do better, and would be wrong for lit
+  frames by the difference above: none was made.
+- **The specks are the noise.** The two greens differ (a spread of 0.9 to 1.0 against 1.2 to 1.3 on the telephoto),
+  red and blue more. The tails are heavy and even (0.07 % of blue's sensels over +6 levels, as many under −6), come
+  in clumps (half have a neighbour of their colour over +3; 8 % by chance) and are not the same sensels in the
+  next frame (1 to 5 %). One frame cannot tell one from a small light; they go as noise does, with more frames.
+- **No sensel is dead.** Those that read 0 (0.004 to 0.09 % of a frame) are all within 100 sensels of an edge and
+  change with the frame. The border is where the camera's average has no frame before: its noise is 3 to 6 times the
+  middle's at the edge, twice at 50 to 60 sensels, 1.2 to 1.5 at 100, on whichever sides the hand came from.
+
+**Against the owner's long exposures** (2026-12-30). The owner's target is how their long exposures look: nine sound
+ones by hand, 2 to 8 frames of 1 s at ISO 400 averaged by the camera. Bursts were made from them: a long exposure's
+light (halved to three colours and mirrored to the sensor's size, which halves its own blur and noise), the shake
+of a real trace of the owner's hand by the gyroscope less what the stabiliser takes, the covered frames as the
+noise, carried with the picture as the camera does, and the light's own noise. What the engine leaves, against the
+scene as its reference frame saw it, is held against the long exposure's own noise in the same band (the engine's
+measure, on the long exposure as one frame). Five telephoto exposures (three held out of the tuning) and four by
+the main lens (two held out); the held-out ones say the same.
+
+Eight frames by the telephoto, what is left over the long exposure's noise (a long exposure of 4 × 1 s is 1):
+
+| Frames of | At 4 to 16 sensels | At 32 to 128 sensels | dB nearer the scene than with smoothing 1 |
+|---|---|---|---|
+| 1/4 s (four exposures) | 1.1 to 1.8 | 1.9 to 3.0 | +1.5 to +1.9 |
+| 1/8 s (one) | 1.5 to 1.7 | 2.8 to 3.7 | +1.4 |
+| 1/15 s (three) | 2.4 to 3.4 | 3.5 to 5.9 | +1.0 to +1.1 |
+
+- **Smoothing 1.25 and colour at 3 k** come from these: on the telephoto's bursts the result is 1.0 to 1.9 dB nearer
+  the scene than at 1 and 2 k, follows it better at 8 to 16 sensels (0.64 against 0.59 of its swing at 1/4 s), and
+  leaves a fifth to a third less colour noise. With round 3's model of a lit burst's noise in place of the covered
+  frames, the same. On the main lens's exposures, of a scene ten times brighter, it is 0.2 dB further at 1/4 s
+  (34.5 against 34.7) and 1.4 nearer at 1/15 s. Smoothing 1.5 is 0.5 to 0.7 dB nearer still on the telephoto
+  and 0.35 further on the main at 1/4 s. Grain stays 0.5.
+- **The coarse bands cannot be smoothed closer**: more smoothing at 32 sensels and over takes more of the scene
+  than of the noise (twice the smoothing there: 2.0 and 2.3 become 2.7 and 3.3), less leaves more noise. They
+  close with more light only.
+- **How much light**: a frame's noise does not grow with its time, so what counts is a frame's time times the
+  root of how many. The long exposure is 1 s × √4 = 2. With the phone on a rest, by the telephoto, what is left
+  over the long exposure's noise at 4 to 16 and at 32 to 128 sensels: 8 × 1/4 s (0.7) 1.3 and 2.1 to 2.4; 16 × 1/4 s
+  or 4 × 1/2 s (1.0) 0.9 to 1.0 and 1.5 to 1.7; 32 × 1/4 s or 8 × 1/2 s (1.4) 0.8 to 0.9 and 1.2 to 1.35;
+  16 × 1/2 s (2.0) 0.7 and 1.0. Eight frames of 1/15 s are 0.19: no number of frames that short reaches it
+  (900 would). Past the eighth frame the made-up frames' noise shares nothing with the first eight's: a little kind.
+- **The look, as the app opens each** (two of the owner's bursts of 1/4 s beside a long exposure of the same
+  place, in half the light). Blue over green in the darkest twentieth, over the picture's middle value: 0.21 to
+  0.26 before black by sensel, 0.00 to 0.04 after; the long exposure 0.05. Fine grain over the middle value:
+  0.028 (0.037 before), the long exposure 0.13, today's merge 0.20; coarse grain over fine 0.53 to 0.58 (0.72 to
+  0.81 before), the long exposure 0.50. Colour noise is a twentieth of the long exposure's. The darks open lighter
+  than before (the first centile at 0.29 to 0.34 of the middle value, 0.20 to 0.26 before, the long exposure
+  0.16): the three sensels' true black is under the stated one. How much grain to give back is the owner's to see.
+
+**The hand's shake** (`Shake`, 2026-12-30). Where a burst's folder holds `motion.csv`, each frame's shake is the
+spread of its picture's path while it was exposed (root mean square, sensels): the phone's rotation rate about its
+x and y summed over the frame, times the lens's focal length in sensels (the frame's `intrinsics`), times what the
+stabiliser leaves. That share is taken as 0.4: the owner's bursts moved 2.9 sensels between frames of 1/15 s, the
+same hand's turn in another take is 7.6, and the covered frames' carried noise 2 to 10. No burst has had both
+yet. The steadiest frame is the reference. A frame is merged while its shake squared is over the reference's by
+no more than 1.5² (it then shows a pattern eight sensels wide at half the reference's strength at least), and the
+eight steadiest are merged whatever theirs. Without every frame's shake the merge chooses by the pictures, as
+before. A thing that moves in the scene is not the gyroscope's to see: step 3's rule holds it, unchanged.
+
+What it earns, on bursts of 16 made with the owner's hand, by the telephoto:
+
+- **At 1/15 s the pictures cannot tell a steady frame from a shaken one**: their sharpness goes with the true blur
+  at 0.28 by rank (0.83 at 1/4 s). The gyroscope can.
+- **Choosing among frames already shot earns little.** At 1/4 s the 7 steady frames of 16 come out as near the
+  scene as all 16 (25.6 and 25.8 dB) and follow it a little better at 4 to 8 sensels (0.25 against 0.22), for
+  less than half the merging; the 8 sharpest by the pictures 25.4, the first 8 24.6. At 1/15 s 13 of 16 by the
+  gyroscope 19.7, all 16 19.9, the 8 sharpest pictures 19.4, the first 8 18.1. With a motion file right only in
+  part (0.7 of it the true one) the same to 0.1 dB. Within 8 frames, leaving the shaken ones out loses (4 of 8:
+  −0.4 dB): hence the eight.
+- **It knows during the burst.** `Shake.enough` says when enough frames within the limit are in, or the burst's
+  limit is reached; and the hand before the burst says how long a frame may be. This hand, the stabiliser leaving
+  0.4: by the telephoto 65 % of frames of 1/15 s stay under 1.5 sensels, 37 % of 1/8 s, 24 % of 1/4 s, none of
+  1/2 s; by the main lens 98, 95, 90 and 80 %. A phone on a rest: 84 to 99 %, up to 1 s.
+
+`motion.csv` is Capture's motion file (Core Motion's device motion): notes begin with #, then a line that names the
+columns, `t`, `rot_x` and `rot_y` among them (radians a second about the phone's x and y), then the samples. `t` is
+in seconds on the clock of the frames' `time` in shot.json, and a frame is taken as exposed from its `time` for its
+`exposureSeconds`. A frame the samples do not cover, or with samples more than 0.05 s apart in it, has no shake.
+
+**Measured** (a Mac of 16 threads, Release, eight frames of 4224 × 3024; before 2026-12-30's changes, which add a
+pass over the mosaic):
 
 | | Today's burst merge | Low light |
 |---|---|---|
@@ -443,7 +554,7 @@ block taken from the cache as not held, and says 231 MB and 724 MB. Seven frames
 reduction 4 s. The phone is to be measured.
 
 On made-up bursts with the phone's noise and three things moving (dB nearer the scene than today's merge cleaned
-the same way; little, medium):
+the same way; little as it was then, smoothing 1 and colour at 2 k, and medium):
 
 | | Still | Moving fast | Moving slowly | Turning and bending |
 |---|---|---|---|---|
@@ -453,9 +564,10 @@ the same way; little, medium):
 On the owner's five bursts each frame gave 94.7 to 97.8 % of its weight; 0.8 to 2.6 % of its samples were dropped,
 nearly all at the border; a sensel had 7.65 to 7.80 frames of 8 in the mean.
 
-**Its tests** (`LowLightTests`, ten, 6 s): made-up frames of 384 × 288 whose noise is shared from a frame to the
+**Its tests** (`LowLightTests`, fourteen): made-up frames of 384 × 288 whose noise is shared from a frame to the
 next: a still scene, three movers, lights over white, a frame of something else, one frame alone, a frame of another
-exposure, the file.
+exposure, the file; black by sensel, a frame's shake from a motion file, the steadiest frame as the reference and
+the shaken ones left out, a loop held to a few threads.
 
 **Not done.** The transforms and the blurs are plain Swift on the processor, eight values at a time. The bands'
 blurs are the same B3 passes `Render`'s à trous kernels make on the GPU: the noise reduction could go there, for

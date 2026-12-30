@@ -208,7 +208,8 @@ private func off(_ rgb: [[Float]], _ truth: [[Float]], _ part: (x: Int, y: Int, 
     #expect(merged.notes[0].hasPrefix("Low light merge of 3 photos") && merged.notes.contains { $0.contains("frame-2: left out, another exposure (+1.0 EV)") })
 }
 
-/// The file: a linear DNG the size its frames open at, upright, as bright as its reference, its notes saying what
+/// The file: a linear DNG the size its frames open at, upright, as bright as its reference but for its camera's
+/// own black, its notes saying what
 /// each frame gave and how it was cleaned.
 @Test func theFileOpensAsBrightAsItsReference() throws {
     let dir = try scratch("low-light")
@@ -236,5 +237,71 @@ private func off(_ rgb: [[Float]], _ truth: [[Float]], _ part: (x: Int, y: Int, 
     var (sum, mean) = (0.0, 0.0)
     for i in 0..<(file.w * file.h) { sum += Double(file.rgb[i * 3 + 1] * unit) }
     for v in truth { mean += Double(v) }
-    #expect(abs(sum / mean - 1) < 0.02)
+    // The telephoto's green sensels read 0.38 of a level under their stated black, and the merge takes that off.
+    #expect(file.notes.contains("its black by sensel: -0.40, -0.38, -0.38, +0.04"))
+    #expect(abs((sum - mean) / Double(truth.count) - 0.38) < 0.15 && abs(sum / mean - 1) < 0.06)
+}
+
+/// A camera's own reading with no light is taken off sensel by sensel: here a level on the last of each 2 × 2, the
+/// blue one, and nothing on the others.
+@Test func blackBySenselIsTakenOff() throws {
+    let b = burst(4)
+    var settings = LowLight.Settings.standard
+    let plain = try LowLight.merge(b.frames(Array(0..<4)), settings: settings)
+    settings.dark = [0, 0, 0, 1]
+    let merged = try LowLight.merge(b.frames(Array(0..<4)), settings: settings)
+    func mean(_ p: [Float]) -> Double { p.reduce(0.0) { $0 + Double($1) } / Double(p.count) }
+    #expect(abs(mean(plain.rgb[2]) - mean(merged.rgb[2]) - 1) < 0.05)
+    #expect(abs(mean(plain.rgb[0]) - mean(merged.rgb[0])) < 0.02 && abs(mean(plain.rgb[1]) - mean(merged.rgb[1])) < 0.02)
+    #expect(LowLight.dark(camera: "front") == [0, 0, 0, 0] && LowLight.dark(camera: "telephoto")[3] - LowLight.dark(camera: "telephoto")[0] > 0.4)
+}
+
+/// The gyroscope's measure of a frame's blur: a steady turn draws a line, whose spread is its length over the root
+/// of twelve; a motion file is read with its notes; a frame the samples do not cover has none.
+@Test func aFramesShakeIsItsPathsSpread() {
+    var text = "# notes\n# more\nt,qw,rot_x,rot_y,rot_z\n"
+    for k in 0...200 { text += String(format: "%.3f,1,%.5f,%.5f,0.5\n", 100 + Double(k) * 0.01, 0.003, -0.004) }
+    let samples = Shake.samples(text)
+    #expect(samples.count == 201 && samples[3] == Shake.Sample(t: 100.03, x: 0.003, y: -0.004))
+    let blur = Shake.blur(samples, from: 100.5, to: 100.75, focal: 12000, leaves: 0.4)
+    let line = 0.005 * 0.25 * 12000 * 0.4
+    #expect(abs((blur ?? 0) - line / 12.0.squareRoot()) < 0.01 * line)
+    #expect(Shake.blur(samples, from: 99.9, to: 100.1, focal: 12000) == nil && Shake.blur(samples, from: 101.9, to: 102.1, focal: 12000) == nil)
+    #expect(Shake.samples("a,b\n1,2\n").isEmpty)
+    // The steadiest is the reference; one whose blur squared is over its own by more than 1.5 squared is out.
+    // and however shaken, the steadiest few are kept.
+    let kept = Shake.kept([2.0, 0.3, 1.4, 1.6, 4.0], least: 0)
+    #expect(kept?.reference == 1 && kept?.kept == [false, true, true, false, false])
+    #expect(Shake.kept([2.0, 0.3, 1.4, 1.6, 4.0], least: 3)?.kept == [false, true, true, true, false])
+    #expect(Shake.kept([2.0, 0.3, 1.4, 1.6, 4.0])?.kept == [true, true, true, true, true])
+    #expect(!Shake.enough([2.0, 0.3, 1.4], wanted: 3, limit: 8) && Shake.enough([2.0, 0.3, 1.4, 0.2], wanted: 3, limit: 8) && Shake.enough([9, 0.3], wanted: 3, limit: 2))
+}
+
+/// With every frame's shake known the steadiest is the reference, wherever it lies in the burst, and a frame much
+/// more shaken is left out; without, the sharpest picture of the first few, as before.
+@Test func theSteadiestFrameIsTheReference() throws {
+    let b = burst(6)
+    var frames = b.frames(Array(0..<6))
+    for (k, shake) in [2.5, 0.9, 0.6, 1.1, 0.2, 4.0].enumerated() { frames[k].shake = shake }
+    let merged = try LowLight.merge(frames)
+    #expect(merged.reference == 4 && merged.gave.allSatisfy { $0 > 0.9 })
+    // A burst of ten: the two most shaken are over the limit and beyond the eight steadiest.
+    frames = b.frames([0, 1, 2, 3, 4, 5, 0, 1, 2, 3])
+    for (k, shake) in [2.5, 0.9, 0.6, 1.1, 0.2, 4.0, 0.3, 0.4, 0.5, 0.7].enumerated() { frames[k].shake = shake }
+    let ten = try LowLight.merge(frames)
+    print(ten.notes.joined(separator: "\n"))
+    #expect(ten.reference == 4 && ten.gave[0] == 0 && ten.gave[5] == 0 && ten.gave[1] > 0.9 && ten.gave[9] > 0.9)
+    #expect(off(ten.rgb, b.truths[4]) < 0.8 * off(try LowLight.merge(b.frames([4])).rgb, b.truths[4]))
+    // One frame's shake not known: by the pictures, as before.
+    frames = b.frames(Array(0..<6))
+    for (k, shake) in [2.5, 0.9, 0.6, 1.1, 0.2, 4.0].enumerated() where k != 2 { frames[k].shake = shake }
+    let before = try LowLight.merge(frames)
+    #expect(before.reference < 3 && before.gave.allSatisfy { $0 > 0.9 })
+}
+
+/// A loop held to a few threads still does each of its turns once.
+@Test func aLoopHeldToAFewThreadsDoesEachTurnOnce() {
+    var done = [Int](repeating: 0, count: 37)
+    done.withUnsafeMutableBufferPointer { d in Parallel.each(37, atMost: 3) { d[$0] += 1 } }
+    #expect(done.allSatisfy { $0 == 1 })
 }

@@ -192,6 +192,10 @@ enum LowLightBands {
 
     /// A spot standing this many times over the noise is a lamp, and kept; under it, a spot a few sensels wide with
     /// nothing around it is the camera's noise (two bursts of one scene share none of them).
+    /// Colour is smoothed this many times as much as the light: against the owner's long exposures (bursts made from
+    /// them, docs/MERGES.md) 3 leaves a fifth to a third less colour noise at 8 to 60 sensels than 2 did, on the
+    /// telephoto; on a bright scene by the main lens it costs 5 % in red.
+    static let colourSmoothing: Float = 3
     static let lamp: Float = 30
     static let loneLevels = 3
     /// The grain given back is held within this many times the noise's spread: grain, not specks.
@@ -253,7 +257,7 @@ enum LowLightBands {
     }
 
     /// The noise reduction, on red, green and blue planes `w` × `h` in place (levels above black; values under it
-    /// kept). `smoothing`: how many times a band's noise its power must pass to count (colour: twice that).
+    /// kept). `smoothing`: how many times a band's noise its power must pass to count (colour: `colourSmoothing` times that).
     /// `grain`: the share of what was taken off the light's two finest bands that is given back. `frames`: how many
     /// frames each 2 × 2 had, of `count`; `one`: the reference alone, the middle of it (`core`), to measure one frame's
     /// noise. Both are taken (they come back empty), and both are empty for one frame alone.
@@ -342,7 +346,7 @@ enum LowLightBands {
                 } } }
             }
             with(-1)
-            shrink(&b, bw, bh, level: j, full: full, v: v, ratio: ratio, fewer: fewer, k: 2 * k, window: 1, lone: false, within: 0.5)
+            shrink(&b, bw, bh, level: j, full: full, v: v, ratio: ratio, fewer: fewer, k: colourSmoothing * k, window: 1, lone: false, within: 0.5)
             with(1)
         }
         func add(_ b: [Float], to o: inout [Float]) {

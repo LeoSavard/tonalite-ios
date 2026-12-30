@@ -16,10 +16,29 @@ public enum LowLight {
         /// The share of the fine noise taken off the light that is given back.
         public var grain: Float
 
+        /// What each sensel of a 2 × 2 reads with no light, over the black its file states: taken off the merge.
+        /// Levels of a file whose white is 4079 over its black; in the order the 2 × 2 is stored.
+        public var dark: [Float] = [0, 0, 0, 0]
+
         public init(smoothing: Float, grain: Float) { (self.smoothing, self.grain) = (smoothing, grain) }
 
-        /// Little smoothing, fine grain: what a merge is given unless told otherwise.
-        public static let standard = Settings(smoothing: 1, grain: 0.5)
+        /// Little smoothing, fine grain: what a merge is given unless told otherwise. Smoothing was 1 until the
+        /// bursts made from the owner's long exposures (docs/MERGES.md, "Low light"): 1.25 is nearer the scene on
+        /// the dark ones and follows it better, and its grain is nearer the long exposures' own.
+        public static let standard = Settings(smoothing: 1.25, grain: 0.5)
+    }
+
+    /// What a camera's sensels read with the lens covered, over the stated black of 16 (`Settings.dark`): measured on
+    /// one iPhone 17 Pro, eight frames of 1/15 s and eight of 1/4 s by camera (docs/MERGES.md, "Low light"). The back
+    /// cameras read a little under it, but for the last sensel of each 2 × 2, whatever its colour, which reads 0.42
+    /// to 0.52 of a level over the three others: a tint in the darks if left in. The front camera's are even.
+    public static func dark(camera: String) -> [Float] {
+        switch camera {
+        case "telephoto": [-0.40, -0.38, -0.38, 0.04]
+        case "main": [-0.17, -0.28, -0.28, 0.23]
+        case "ultraWide": [-0.12, -0.14, -0.14, 0.31]
+        default: [0, 0, 0, 0]
+        }
     }
 
     /// A burst merged.
@@ -45,6 +64,8 @@ public enum LowLight {
     struct Frame {
         var name: String
         var light: Double?
+        /// How far the hand moved its picture while it was exposed, sensels (`Shake.blur`; nil, not known).
+        var shake: Double? = nil
         var read: () throws -> MosaicDNG
     }
 
@@ -78,24 +99,37 @@ public enum LowLight {
         let among = frames.indices.filter { used[$0] }.prefix(Bracket.burstReferenceAmong)
         progress("Reading the photos", 0)
         var (reference, sharpest) = (among.first ?? 0, -Double.infinity)
-        if among.count > 1 {
+        // The steadiest by the gyroscope where every frame has it, and the frames much more shaken than it left out;
+        // else the sharpest picture of the first few.
+        var shaken = [Bool](repeating: false, count: frames.count)
+        let of = frames.indices.filter { used[$0] }, shakes = of.compactMap { frames[$0].shake }
+        if shakes.count == of.count, of.count > 1, let steady = Shake.kept(shakes) {
+            reference = of[steady.reference]
+            for (k, i) in of.enumerated() where !steady.kept[k] { shaken[i] = true }
+        } else if among.count > 1 {
             for i in among {
                 let s = MosaicMerge.sharpness(try frames[i].read())
                 if s > sharpest { (reference, sharpest) = (i, s) }
             }
         }
+        let steadiest = shakes.count == of.count && of.count > 1
         var like = try frames[reference].read()
         guard like.pattern.count == 4, like.width >= 64, like.height >= 64 else { throw MosaicDNG.Failure.shape("\(frames[reference].name) is not a frame of the phone's") }
         var merge = MosaicMerge(reference: like)
         like.sensels = []
-        let count = used.filter { $0 }.count
+        let count = frames.indices.filter { used[$0] && !shaken[$0] }.count
         notes.append("Low light merge of \(count) photo\(count == 1 ? "" : "s") of one exposure, the reference \(frames[reference].name)"
-            + (among.count > 1 ? " (the sharpest of the first \(among.count))" : ""))
+            + (steadiest ? String(format: " (the steadiest: %.1f px of shake while it was exposed)", frames[reference].shake ?? 0)
+                : among.count > 1 ? " (the sharpest of the first \(among.count))" : ""))
         var placed = [Bool](repeating: true, count: frames.count), gave = [Double](repeating: 0, count: frames.count), done = 1
         gave[reference] = 1
         for i in frames.indices where i != reference {
             guard used[i] else {
                 if let a = first.light, let b = frames[i].light { notes.append(frames[i].name + String(format: ": left out, another exposure (%+.1f EV)", log2(b / a))) }
+                continue
+            }
+            if shaken[i] {
+                notes.append(frames[i].name + String(format: ": %.1f px of shake while it was exposed, left out", frames[i].shake ?? 0))
                 continue
             }
             progress("Merging", Double(done) / Double(count))
@@ -120,6 +154,13 @@ public enum LowLight {
         var (mosaic, had) = merge.finish()
         notes.append(String(format: "each sensel had %.2f frames of %d in the mean", had.reduce(0.0) { $0 + Double($1) } / Double(max(had.count, 1)), summed))
         if summed == 1 { had = [] }
+        if settings.dark.count == 4, settings.dark.contains(where: { $0 != 0 }) {
+            let dark = settings.dark.map { $0 * (like.white - like.black) / 4079 }
+            mosaic.withUnsafeMutableBufferPointer { m in
+                Parallel.each(h) { y in for x in 0..<w { m[y * w + x] -= dark[(y & 1) * 2 + (x & 1)] } }
+            }
+            notes.append("its black by sensel: " + settings.dark.map { String(format: "%+.2f", $0) }.joined(separator: ", "))
+        }
         // One frame's noise is measured on the reference's middle.
         var one: [[Float]] = []
         if summed > 1 {
@@ -144,11 +185,16 @@ public enum LowLight {
                               dateTime: String? = nil, progress: (String, Double) -> Void = { _, _ in }) throws -> Merged {
         let shot = try Shot.read(folder)
         guard let files = shot.frames, !files.isEmpty else { throw MosaicDNG.Failure.shape("not a series") }
+        var settings = settings
+        if settings.dark == [0, 0, 0, 0] { settings.dark = dark(camera: files[0].name) }
+        // The hand's motion, where the burst has it beside it (`Shake.fileName`).
+        let motion = (try? String(contentsOf: folder.appendingPathComponent(Shake.fileName), encoding: .utf8)).map(Shake.samples) ?? []
         let frames = files.map { f in
             let file = folder.appendingPathComponent(f.file)
-            var light: Double?
+            var (light, shake): (Double?, Double?)
             if let s = f.exposureSeconds, let iso = f.iso, s > 0, iso > 0 { light = s * iso }
-            return Frame(name: f.file, light: light) { try MosaicDNG.read(file) }
+            if !motion.isEmpty, let s = f.exposureSeconds, let focal = f.intrinsics?.first { shake = Shake.blur(motion, from: f.time, to: f.time + s, focal: focal) }
+            return Frame(name: f.file, light: light, shake: shake) { try MosaicDNG.read(file) }
         }
         return try write(try merge(frames, settings: settings, progress: progress), to: url, make: make, model: model, dateTime: dateTime, progress: progress)
     }
