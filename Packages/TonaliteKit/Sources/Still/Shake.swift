@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // How far the hand moved a burst's picture while each frame was exposed, by the gyroscope (docs/MERGES.md, "Low
-// light"): the steadiest frame is the merge's reference, and a frame much more shaken than it is left out. Plain
-// Swift, tested on Linux.
+// light"): the steadiest frame is the merge's reference, and a frame much more shaken than it is left out. The
+// camera's low light mode chooses its frames' time by it (LowLightPlan.swift). Plain Swift, tested on Linux.
 
 import Foundation
 
@@ -25,6 +25,17 @@ public enum Shake {
     /// telephoto, from the pictures' own moves between frames (2.9 sensels in 1/15 s) against the turn in as long of
     /// the same hand at another time (7.6). Not measured on one burst: none has had both until now.
     public static let stabiliserLeaves = 0.4
+
+    /// Which moment of its exposure a frame's time is. Taken as its start (the camera's own code takes it so); not
+    /// checked on the phone: a burst by a hand that jolts once will say. Changed here, it changes for the merge and
+    /// for the camera, and a shot's notes say which was taken.
+    public enum Moment: String, Sendable { case start, middle }
+    public static let frameTimeIs = Moment.start
+
+    /// When a frame of `seconds` whose time is `time` was exposed.
+    public static func exposed(time: Double, seconds: Double, timeIs: Moment = frameTimeIs) -> (from: Double, to: Double) {
+        timeIs == .start ? (time, time + seconds) : (time - seconds / 2, time + seconds / 2)
+    }
 
     /// A frame is kept while the square of its blur is over the reference's by no more than this one's: at 1.5
     /// sensels a frame shows a pattern eight sensels wide at half the strength the reference does, and adds more

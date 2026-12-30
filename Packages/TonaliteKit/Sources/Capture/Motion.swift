@@ -13,6 +13,7 @@ import AVFoundation
 import CoreMotion
 #endif
 import Foundation
+import Still
 
 /// A CSV file written on a queue of its own, in blocks.
 final class CSVFile {
@@ -90,6 +91,8 @@ public final class MotionLog {
     private var watcher: Watcher?
     /// The last second or so of rows, for the start of a take.
     private var recent: [(Double, String)] = []
+    /// The last ten seconds of rotation rates, for what reads the hand as it shoots (the low light mode).
+    private var turned: [Shake.Sample] = []
     // The take's, under `lock`.
     private var samples = 0
     private var first = 0.0, last = 0.0
@@ -125,6 +128,8 @@ public final class MotionLog {
         let line = String(format: "%.6f", v[0]) + v.dropFirst().map { String(format: ",%.6g", $0) }.joined()
         let (f, follows) = lock.withLock { () -> (CSVFile?, Watcher?) in
             recent.append((m.timestamp, line))
+            turned.append(Shake.Sample(t: m.timestamp, x: r.x, y: r.y))
+            if turned.count > 4096, let i = turned.firstIndex(where: { m.timestamp - $0.t <= 10 }), i > 0 { turned.removeFirst(i) }
             if let t = recent.first?.0, m.timestamp - t > 1.5 { recent.removeFirst() }
             guard file != nil else { return (nil, watcher) }
             if samples == 0 { first = m.timestamp } else if m.timestamp - last > 0.025 { gaps += 1 }
@@ -150,6 +155,11 @@ public final class MotionLog {
     }
 
     public var running: Bool { manager.isDeviceMotionActive }
+
+    /// The rotation rates since `time` on the frames' clock, as far back as ten seconds.
+    public func rates(since time: Double) -> [Shake.Sample] {
+        lock.withLock { Array(turned[(turned.firstIndex { $0.t >= time } ?? turned.count)...]) }
+    }
 
     /// Stops writing; what was written, for the take's stats.
     @discardableResult

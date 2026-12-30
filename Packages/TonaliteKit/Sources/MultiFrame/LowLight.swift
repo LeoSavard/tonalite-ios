@@ -24,9 +24,9 @@ public enum LowLight {
 
         /// Little smoothing, fine grain: what a merge is given unless told otherwise. Smoothing was 1 until the
         /// bursts made from the owner's long exposures (docs/MERGES.md, "Low light"); in a dark place the bar
-        /// is up to twice as high (`LowLightBands.darkAt`). The grain is the finest band's alone and all of it: the
-        /// merge's own finest noise as it is, which is nearer the long exposures' than a share of two bands was.
-        public static let standard = Settings(smoothing: 1.25, grain: 1)
+        /// is up to twice as high (`LowLightBands.darkAt`). The grain is the finest band's alone, the
+        /// merge's own finest noise as it is, and half as much again: nearer the long exposures' grain, and still even.
+        public static let standard = Settings(smoothing: 1.25, grain: 1.5)
     }
 
     /// What a camera's sensels read with the lens covered, over the stated black of 16 (`Settings.dark`): measured on
@@ -220,7 +220,10 @@ public enum LowLight {
             let file = folder.appendingPathComponent(f.file)
             var (light, shake): (Double?, Double?)
             if let s = f.exposureSeconds, let iso = f.iso, s > 0, iso > 0 { light = s * iso }
-            if !motion.isEmpty, let s = f.exposureSeconds, let focal = f.intrinsics?.first { shake = Shake.blur(motion, from: f.time, to: f.time + s, focal: focal) }
+            if !motion.isEmpty, let s = f.exposureSeconds, let focal = f.intrinsics?.first {
+                let at = Shake.exposed(time: f.time, seconds: s)
+                shake = Shake.blur(motion, from: at.from, to: at.to, focal: focal)
+            }
             return Frame(name: f.file, light: light, shake: shake) { try MosaicDNG.read(file) }
         }
         return try write(try merge(frames, settings: settings, progress: progress), to: url, make: make, model: model, dateTime: dateTime, progress: progress)

@@ -1092,9 +1092,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     ///
     /// `progress` has the frames taken and written so far and how many there will be, from the camera's queue and
     /// the caller's. Blocks for as long as it takes: call it off the main thread.
+    ///
+    /// `lowLight` is its own way (`lowLight`, below): frames of one exposure chosen before the first, until `stopped`
+    /// or its plan says so.
     public func series(_ kind: Shot.Series, into folder: URL, date: Date = Date(),
-                       progress: @escaping @Sendable (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
+                       progress: @escaping @Sendable (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in },
+                       stopped: @escaping @Sendable () -> Bool = { false }) throws -> Shot {
         guard triple == nil, let dev = devices[.main] else { throw err("a \(kind.rawValue) needs the main camera running by itself") }
+        if kind == .lowLight { return try lowLight(dev, into: folder, date: date, progress: progress, stopped: stopped) }
         let live = try ensureLive()
         waitForMeter()
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
@@ -1247,6 +1252,144 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         return try writer.finish(reference: 0, depth: depth.depth, notes: shotNotes)
     }
 
+    /// Low light (Still's LowLightPlan; docs/PHOTO-MODE.md, "Low light"): frames of one exposure, each as long as
+    /// the hand read just before the press allows, as bright as the camera's own exposure, written as they come,
+    /// until enough are in, the plan's limits, or `stopped`. Only frames whose own metadata shows the exposure asked
+    /// for are taken (or, of frames that state none, those from when the camera says it is in place).
+    ///
+    /// The frame time is changed as a long exposure's is and no other way (`longExposure`: the longest frame time
+    /// raised first, then the shortest, then the exposure; asked again twice at most; a camera that gives no frame
+    /// for `ExposureByHand.patience` has stopped): changing to frames of 1 s is where iOS's camera service hung on
+    /// the owner (docs/PHOTO-MODE.md, "What spoiled some of them").
+    ///
+    /// Held at most: the frame being written and those that came meanwhile, 19 MB each as the sensor packs them
+    /// (4224 × 3024 at 12 bits), and one unpacked for its DNG (25 MB). A frame is written in less time than the
+    /// next takes, so two or three; all sixteen (310 MB) only if the files stood still. No depth is taken.
+    private func lowLight(_ dev: AVCaptureDevice, into folder: URL, date: Date,
+                          progress: @escaping @Sendable (_ taken: Int, _ written: Int, _ of: Int) -> Void,
+                          stopped: @escaping @Sendable () -> Bool) throws -> Shot {
+        let live = try ensureLive()
+        waitForMeter()
+        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+        let started = clock()
+        let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
+        var shotNotes = notes + setup + live
+        let format = dev.activeFormat
+        // The lens's focal length in a frame's sensels, before any frame says its own: from its length on 35 mm film.
+        let film: Double = options.lens == .ultraWide ? 13 : options.lens == .telephoto ? 100 : options.lens == .front ? 20 : 24
+        let wide = Double(max(CMVideoFormatDescriptionGetDimensions(format.formatDescription).width, CMVideoFormatDescriptionGetDimensions(format.formatDescription).height))
+        var focal = 0.7 * film / 24 * wide
+        // The hand over the second before the press, the camera's own exposure, and what a hand set.
+        let hand = LowLightPlan.hand(motion.rates(since: started - LowLightPlan.listens - 0.6), before: started, focal: focal)
+        let own = ownExposure ?? Self.own(dev)
+        let byHand = lock.withLock { handExposed }
+        let limits = Bracketing.Limits(iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds, longest: longestFrame)
+        let choice = LowLightPlan.choose(hand: hand, focal35: film, own: (own.seconds * pow(2, -Double(own.offset)), Double(own.iso)), limits: limits,
+                                         seconds: byHand?.seconds, iso: byHand?.iso.map(Double.init))
+        // Within what the camera takes, exactly: it refuses any other.
+        let duration = min(max(CMTime(seconds: choice.seconds, preferredTimescale: 1_000_000), format.minExposureDuration), format.maxExposureDuration)
+        let iso = min(max(Float(choice.iso), format.minISO), format.maxISO)
+        progress(0, 0, choice.frames)
+
+        let before = (min: dev.activeVideoMinFrameDuration, max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
+                      duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
+        let run = SeriesRun()
+        try dev.lockForConfiguration()
+        let frameTime = CMTime(seconds: max(duration.seconds, 1.0 / 30), preferredTimescale: 1_000_000)
+        dev.activeVideoMaxFrameDuration = max(frameTime, dev.activeVideoMaxFrameDuration)
+        dev.activeVideoMinFrameDuration = frameTime
+        if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+        if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
+        let ask = { dev.setExposureModeCustom(duration: duration, iso: iso) { sync in run.inPlace(from: CMTimeGetSeconds(sync)) } }
+        ask()
+        dev.unlockForConfiguration()
+        // Back as the screen had it: the frame times, the focus and white, the hand's exposure or the camera's own.
+        let restored = Once()
+        let restore: @Sendable () -> Void = {
+            guard restored.first(), (try? dev.lockForConfiguration()) != nil else { return }
+            dev.activeVideoMinFrameDuration = before.min
+            dev.activeVideoMaxFrameDuration = before.max
+            if dev.isWhiteBalanceModeSupported(before.white) { dev.whiteBalanceMode = before.white }
+            if dev.isFocusModeSupported(before.focus) { dev.focusMode = before.focus }
+            if before.exposure == .custom {
+                dev.setExposureModeCustom(duration: before.duration, iso: before.iso)
+            } else if dev.isExposureModeSupported(before.exposure) {
+                dev.exposureMode = before.exposure
+            }
+            dev.unlockForConfiguration()
+        }
+        // Only frames that show the exposure asked for, from the press on: none is given up for.
+        run.want(choice.frames, after: started, asked: (duration.seconds, Double(iso)), giveUp: .infinity)
+        lock.withLock { seriesRun = run }
+        defer {
+            lock.withLock { seriesRun = nil }
+            restore()
+        }
+        var writer = try ShotWriter.Series(.lowLight, into: folder, date: date, orientation: Self.tiffOrientation(rotation: angle), model: Self.model)
+        motion.begin(in: folder)
+        let moved = Once()
+        let endMotion: @Sendable () -> String? = { [motion] in moved.first() ? Self.motionNote(motion.end()) : nil }
+        defer { _ = endMotion() }
+
+        var frames: [Shot.Camera] = [], shakes: [Double?] = []
+        func shake(_ f: Shot.Camera) -> Double? {
+            let at = Shake.exposed(time: f.time, seconds: f.exposureSeconds ?? duration.seconds)
+            return Shake.blur(motion.rates(since: at.from - 0.2), from: at.from, to: at.to, focal: f.intrinsics?.first ?? focal)
+        }
+        func keep(_ got: SeriesRun.Taken) throws {
+            var frame = got.frame
+            frame.camera = named(frame.camera)
+            if let f = frame.camera.intrinsics?.first, f > 0 { focal = f }
+            frames.append(frame.camera)
+            shakes.append(shake(frame.camera))
+            progress(max(run.count, frames.count), frames.count - 1, choice.frames)
+            try writer.add(frame)
+            progress(max(run.count, frames.count), frames.count, choice.frames)
+        }
+        let again = 5 * max(duration.seconds, 1.0 / 30) + 0.5
+        var askAgain = clock() + again, asks = 1
+        var why: LowLightPlan.Stop?
+        while why == nil {
+            if let got = run.next(seconds: 0.1, goingOn: true) { try keep(got) }
+            let now = clock()
+            let first = frames.first.map { Shake.exposed(time: $0.time, seconds: duration.seconds).from } ?? now
+            // A shake not known when its frame came (the gyroscope's last samples come after it) may be by now.
+            for i in shakes.indices where shakes[i] == nil { shakes[i] = shake(frames[i]) }
+            why = LowLightPlan.stop(shakes: shakes, choice: choice, elapsed: now - first, tapped: stopped(), silent: now - run.lastCame)
+            // Frames, and none of the exposure asked for: asked once or twice more, as a long exposure does.
+            if why == nil, run.count == 0, now > askAgain {
+                guard asks < 3 else { break }
+                if (try? dev.lockForConfiguration()) != nil {
+                    ask()
+                    dev.unlockForConfiguration()
+                }
+                asks += 1
+                askAgain = now + again
+            }
+        }
+        // No more are taken; those that came while one was written are of the exposure asked for, and kept.
+        run.stop()
+        restore()
+        while let got = run.next(seconds: 0, goingOn: true) { try keep(got) }
+        let motionSaid = endMotion()
+        guard let last = frames.last, let first = frames.first else {
+            throw err(why == .tapped ? "Low light was stopped before its first frame."
+                      : why == .camera ? "The camera stopped before the first frame. Try again in a moment."
+                      : "The camera did not take the exposure asked for (\(run.passedInAll) frames of another)\(run.said). Try again.")
+        }
+        for i in shakes.indices where shakes[i] == nil { shakes[i] = shake(frames[i]) }
+        let began = Shake.exposed(time: first.time, seconds: duration.seconds).from, ended = Shake.exposed(time: last.time, seconds: duration.seconds).to
+        shotNotes += LowLightPlan.notes(hand: hand, choice: choice, shakes: shakes, stop: why ?? .camera, first: began - started, all: ended - started,
+                                        passed: run.passedInAll)
+        if why == .camera { shotNotes.append(ExposureByHand.stoppedNote(frames: frames.count, of: choice.frames)) }
+        if asks > 1 { shotNotes.append("the exposure asked for \(asks) times") }
+        if let motionSaid { shotNotes.append(motionSaid) }
+        if depthWay == .after { shotNotes.append("depth: not taken in low light") }
+        if run.failures.count > 0 { shotNotes += run.failures }
+        shotNotes.append("thermal state: \(Phone.thermal)")
+        return try writer.finish(reference: LowLightPlan.reference(shakes), notes: shotNotes)
+    }
+
     /// The depth taken on another thread while a series' files are written.
     private final class DepthAfter: @unchecked Sendable {
         private let done = DispatchSemaphore(value: 0)
@@ -1306,6 +1449,15 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         private var taken: [Taken] = []
         private var total = 0
         private var problems: [String] = []
+        /// When the camera's last frame came, of any exposure (the host clock), and how many frames of another
+        /// exposure have been let go since the run began.
+        private var cameAt = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        private var letGo = 0
+        var lastCame: Double { lock.withLock { cameAt } }
+        var passedInAll: Int { lock.withLock { letGo } }
+
+        /// No more frames are taken; those taken already stay to be fetched.
+        func stop() { lock.withLock { left = 0 } }
 
         /// How many frames have been taken in all.
         var count: Int { lock.withLock { total } }
@@ -1339,7 +1491,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
         func take(_ sb: CMSampleBuffer, camera: StillCamera) {
             let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
-            guard let want = lock.withLock({ left > 0 && t >= after ? (asked: asked, giveUp: giveUp, placed: placed) : nil }) else { return }
+            guard let want = lock.withLock({ () -> (asked: (seconds: Double, iso: Double)?, giveUp: Double, placed: Double?)? in
+                cameAt = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+                return left > 0 && t >= after ? (asked, giveUp, placed) : nil
+            }) else { return }
             // How this frame says it was exposed.
             let exif = CMGetAttachment(sb, key: kCGImagePropertyExifDictionary, attachmentModeOut: nil) as? [String: Any]
             let seconds = (exif?[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue
@@ -1352,7 +1507,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 // no frame has shown the one asked for in time, and then on the camera's word too.
                 let onItsWord = want.placed.map { t >= $0 } ?? false
                 guard shown || (onItsWord && (!stated || t >= want.giveUp)) || t >= want.giveUp + 1 else {
-                    lock.withLock { passed += 1 }
+                    lock.withLock { passed += 1; letGo += 1 }
                     return
                 }
             }
@@ -1370,10 +1525,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
         }
 
-        /// The next frame taken, waiting up to `seconds` for it.
-        func next(seconds: Double) -> Taken? {
+        /// The next frame taken, waiting up to `seconds` for it. When none came the run takes no more, unless
+        /// `goingOn` (the low light mode looks every tenth of a second, and ends the run itself).
+        func next(seconds: Double, goingOn: Bool = false) -> Taken? {
             guard came.wait(timeout: .now() + seconds) == .success else {
-                lock.withLock { left = 0 }
+                if !goingOn { lock.withLock { left = 0 } }
                 return nil
             }
             return lock.withLock { taken.isEmpty ? nil : taken.removeFirst() }

@@ -400,3 +400,16 @@ private func off(_ rgb: [[Float]], _ truth: [[Float]], _ part: (x: Int, y: Int, 
     try Data().write(to: single.appendingPathComponent(Shake.fileName))
     #expect(try LowLight.series(single, to: single.appendingPathComponent("merged.dng")).gave == [1])
 }
+
+/// The simulator's stand-in for the camera's low light mode (`TestChart.series`) merges as the camera's would: four
+/// frames of the chart, each a pixel or two off the first, no motion file beside them.
+@Test func theStandInsLowLightSeriesIsMerged() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("low-light-stand-in-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let shot = try TestChart.series(.lowLight, into: folder, date: Date(timeIntervalSince1970: 1_800_000_000), width: 384, height: 288)
+    let url = folder.appendingPathComponent(Shot.mergedName(in: folder))
+    let merged = try LowLight.series(folder, to: url)
+    #expect(shot.frames?.count == 4 && merged.used == [true, true, true, true])
+    #expect(merged.notes[0].hasPrefix("Low light merge of 4 photos of one exposure"))
+    #expect(FileManager.default.fileExists(atPath: url.path))
+}

@@ -429,7 +429,7 @@ half (a band that coarse holds nothing finer).
 - **Where fewer frames were summed** (what moved, the border) more noise is left: there each band's noise is
   between the merge's and one frame's (measured the same way on the reference's middle), by the sum of the weights.
 
-Smoothing and grain are `LowLight.Settings`; `standard` is little smoothing (1.25, grain 1; grain 0.5 of two
+Smoothing and grain are `LowLight.Settings`; `standard` is little smoothing (1.25, grain 1.5; grain 0.5 of two
 bands until "The pits"), the one place that says so. Medium was 1.5, with a grain of 0.25 of two bands. The owner,
 2026-12-30, of the first pictures (little then 1, colour at 2 k): little; and a round against their long
 exposures, which moved it to 1.25 and colour to 3 k ("Against the owner's long exposures" below).
@@ -533,8 +533,8 @@ picture darker than its surround by an eighth (a blur of 1.5 against one of 6), 
 |---|---|---|
 | Before (1.25, grain 0.5 of two bands) | 1.83 % | 0.042 |
 | Smoothing 2 everywhere | 1.53 % | |
-| The bar up to twice in the dark, values over it at their old gain: the standard, grain 1 | 0.73 % | 0.036 |
-| The same, grain 1.5 and 2 | 0.81 and 0.98 % | 0.050 and 0.066 |
+| The bar up to twice in the dark, values over it at their old gain, grain 1 | 0.73 % | 0.036 |
+| The same, grain 1.5 (the standard) and 2 | 0.81 and 0.98 % | 0.050 and 0.066 |
 | The whole gain at up to twice the smoothing in the dark | 0.43 % | 0.033 |
 | A long exposure of the same place (its own grain, in streaks, counts) | 4.80 % | 0.099 |
 
@@ -550,8 +550,8 @@ picture darker than its surround by an eighth (a blur of 1.5 against one of 6), 
 - **The light's two coarsest cleaned bands are left alone**: a higher bar there took more of the scene than of the
   noise (2.10 and 2.38 over the long exposure's became 2.54 and 2.91).
 - **What is left**: a few specks along the rim of a bright thing, where the surround's power lifts them over the
-  bar. The grain is fine and even but a third of the long exposure's; at 2 it is two thirds and still no worms.
-  How much is the owner's to see.
+  bar. The grain at 1 is fine and even but a third of the long exposure's; at 1.5, the standard since (nearer the
+  target and still even), half; at 2 two thirds and still no worms. Over 1 it is more than was taken off.
 - **Not tried**: a steadier estimate of the power (a wider window, which blurs where an edge ends) and keeping a
   band only where the next coarser one agrees.
 
