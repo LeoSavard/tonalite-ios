@@ -7,6 +7,8 @@
 //   series-merge <folder> <merged.dng> low-light [smoothing grain]
 //
 // The second is the merge for little light (docs/MERGES.md, "Low light"), with its smoothing and grain if given.
+// A `motion.csv` in the folder gives it each frame's shake. `TONALITE_THREADS` in the environment holds the work to
+// so many threads, on a machine that is shared.
 //
 // The folder is read and never written; the merge, its notes and the time it took go to the second path and to the
 // standard output.
