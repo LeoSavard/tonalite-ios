@@ -303,7 +303,10 @@ A shutter longer than one frame may be (`StillCamera.longestFrame`: 1 s on the i
 long exposure, marked ⧗ in the row: frames as long as they may be, at the ISO that gives the whole exposure its light
 (or the hand's), added sensel by sensel (`Still/Stack.swift`) until their times make the shutter. The focus and white
 are held meanwhile. The picture shows the sum growing brighter, a few times a second, with the seconds and frames so
-far; the shutter button, a stop square in a ring of the share done, stops it short, keeping what was added.
+far; the shutter button, a stop square in a ring of the share done, stops it short, keeping what was added. The sum lies
+as the live picture under it does, not to the horizon: with iOS's rotation locked and the phone held sideways the two differ,
+and until 2026-12-30 the sum then lay across the picture. The lenses at the picture's foot are away while a shot says there how
+far it is.
 
 The DNG is one mosaic: the frames' mean in 16 bits (black and white 16 times the sensor's; the four bits more are
 what averaging adds), and `BaselineExposure` the frame's gain plus log₂ of the frames, the sum's brightness.
@@ -618,28 +621,33 @@ time times the root of how many frames (docs/MERGES.md, "Against the owner's lon
 are 2; sixteen of 1/4 s are 1; eight of 1/15 s, a burst's, 0.19. So a frame is as long as the hand allows, and the
 merge is the one for little light (docs/MERGES.md, "Low light").
 
-**Built on the Mac (2026-12-30), compiled for the phone, run on neither a phone nor the simulator yet.** What is to
-be tried is at the end.
+**On the owner's phone since 2026-12-30**: seventeen shots that day, by hand and on a rest, in several degrees of dark. What they
+showed, and what was changed for it, is at the end ("On the phone"); the numbers below are as changed.
 
 ### What is taken
 
 Decided in `Still/LowLightPlan.swift`, plain Swift with tests; `StillCamera.series(.lowLight)` carries it out.
 
-- **The hand** is read from the gyroscope over the second before the press (`LowLightPlan.hand`): how fast the phone
-  turned, and how far a frame of 1, 1/2, 1/4, 1/8 and 1/15 s would have moved the picture (`Shake.blur`: the turn
-  times the lens's focal length in sensels, times what the stabiliser leaves, taken as 0.4).
-- **At rest** (it turned under 0.007 radians a second, and a frame of 1 s stays within 1.5 sensels): frames of 1 s,
-  four of them. Two of the owner's traces: set down, 0.002; held as still as a hand can, 0.011 to 0.027.
-- **By hand**: the lens's own time at most (the telephoto 1/4 s; other lenses by the root of how much shorter they
-  are: the main, the ultra wide and the front 1/2 s), and the longest time whose picture moved no more than
-  4 sensels while the hand was read; down to 1/15 s. A steady hand gives 2.6 at the telephoto's 1/4 s; one twice as
-  unsteady 7.8 there and 3.3 at 1/15 s. With no gyroscope, the lens's own time.
+- **The hand** is read from the gyroscope over the second that ends a quarter of a second before the press
+  (`LowLightPlan.hand`; a finger lands on the screen 0.2 s before the button answers, and jolts a phone on a rest from then
+  until 0.3 s after): how fast the phone turned, and how far a frame of 1, 1/2, 1/4, 1/8 and 1/15 s would have moved the
+  picture (`Shake.blur`: the turn times the lens's focal length in sensels, times the share of it that moves the picture,
+  0.85). The middle one of each, so that the end of an aim does not pass for the hand.
+- **At rest** (it turned under 0.007 radians a second, and a frame of 1 s stays within 1.5 sensels): the shortest of 1/4,
+  1/2 and 1 s whose ISO is 800 or under, 4 s of them. The owner's traces: set down, 0.001 to 0.002; held as still as a hand
+  can, 0.011 to 0.027. A first frame the finger jolted is let go and another taken for it.
+- **By hand**: the lens's own time at most (the telephoto 1/8 s; other lenses by the root of how much shorter they
+  are: the main, the ultra wide and the front 1/4 s), and the longest time whose picture moved no more than
+  4 sensels while the hand was read; down to 1/15 s. With no gyroscope, the lens's own time.
+- **The white** is held for every frame, so one the camera is still looking for is waited for, a second at most
+  (`WhiteTrace`), and the notes say what it was and how it had moved.
 - **The light**: as bright as the camera's own exposure, so night stays night: the frame's time times its ISO is the
   camera's own. Where that asks for less than the lowest ISO (a room that is only dim) the time comes down
   instead; where it asks for more than the highest, that ISO, and the notes say by how much it is darker.
 - **By hand's settings**: a shutter set by hand is the frame's time, an ISO set by hand the ISO; with an ISO alone
   the time is no longer than the camera's own light gives. Shutters longer than a frame are not offered here.
-- **How many**: 4 s of frames at most and sixteen at most: 4 of 1 s, 8 of 1/2 s, 16 of 1/4 s or shorter.
+- **How many**: 4 s of frames at most and sixteen at most: 4 of 1 s, 8 of 1/2 s, 16 of 1/4 s or shorter. (Sixteen of 1/4 s
+  gather the light of eight of 1/2 s, and each is moved half as far.)
 - **It stops** (`LowLightPlan.stop`) at that many frames; when the frame after the last would end later than 4.5 s after the
   first began (one being exposed then is waited for); when enough steady frames are in (`Shake.enough`: with today's numbers that is the
   frames' limit, since no time by hand reaches the owner's 2 within 4 s); when the shutter is tapped, with what
@@ -664,18 +672,19 @@ A folder `Shots/low-light-<yyyyMMdd-HHmmss>/`, as a burst's: each frame a DNG, `
 `series` `low-light`, and the merge beside them. `cameras` has the steadiest frame, the shot until it is merged.
 The notes let a shot be read off:
 
-- `low light: the hand turned 0.0213 rad/s over the 1.00 s before the shutter; a frame would move the picture,
-  sensels: 1 s 6.2, 1/2 s 3.4, 1/4 s 2.6, 1/8 s 1.3, 1/15 s 1.0 (focal length 12428 sensels, the stabiliser taken to
-  leave 0.40)`
-- `low light: frames of 1/4 s at ISO 1600, 16 at most, 16 steady ones enough; by hand: 1/4 s moves the picture 2.6
+- `white: red 1.52, green 1.00, blue 1.93 (4900 K), moved by 1 % at most over the 3.0 s before`
+- `low light: the hand turned 0.0131 rad/s over the 1.00 s before the finger; a frame would move the picture,
+  sensels: 1 s 3.8, 1/2 s 2.0, 1/4 s 1.3, 1/8 s 0.7, 1/15 s 0.4 (focal length 2762 sensels, 0.85 of the turn taken to
+  move the picture)`
+- `low light: frames of 1/4 s at ISO 200, 16 at most, 16 steady ones enough; by hand: 1/4 s moves the picture 1.3
   sensels (4.0 allowed, 1/4 s at most for this lens)`
-- `low light: each frame's shake, sensels: 2.1, 0.8, … (a frame's time taken as the start of its exposure)`
+- `low light: each frame's shake, sensels: 2.1, 0.8, … (a frame's time taken as the end of its exposure)`
 - `low light: stopped at 16 frames, the frames' limit; the first began 0.61 s after the shutter, 4.71 s in all`,
   and how many frames of another exposure were let go.
 
-Three things are guesses until the owner shoots, each in one place: whether a frame's time is the start or the
-middle of its exposure (`Shake.frameTimeIs`), what the stabiliser leaves (`Shake.stabiliserLeaves`), and the rate
-under which a phone is at rest (`LowLightPlan.restRate`); with them `LowLightPlan.handAllows`.
+Three things were guesses until the owner shot, each in one place, and are measured now ("On the phone"): which moment of
+its exposure a frame's time is (`Shake.frameTimeIs`), what the stabiliser leaves (`Shake.stabiliserLeaves`), and the rate
+under which a phone is at rest (`LowLightPlan.restRate`). `LowLightPlan.handAllows` and `restISO` are judged by eye.
 
 ### The screen
 
@@ -692,24 +701,34 @@ half a second apart, each a pixel or two off the first; the shutter button ends 
 would. `TONALITE_CRAWL_ONLY=LowLightCrawl dev/crawl` walks it (written 2026-12-30, not run yet: the simulator was
 taken); the walk has the same steps after the series'.
 
-### Not tried on the phone
+### On the phone (2026-12-30)
 
-In this order:
+Seventeen shots by the owner, sixteen of the main lens and one of the telephoto, their frames and motion files read on a Mac.
 
-1. **That it shoots at all**, by hand with the main lens: the notes' four lines, the frames' own exposure as asked,
-   how long from the press to the first frame (a long exposure's change to 1 s frames took about 2 s and three
-   frames), and that the camera comes back with its exposure, white and focus.
-2. **On a rest, the telephoto**: that the plan says at rest and asks for 1 s, that iOS's camera service does not
-   hang at the change, and the picture against the 4 s long exposure of the same place.
-3. **By hand, the telephoto**: the time chosen, each frame's shake beside what the merge's notes say of each frame's
-   place, and whether a steady hand is given 1/4 s (if it is nearly always 1/8 or 1/15 s, `handAllows` is too low or
-   the stabiliser leaves less than 0.4).
-4. **A jolt in the middle of a burst**: the frame the notes call most shaken should be the one that looks it; if
-   it is the one before, a frame's time is not its start.
-5. **A tap on the shutter after a second**, and the phone covered so that the camera has little to show: the words
-   on the screen, the photo kept.
-6. **A room that is only dim**: the time coming down at the lowest ISO, and the picture as bright as a single photo.
-7. **Memory and heat**: what is held with sixteen frames, and the same again with the phone hot, on its charger.
+- **It shoots**: every shot came whole. From the press to the last frame 2 to 5 s, the merge 6 to 10 s behind the camera, no
+  heat, and the camera service never hung.
+- **The noise is the long exposure's.** One view, on a rest, brought to one brightness, a plain part of it (of 255,
+  finest noise of the light, then of red against green): low light 0.33 and 0.09, the owner's own 4 s at ISO 50 0.35 and
+  0.22, a burst of eight 0.76 and 0.57, one frame of 1/2 s 1.06 and 0.79.
+- **A frame's time is the end of its exposure**, not its start. How far apart the frames' pictures lie follows the gyroscope
+  best with the middle of each exposure 0.12 s before its time at 1/4 s and 0.06 s before at 1/9 s. Read as the start, a
+  frame's shake was the next one's, and the last frame's was never known: the merge then went by the pictures alone, in
+  every shot.
+- **The stabiliser takes away a fifth at most** of the hand's turn, where three fifths had been assumed: each frame's loss of
+  detail against its own turn (correlation −0.9; none at all with the time as the start) says 0.65 to 1.1 is left, the
+  middle one of six shots 0.82. The app asks iOS for no stabilising of these frames. `-photo.steady standard` (or
+  `lowLatency`, `previewOptimized`, `auto`) at launch asks for it, to be tried: a shot's notes say what was in force.
+- **On a rest the finger was taken for a hand** (0.010 to 0.013 rad/s with it, 0.001 to 0.002 up to it).
+- **By hand 1/2 s was too long**: the main lens's picture moved 2.4 sensels in the middle frame and 3 to 7 in the worst; at
+  1/4 s 1.4 and 2.5. Sixteen frames of 1/15 s at ISO 4000 beside eight of 1/2 s at ISO 400, the same view: a plain part's
+  noise 0.59 against 0.44 to 0.59, and what moved in the scene far sharper.
+- **One shot was violet all over**: the camera's own white, 7 s after it opened, had blue 2.1 times and red 0.7 of what the
+  same view had 26 s later, and was held for every frame. Why is not known; the notes and the diary say the white from now on.
+- **Merged again on the Mac with all of that**, from the same frames: by hand at 1/4 s a quarter more of the finest detail at no
+  more noise; at 1/9 s 5 %; where much of the scene moved, as before.
+
+Still to try: these numbers on the phone, by hand and on a rest; 1 s frames (dark enough that 1/2 s wants over ISO 800); the
+stabiliser; the ultra wide and the front; sixteen frames with the phone hot, on its charger, and what they hold in memory.
 
 ## The screen
 

@@ -116,6 +116,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// What happened to the session between shots (an error, an interruption, a restart), for the next shot's notes.
     private var events: [String] = []
     private var observers: [NSObjectProtocol] = []
+    /// The camera's own white as it moved (`watchWhite`), and what the diary last said of it. Under `lock`.
+    private var white = WhiteTrace()
+    private var whiteSaid: WhiteTrace.Reading?
+    private var whiteWatch: NSKeyValueObservation?
     private let revival = DispatchQueue(label: "still.revival", qos: .userInitiated)
 
     /// Called, from any queue, when the cameras could not be brought back (with why, in plain words) and when they
@@ -312,6 +316,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         say("photo: the session starts")
         session.startRunning()
         say("photo: the session runs: \(session.isRunning)")
+        watchWhite(main)
         // For a series' `motion.csv`, with what came before the press; a panorama has a reader of its own.
         if options.series { motion.start() }
         lock.withLock { running = true }
@@ -386,7 +391,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             out.alwaysDiscardsLateVideoFrames = true
             out.setSampleBufferDelegate(self, queue: frames)
             if let conn = out.connection(with: .video) {
-                if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
+                if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = Self.steadying?.mode ?? .off }
                 if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
             }
             outputs[ObjectIdentifier(out)] = c
@@ -544,6 +549,24 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             guard (try? dev.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)) != nil else { return false }
         }
         return true
+    }
+
+    /// The stabilising a series' frames are asked with, for a trial: `-photo.steady standard` (or `lowLatency`,
+    /// `previewOptimized`, `auto`) given as the app is launched; else none, the frames as the sensor reads them. Whether iOS
+    /// then steadies the lens or cuts and bends the frames themselves is what the trial is to show: a low light shot's notes
+    /// say which was in force, and its motion file with its frames how much of the hand's turn was left.
+    static let steadying: (name: String, mode: AVCaptureVideoStabilizationMode)? = {
+        let modes: [(String, AVCaptureVideoStabilizationMode)] = [("standard", .standard), ("lowLatency", .lowLatency),
+                                                                  ("previewOptimized", .previewOptimized), ("auto", .auto)]
+        guard let asked = UserDefaults.standard.string(forKey: "photo.steady") else { return nil }
+        return modes.first { $0.0 == asked }.map { (name: $0.0, mode: $0.1) }
+    }()
+
+    private func steadyNote() -> [String] {
+        guard let asked = Self.steadying else { return [] }
+        let active = videoOutputs.compactMap { $0.connection(with: .video)?.activeVideoStabilizationMode.rawValue }.map(String.init).joined(separator: ", ")
+        let offered = devices[.main]?.activeFormat.isVideoStabilizationModeSupported(asked.mode) == true
+        return ["a trial: stabilising asked as \(asked.name) (mode \(asked.mode.rawValue)), \(offered ? "offered" : "not offered") for these frames; in force: mode \(active)"]
     }
 
     private func note(rate: Int) {
@@ -708,6 +731,50 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         while lock.withLock({ metering.now }), Date() < until { Thread.sleep(forTimeInterval: 0.02) }
     }
 
+    // MARK: The camera's own white
+
+    /// Watches the white the camera chooses: a shot that holds it says how it was, and the diary has it when it changes by a
+    /// tenth. On 2026-12-30 a low light shot 7 s after the camera opened was violet all over, its blue 2.1 times what the same
+    /// view had 26 s later: held for every frame as the camera had it at the press, and nothing said what that was.
+    private func watchWhite(_ dev: AVCaptureDevice) {
+        lock.withLock { (white, whiteSaid) = (WhiteTrace(), nil) }
+        readWhite(dev)
+        whiteWatch = dev.observe(\.deviceWhiteBalanceGains) { [weak self] dev, _ in self?.readWhite(dev) }
+    }
+
+    private func readWhite(_ dev: AVCaptureDevice) {
+        let g = dev.deviceWhiteBalanceGains
+        let r = WhiteTrace.Reading(t: CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())), red: Double(g.redGain), green: Double(g.greenGain), blue: Double(g.blueGain))
+        // Its gains are 0 until it has found a white.
+        guard r.red > 0, r.green > 0, r.blue > 0 else { return }
+        let news = lock.withLock { () -> Bool in
+            white.add(r)
+            if let said = whiteSaid, r.t - said.t < 1 || said.apart(r) < 0.1 { return false }
+            whiteSaid = r
+            return true
+        }
+        if news { say(String(format: "photo: the camera's white: red %.2f, green %.2f, blue %.2f", r.red, r.green, r.blue) + (Self.kelvin(dev, g).map { String(format: ", %.0f K", $0) } ?? "")) }
+    }
+
+    /// The colour temperature of a white. The conversion raises an exception for gains outside 1…the most: checked first.
+    private static func kelvin(_ dev: AVCaptureDevice, _ g: AVCaptureDevice.WhiteBalanceGains) -> Double? {
+        let most = dev.maxWhiteBalanceGain
+        guard [g.redGain, g.greenGain, g.blueGain].allSatisfy({ $0 >= 1 && $0 <= most }) else { return nil }
+        return Double(dev.temperatureAndTintValues(for: g).temperature)
+    }
+
+    /// Before a shot holds the white: what it is, for the shot's notes. `waiting`: one still moving is waited for, so many
+    /// seconds at most. One held already is as it was held.
+    private func heldWhite(_ dev: AVCaptureDevice, waiting: Double = 0) -> [String] {
+        func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
+        let began = clock()
+        if dev.whiteBalanceMode != .locked {
+            while clock() - began < waiting, dev.isAdjustingWhiteBalance || !lock.withLock({ white.settled(at: clock()) }) { Thread.sleep(forTimeInterval: 0.02) }
+        }
+        let now = clock(), trace = lock.withLock { white }
+        return trace.said(at: now, waited: now - began, kelvin: Self.kelvin(dev, dev.deviceWhiteBalanceGains)).map { [$0] } ?? []
+    }
+
     // MARK: Exposure compensation, and Camera Control
 
     /// Told, from the button's queue, that Camera Control moved the compensation or the lens (HardwareButton.swift).
@@ -794,6 +861,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         arming.async { [weak self] in self?.watchAuto() }
         for o in lock.withLock({ observers }) { NotificationCenter.default.removeObserver(o) }
         lock.withLock { observers = [] }
+        whiteWatch?.invalidate()
+        whiteWatch = nil
         let began = CACurrentMediaTime()
         session.stopRunning()
         for out in videoOutputs { out.setSampleBufferDelegate(nil, queue: nil) }
@@ -901,6 +970,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             motion.end()
             if !motionWasOn { motion.stop() }
         }
+        let whiteNote = heldWhite(dev)
         let before = (min: dev.activeVideoMinFrameDuration, max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
                       duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
         let run = StackRun(frames: frames, asked: (hand.seconds, Double(hand.iso)), from: CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) + hand.seconds,
@@ -968,7 +1038,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                       : gone ? "The camera stopped before the long exposure began. Try again in a moment."
                       : "The camera did not take the exposure asked for (\(result.early) frames of another). Try again.")
         }
-        var notes = notes + setup + live
+        var notes = notes + setup + live + whiteNote
         let each = hand.seconds >= 1 ? String(format: "%.1f s", hand.seconds) : String(format: "1/%.0f s", 1 / hand.seconds)
         notes.append(String(format: "long exposure: %d frames of %@ at ISO %.0f, %.2f s in all, asked %.2f s",
                             stack.count, each, hand.iso, stack.seconds, seconds))
@@ -1107,6 +1177,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         var shotNotes = notes + setup + live
 
+        shotNotes += heldWhite(dev)
         // The exposure, white and focus held, to be as they were after the last frame.
         let before = (exposure: dev.exposureMode, duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
         try dev.lockForConfiguration()
@@ -1279,8 +1350,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let film: Double = options.lens == .ultraWide ? 13 : options.lens == .telephoto ? 100 : options.lens == .front ? 20 : 24
         let wide = Double(max(CMVideoFormatDescriptionGetDimensions(format.formatDescription).width, CMVideoFormatDescriptionGetDimensions(format.formatDescription).height))
         var focal = 0.7 * film / 24 * wide
-        // The hand over the second before the press, the camera's own exposure, and what a hand set.
-        let hand = LowLightPlan.hand(motion.rates(since: started - LowLightPlan.listens - 0.6), before: started, focal: focal)
+        // The hand over the second before the finger, the camera's own exposure, and what a hand set.
+        let hand = LowLightPlan.hand(motion.rates(since: started - LowLightPlan.finger - LowLightPlan.listens - 0.4), before: started, focal: focal)
         let own = ownExposure ?? Self.own(dev)
         let byHand = lock.withLock { handExposed }
         let limits = Bracketing.Limits(iso: Double(format.minISO)...Double(format.maxISO), shortest: format.minExposureDuration.seconds, longest: longestFrame)
@@ -1291,6 +1362,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let iso = min(max(Float(choice.iso), format.minISO), format.maxISO)
         progress(0, 0, choice.frames)
 
+        // The white is held for every frame: one the camera is still looking for is waited for, a second at most.
+        shotNotes += heldWhite(dev, waiting: 1) + steadyNote()
         let before = (max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
                       duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
         let run = SeriesRun()
@@ -1320,7 +1393,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             dev.unlockForConfiguration()
         }
         // Only frames that show the exposure asked for, from the press on: none is given up for.
-        run.want(choice.frames, after: started, asked: (duration.seconds, Double(iso)), giveUp: .infinity)
+        run.want(choice.frames + (choice.atRest ? LowLightPlan.letsGo : 0), after: started, asked: (duration.seconds, Double(iso)), giveUp: .infinity)
         lock.withLock { seriesRun = run }
         defer {
             lock.withLock { seriesRun = nil }
@@ -1332,7 +1405,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let endMotion: @Sendable () -> String? = { [motion] in moved.first() ? Self.motionNote(motion.end()) : nil }
         defer { _ = endMotion() }
 
-        var frames: [Shot.Camera] = [], shakes: [Double?] = []
+        var frames: [Shot.Camera] = [], shakes: [Double?] = [], gone: [Double] = []
         func shake(_ f: Shot.Camera) -> Double? {
             let at = Shake.exposed(time: f.time, seconds: f.exposureSeconds ?? duration.seconds)
             return Shake.blur(motion.rates(since: at.from - 0.2), from: at.from, to: at.to, focal: f.intrinsics?.first ?? focal)
@@ -1341,11 +1414,18 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             var frame = got.frame
             frame.camera = named(frame.camera)
             if let f = frame.camera.intrinsics?.first, f > 0 { focal = f }
+            // More are asked for than are wanted, on a rest: for a first one the finger jolted.
+            guard frames.count < choice.frames else { return }
+            let moved = shake(frame.camera)
+            if let moved, LowLightPlan.lets(go: moved, choice: choice, taken: frames.count, gone: gone.count) {
+                gone.append(moved)
+                return
+            }
             frames.append(frame.camera)
-            shakes.append(shake(frame.camera))
-            progress(max(run.count, frames.count), frames.count - 1, choice.frames)
+            shakes.append(moved)
+            progress(min(max(run.count - gone.count, frames.count), choice.frames), frames.count - 1, choice.frames)
             try writer.add(frame)
-            progress(max(run.count, frames.count), frames.count, choice.frames)
+            progress(min(max(run.count - gone.count, frames.count), choice.frames), frames.count, choice.frames)
         }
         let again = 5 * max(duration.seconds, 1.0 / 30) + 0.5
         var askAgain = clock() + again, asks = 1
@@ -1382,7 +1462,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         for i in shakes.indices where shakes[i] == nil { shakes[i] = shake(frames[i]) }
         let began = Shake.exposed(time: first.time, seconds: duration.seconds).from, ended = Shake.exposed(time: last.time, seconds: duration.seconds).to
         shotNotes += LowLightPlan.notes(hand: hand, choice: choice, shakes: shakes, stop: why ?? .camera, first: began - started, all: ended - started,
-                                        passed: run.passedInAll)
+                                        passed: run.passedInAll, gone: gone)
         if why == .camera { shotNotes.append(ExposureByHand.stoppedNote(frames: frames.count, of: choice.frames)) }
         if asks > 1 { shotNotes.append("the exposure asked for \(asks) times") }
         if let motionSaid { shotNotes.append(motionSaid) }
