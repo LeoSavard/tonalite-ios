@@ -315,6 +315,22 @@ On the iPhone 17 Pro (2026-12-13): 1/250 at ISO 400 exactly as asked; 2 s as two
 frames written as a 4 s exposure. The first frame comes about 2 s after the shutter: the camera leaves out three
 while it changes to 1 s frames (the notes count them). No alignment yet: a tripod, or the phone set down.
 
+**What spoiled some of them** (2026-12-29, thirteen of the owner's, 2 to 8 s at ISO 400). A tap on the picture put the camera back
+on its own exposure, under the hand's numbers still on the screen. Of the five presses that followed a tap, two added a frame of a
+third or half a second at ISO 5000 as one of 1 s at ISO 400, and in three iOS's camera service hung and was started again ten
+seconds later (error −11819): one frame of 4, one of 8, and one photo lost. The other nine were as asked. Now
+(`Still/ExposureByHand.swift`):
+
+- A tap leaves an exposure set by hand alone. With the shutter or the ISO alone by hand, the camera meters the place tapped at its
+  own pace, and the hand's is set again, the other keeping that light. It focuses as before. This is so for every photo, not a long
+  exposure's alone.
+- A frame is added only if its own metadata shows the exposure asked for, and is from after the press. When none does, the exposure
+  is asked for again, twice at most.
+- When no frame comes for three frames' time and 2 s, the camera has stopped: what was added is kept and the screen says how many
+  of the frames it has; with none, it says to try again.
+
+Not tried on the phone yet.
+
 ## Brackets and bursts
 
 The owner (2026-12-17): "Multiple exposures could be nice", and, of what a phone's pictures lack: "On a phone, focus

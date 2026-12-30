@@ -678,6 +678,7 @@ final class PhotoModel {
                 let taken = LastShot(folder: folder, shot: shot)
                 last = taken
                 Takes.shared.say("long exposure: \(folder.lastPathComponent); " + shot.notes.joined(separator: "; "))
+                problem = ExposureByHand.words(ofNotes: shot.notes)
                 thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
             } catch {
                 problem = (error as NSError).localizedDescription

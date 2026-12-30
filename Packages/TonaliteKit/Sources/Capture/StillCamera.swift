@@ -98,6 +98,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var handExposed: (seconds: Double?, iso: Float?)?
     /// The longest frame time before a hand's exposure lengthened it.
     private var ownLongestFrame: CMTime?
+    /// A place tapped is being metered, the shutter or the ISO by hand (`meter`), and which tap's it is; under `lock`.
+    private var metering = (now: false, tap: 0)
     /// The newest frame a camera handed over: when its exposure began (the host clock) and how long it lasted.
     private var newestFrame: (time: Double, exposureSeconds: Double, iso: Double)?
 
@@ -664,11 +666,44 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             dev.focusPointOfInterest = point
             dev.focusMode = .continuousAutoFocus
         }
-        if exposing, dev.isExposurePointOfInterestSupported, dev.isExposureModeSupported(.continuousAutoExposure) {
+        // What a hand set stays (Still's ExposureByHand.swift).
+        let hand = lock.withLock { handExposed }
+        let tap = exposing ? ExposureByHand.tap(seconds: hand?.seconds, iso: hand?.iso.map(Double.init)) : .nothing
+        let exposes = tap != .nothing && dev.isExposurePointOfInterestSupported && dev.isExposureModeSupported(.continuousAutoExposure)
+        if exposes {
             dev.exposurePointOfInterest = point
-            dev.exposureMode = .continuousAutoExposure
+            if tap == .camera { dev.exposureMode = .continuousAutoExposure }
         }
         dev.unlockForConfiguration()
+        if exposes, tap == .meters { meter(dev) }
+    }
+
+    /// The camera's own exposure for the place it is told to look at, at its own pace and not a long shutter's; then the hand's
+    /// again, the one of the two not set by hand keeping that light. Waits for it: call it off the main thread.
+    private func meter(_ dev: AVCaptureDevice) {
+        let tap = lock.withLock { () -> Int in
+            metering = (true, metering.tap + 1)
+            return metering.tap
+        }
+        defer { lock.withLock { if metering.tap == tap { metering.now = false } } }
+        guard (try? dev.lockForConfiguration()) != nil else { return }
+        let longest = ownLongestFrame ?? dev.activeVideoMaxFrameDuration
+        dev.activeVideoMaxFrameDuration = longest
+        dev.exposureMode = .continuousAutoExposure
+        dev.unlockForConfiguration()
+        let until = Date().addingTimeInterval(3)
+        Thread.sleep(forTimeInterval: 0.3)
+        while dev.isAdjustingExposure || dev.exposureDuration.seconds > longest.seconds * 1.1, Date() < until { Thread.sleep(forTimeInterval: 0.03) }
+        // Another tap's now, or the camera's own again, or both set by hand meanwhile.
+        guard let hand = lock.withLock({ metering.tap == tap ? handExposed : nil }), (hand.seconds == nil) != (hand.iso == nil) else { return }
+        ownExposure = Self.own(dev)
+        expose(seconds: hand.seconds, iso: hand.iso)
+    }
+
+    /// A photo asked for while a tap's place is being metered: once that is done.
+    private func waitForMeter() {
+        let until = Date().addingTimeInterval(3.5)
+        while lock.withLock({ metering.now }), Date() < until { Thread.sleep(forTimeInterval: 0.02) }
     }
 
     // MARK: Exposure compensation, and Camera Control
@@ -845,6 +880,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
         let started = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        waitForMeter()
         // Each frame as long as it may be. A shutter alone: the ISO that gives the whole exposure the camera's own
         // light, its frames sharing it.
         let own = ownExposure ?? Self.own(dev)
@@ -856,19 +892,24 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let frames = max(1, Int((seconds / hand.seconds - 1e-6).rounded(.up)))
         let before = (min: dev.activeVideoMinFrameDuration, max: dev.activeVideoMaxFrameDuration, exposure: dev.exposureMode,
                       duration: dev.exposureDuration, iso: dev.iso, white: dev.whiteBalanceMode, focus: dev.focusMode)
-        let run = StackRun(frames: frames, frameSeconds: hand.seconds, progress: progress, stopped: stopped)
+        let run = StackRun(frames: frames, asked: (hand.seconds, Double(hand.iso)), from: CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) + hand.seconds,
+                           progress: progress, stopped: stopped)
         try dev.lockForConfiguration()
         let frameTime = CMTime(seconds: max(hand.seconds, 1.0 / 30), preferredTimescale: 1_000_000)
         dev.activeVideoMaxFrameDuration = max(frameTime, dev.activeVideoMaxFrameDuration)
         dev.activeVideoMinFrameDuration = frameTime
         if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
         if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
-        dev.setExposureModeCustom(duration: CMTime(seconds: hand.seconds, preferredTimescale: 1_000_000), iso: hand.iso) { sync in
-            run.start(after: CMTimeGetSeconds(sync))
+        let ask = {
+            dev.setExposureModeCustom(duration: CMTime(seconds: hand.seconds, preferredTimescale: 1_000_000), iso: hand.iso) { sync in
+                run.start(after: CMTimeGetSeconds(sync))
+            }
         }
+        ask()
         dev.unlockForConfiguration()
         lock.withLock { stacking = run }
-        // The camera says when the exposure is in place, but not when it already was: then from two frames on.
+        // A frame says of itself what it was exposed at (`ExposureByHand.counts`). For one that does not: the camera says when the
+        // exposure is in place, but not when it already was, and then from two frames on.
         let asked = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         DispatchQueue.global().asyncAfter(deadline: .now() + 2 * max(hand.seconds, 1.0 / 30) + 0.2) {
             run.start(after: asked + max(hand.seconds, 1.0 / 30), unlessStarted: true)
@@ -889,24 +930,42 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 dev.unlockForConfiguration()
             }
         }
-        // As long as the exposure, then some (the frames' own time, and a slow first one), or until stopped.
-        let deadline = Date().addingTimeInterval(seconds * 1.5 + Double(frames) * 0.05 + 3)
-        var ended = false, stoppedShort = false
+        // As long as the exposure, then some (the frames' own time, and slow first ones), or until stopped, or until the camera
+        // gives no frame at all any more.
+        var deadline = Date().addingTimeInterval(seconds * 1.5 + Double(frames) * 0.05 + 3)
+        let patience = ExposureByHand.patience(frameSeconds: hand.seconds), again = 5 * max(hand.seconds, 1.0 / 30) + 0.5
+        var askAgain = Date().addingTimeInterval(again), asks = 1
+        var ended = false, stoppedShort = false, gone = false
         while !ended, Date() < deadline {
             ended = run.done.wait(timeout: .now() + 0.1) == .success
-            if !ended, stopped() { stoppedShort = true; break }
+            if ended { break }
+            if stopped() { stoppedShort = true; break }
+            let seen = run.seen
+            if CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) - seen.last > patience { gone = true; break }
+            // Frames, and none of the exposure asked for: asked once or twice more.
+            if seen.count == 0, asks < 3, Date() > askAgain, (try? dev.lockForConfiguration()) != nil {
+                ask()
+                dev.unlockForConfiguration()
+                asks += 1
+                askAgain = Date().addingTimeInterval(again)
+                deadline = max(deadline, Date().addingTimeInterval(seconds * 1.5 + Double(frames) * 0.05 + 3))
+            }
         }
         let result = run.finish()
         guard let stack = result.stack, let like = result.like, stack.count > 0 else {
-            throw err((stoppedShort ? "the long exposure was stopped before its first frame" : "no frame came for the long exposure")
-                      + " (\(result.early) before its exposure was in place)")
+            throw err(stoppedShort ? "The long exposure was stopped before its first frame."
+                      : gone ? "The camera stopped before the long exposure began. Try again in a moment."
+                      : "The camera did not take the exposure asked for (\(result.early) frames of another). Try again.")
         }
         var notes = notes + setup + live
         let each = hand.seconds >= 1 ? String(format: "%.1f s", hand.seconds) : String(format: "1/%.0f s", 1 / hand.seconds)
         notes.append(String(format: "long exposure: %d frames of %@ at ISO %.0f, %.2f s in all, asked %.2f s",
                             stack.count, each, hand.iso, stack.seconds, seconds))
-        if stack.count < frames { notes.append("stopped short: \(stack.count) frames of \(frames)") }
+        if stack.count < frames {
+            notes.append(gone ? ExposureByHand.stoppedNote(frames: stack.count, of: frames) : "stopped short: \(stack.count) frames of \(frames)")
+        }
         if result.early > 0 { notes.append("\(result.early) frames before the exposure was in place, left out") }
+        if asks > 1 { notes.append("the exposure asked for \(asks) times") }
         if result.dropped > 0 { notes.append("\(result.dropped) frames came while one was being added, and were left out") }
         let last = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         notes.append(String(format: "%.2f s from the shutter to the last frame", last - started))
@@ -920,7 +979,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// A long exposure's frames as they come, on the camera's queue.
     private final class StackRun: @unchecked Sendable {
         let frames: Int
-        let frameSeconds: Double
+        let asked: (seconds: Double, iso: Double)
+        /// A frame's length after the shutter: whichever moment of its exposure a frame's time is, none was begun before the press.
+        let from: Double
         let progress: @Sendable (Double, Int, Int, Int, Data) -> Void
         let stopped: @Sendable () -> Bool
         let done = DispatchSemaphore(value: 0)
@@ -933,11 +994,17 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         private(set) var dropped = 0
         /// Frames before the exposure was in place, left out.
         private(set) var early = 0
+        /// When the last frame came, of any exposure, and how many were added; under `lock`.
+        private var came: Double
+        private var added = 0
 
-        init(frames: Int, frameSeconds: Double, progress: @escaping @Sendable (Double, Int, Int, Int, Data) -> Void,
+        init(frames: Int, asked: (seconds: Double, iso: Double), from: Double, progress: @escaping @Sendable (Double, Int, Int, Int, Data) -> Void,
              stopped: @escaping @Sendable () -> Bool) {
-            (self.frames, self.frameSeconds, self.progress, self.stopped) = (frames, frameSeconds, progress, stopped)
+            (self.frames, self.asked, self.from, self.progress, self.stopped) = (frames, asked, from, progress, stopped)
+            came = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         }
+
+        var seen: (last: Double, count: Int) { lock.withLock { (came, added) } }
 
         func start(after t: Double, unlessStarted: Bool = false) {
             lock.withLock { if !(unlessStarted && after != nil) { after = t } }
@@ -945,7 +1012,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
         func take(_ sb: CMSampleBuffer, camera: StillCamera) {
             let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
-            guard let after = lock.withLock({ finished ? nil : self.after }), t >= after else {
+            let (over, placed) = lock.withLock { () -> (Bool, Double?) in
+                came = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+                return (finished, after)
+            }
+            let exif = CMGetAttachment(sb, key: kCGImagePropertyExifDictionary, attachmentModeOut: nil) as? [String: Any]
+            let seconds = (exif?[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue
+            let iso = (exif?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue
+            guard !over, ExposureByHand.counts(seconds: seconds, iso: iso, at: t, asked: asked, from: from, placed: placed) else {
                 lock.withLock { early += 1 }
                 return
             }
@@ -962,8 +1036,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 stack = Stack(width: w, height: h)
             }
             guard stack?.width == w, stack?.height == h else { dropped += 1; return }
-            stack!.add(packed: UnsafeRawBufferPointer(start: base, count: bpr * h), bytesPerRow: bpr, exposure: frameSeconds)
+            stack!.add(packed: UnsafeRawBufferPointer(start: base, count: bpr * h), bytesPerRow: bpr, exposure: asked.seconds)
             let n = stack!.count
+            lock.withLock { added = n }
             let now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
             if n >= frames || now - shown > 0.25, let like {
                 shown = now
@@ -1010,6 +1085,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                        progress: @escaping @Sendable (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in }) throws -> Shot {
         guard triple == nil, let dev = devices[.main] else { throw err("a \(kind.rawValue) needs the main camera running by itself") }
         let live = try ensureLive()
+        waitForMeter()
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
         let started = clock()
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
@@ -1475,6 +1551,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     public func take(into folder: URL, date: Date = Date()) throws -> Shot {
         let withFlash = lit
         let live = try ensureLive(lit: withFlash)
+        waitForMeter()
         if triple != nil { return try takeSequence(into: folder, date: date, live: live) }
         if !lensesAfter.isEmpty { return try takeSwapping(into: folder, date: date, live: live) }
         let judged = lock.withLock { () -> [String] in
