@@ -100,8 +100,8 @@ public enum LowLight {
         let among = frames.indices.filter { used[$0] }.prefix(Bracket.burstReferenceAmong)
         progress("Reading the photos", 0)
         var (reference, sharpest) = (among.first ?? 0, -Double.infinity)
-        // The steadiest by the gyroscope where every frame has it, and the frames much more shaken than it left out;
-        // else the sharpest picture of the first few.
+        // By the gyroscope where every frame has it: the first about as steady as the steadiest, and the frames much more
+        // shaken than it left out; else the sharpest picture of the first few.
         var shaken = [Bool](repeating: false, count: frames.count)
         let of = frames.indices.filter { used[$0] }, shakes = of.compactMap { frames[$0].shake.flatMap { $0.isFinite ? $0 : nil } }
         // A frame that cannot be read, or is not a whole frame of the phone's, is left out and said: nothing a
@@ -141,20 +141,23 @@ public enum LowLight {
         for i in frames.indices where used[i] && unsound[i] { notes.append(frames[i].name + ": not a whole frame of the phone's, left out") }
         let count = frames.indices.filter { used[$0] && !shaken[$0] && !unsound[$0] }.count
         notes.append("Low light merge of \(count) photo\(count == 1 ? "" : "s") of one exposure, the reference \(frames[reference].name)"
-            + (steadiest ? String(format: " (the steadiest: %.1f px of shake while it was exposed)", frames[reference].shake ?? 0)
+            + (steadiest ? String(format: " (the first of the steadiest: %.1f px of shake while it was exposed)", frames[reference].shake ?? 0)
                 : among.count > 1 ? " (the sharpest of the first \(among.count))" : ""))
         var placed = [Bool](repeating: true, count: frames.count), gave = [Double](repeating: 0, count: frames.count), done = 1
         gave[reference] = 1
-        for i in frames.indices where i != reference {
+        // The shaken last, the steadiest of them first: merged after all while too few of the others show the same.
+        var merged = 1
+        let turns = frames.indices.filter { !shaken[$0] } + frames.indices.filter { shaken[$0] }.sorted { (frames[$0].shake ?? 0) < (frames[$1].shake ?? 0) }
+        for i in turns where i != reference {
             guard used[i] else {
                 if let a = first.light, let b = frames[i].light { notes.append(frames[i].name + String(format: ": left out, another exposure (%+.1f EV)", log2(b / a))) }
                 continue
             }
-            if shaken[i] {
+            if shaken[i], merged >= Shake.least {
                 notes.append(frames[i].name + String(format: ": %.1f px of shake while it was exposed, left out", frames[i].shake ?? 0))
                 continue
             }
-            progress("Merging", Double(done) / Double(count))
+            progress("Merging", min(1, Double(done) / Double(count)))
             if unsound[i] { continue }
             guard let d = sound(i) else {
                 notes.append(frames[i].name + ": not a whole frame of the phone's, left out")
@@ -171,6 +174,7 @@ public enum LowLight {
                 notes.append(frames[i].name + String(format: ": shows something else (%.0f times the reference's noise from it), left out", added.apart))
                 continue
             }
+            merged += 1
             (placed[i], gave[i]) = (added.place.found, 1 - added.lost)
             let moved = 2 * (added.place.dx * added.place.dx + added.place.dy * added.place.dy).squareRoot()
             notes.append(frames[i].name + (added.place.found ? String(format: ": %.1f px beside it", moved) : ": its place was not found, taken as it lies")

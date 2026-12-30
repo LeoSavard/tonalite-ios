@@ -21,20 +21,27 @@ public enum Shake {
     /// The file beside a burst that holds them.
     public static let fileName = "motion.csv"
 
-    /// The share of the hand's turn that still moves the picture, the lens's stabiliser at work: about 0.4 on the
-    /// telephoto, from the pictures' own moves between frames (2.9 sensels in 1/15 s) against the turn in as long of
-    /// the same hand at another time (7.6). Not measured on one burst: none has had both until now.
-    public static let stabiliserLeaves = 0.4
+    /// The share of the hand's turn that still moves the picture: most of it. Measured on six of the owner's shots by hand of
+    /// 2026-12-30, whose folders hold the turn beside the frames: each frame's loss of detail against how far the phone turned
+    /// while it was exposed says 0.65 to 1.1, the middle one 0.82 (1/9 to 1/2 s, the main lens and the telephoto), and from
+    /// frame to frame the picture moves by the whole turn. The camera is asked for no stabilising of the sensor's own frames
+    /// (`StillCamera.steadying`). Taken as 0.4 until then, from two hands at two times.
+    public static let stabiliserLeaves = 0.85
 
-    /// Which moment of its exposure a frame's time is. Taken as its start (the camera's own code takes it so); not
-    /// checked on the phone: a burst by a hand that jolts once will say. Changed here, it changes for the merge and
-    /// for the camera, and a shot's notes say which was taken.
-    public enum Moment: String, Sendable { case start, middle }
-    public static let frameTimeIs = Moment.start
+    /// Which moment of its exposure a frame's time is: its end. Measured on the owner's first two low light shots by
+    /// hand (2026-12-30): how far apart the frames' pictures lie follows the gyroscope best with each exposure's middle
+    /// 0.12 s before its time at 1/4 s (the telephoto) and 0.06 s before at 1/9 s (the main lens), half an exposure
+    /// both times. Taken as its start until then, each frame was given the shake of the one after it.
+    public enum Moment: String, Sendable { case start, middle, end }
+    public static let frameTimeIs = Moment.end
 
     /// When a frame of `seconds` whose time is `time` was exposed.
     public static func exposed(time: Double, seconds: Double, timeIs: Moment = frameTimeIs) -> (from: Double, to: Double) {
-        timeIs == .start ? (time, time + seconds) : (time - seconds / 2, time + seconds / 2)
+        switch timeIs {
+        case .start: (time, time + seconds)
+        case .middle: (time - seconds / 2, time + seconds / 2)
+        case .end: (time - seconds, time)
+        }
     }
 
     /// A frame is kept while the square of its blur is over the reference's by no more than this one's: at 1.5
@@ -96,13 +103,19 @@ public enum Shake {
     /// than its blur does (made-up bursts of eight at 1/4 s: four kept of eight lost 0.4 dB).
     public static let least = 8
 
-    /// Which of a burst's frames are merged, their blurs known: the steadiest is the reference; with it the frames
-    /// within `most` of it, and the steadiest `least` whatever their blur.
+    /// The reference is the first frame about as steady as the steadiest: the square of its blur over that one's by no more
+    /// than this one's. What moves in the scene is shown where the reference has it, and that is to be near the press: by the
+    /// steadiest alone, a shot of the owner's (2026-12-30) took its last frame, two seconds after, and four of its sixteen.
+    public static let soon = 1.0
+
+    /// Which of a burst's frames are merged, their blurs known: the reference (`soon`), with it the frames within `most`
+    /// of it, and the steadiest `least` whatever their blur.
     public static func kept(_ blur: [Double], least: Int = least) -> (reference: Int, kept: [Bool])? {
         // A blur that is no number is the worst there is.
         let blur = blur.map { $0.isFinite ? $0 : Double.infinity }
         let order = blur.indices.sorted { blur[$0] < blur[$1] }
-        guard let reference = order.first else { return nil }
+        guard let steadiest = order.first else { return nil }
+        let reference = blur.firstIndex { $0 * $0 <= blur[steadiest] * blur[steadiest] + soon * soon } ?? steadiest
         let limit = blur[reference] * blur[reference] + most * most
         var kept = blur.map { $0 * $0 <= limit }
         for i in order.prefix(least) { kept[i] = true }

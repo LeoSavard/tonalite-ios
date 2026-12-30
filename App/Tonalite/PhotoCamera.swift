@@ -117,7 +117,7 @@ final class PhotoModel {
     var exposingShare = 0.0
     var exposingFrames = 0
     var exposingSeconds = 0.0
-    var stackPicture: UIImage?
+    var stackPicture: CGImage?
     /// A bracket or a burst under way: its frames taken and written so far, of how many (0: none under way).
     var seriesTaken = 0
     var seriesWritten = 0
@@ -674,8 +674,7 @@ final class PhotoModel {
         (exposingShare, exposingFrames, exposingSeconds, stackPicture) = (0, 0, seconds, nil)
         let date = Date()
         let folder = Self.newFolder(date), look = PhotoLook.chosen
-        let turn = Self.turn(rotation?.videoRotationAngleForHorizonLevelCapture ?? 90)
-        let progress = Self.progress(self, turn: turn)
+        let progress = Self.progress(self)
         let stopped = Self.stopped(stopFlag)
         #if targetEnvironment(simulator)
         let work: @Sendable () throws -> Shot = { try Self.standInLongExposure(seconds: seconds, into: folder, date: date,
@@ -706,11 +705,9 @@ final class PhotoModel {
 
     /// The camera's progress into the model, from the camera's queue. Made here, not in a main-actor method: a closure
     /// made there would be the main actor's, and checked as such when the camera calls it.
-    nonisolated private static func progress(_ model: PhotoModel, turn: UIImage.Orientation)
-        -> @Sendable (Double, Int, Int, Int, Data) -> Void {
+    nonisolated private static func progress(_ model: PhotoModel) -> @Sendable (Double, Int, Int, Int, Data) -> Void {
         { [weak model] share, frames, w, h, rgb in
-            let image = picture(width: w, height: h, rgb: rgb).map { UIImage(cgImage: $0, scale: 1, orientation: turn) }
-            let shown = image
+            let shown = picture(width: w, height: h, rgb: rgb)
             Task { @MainActor in
                 guard let model, model.state == .exposing else { return }
                 (model.exposingShare, model.exposingFrames) = (share, frames)
@@ -721,13 +718,21 @@ final class PhotoModel {
 
     nonisolated private static func stopped(_ flag: StopFlag) -> @Sendable () -> Bool { { flag.value } }
 
-    /// How a picture as the sensor reads it turns upright, from the rotation the camera's coordinator gives.
-    nonisolated static func turn(_ degrees: CGFloat) -> UIImage.Orientation {
+    /// The long exposure so far, turned and mirrored as the live picture under it is (`turned`), and not to the horizon: with
+    /// iOS's rotation locked and the phone held sideways the two differ, and the sum lay across the picture (the owner's
+    /// recording, 2026-12-30).
+    func stackShown(mirrored: Bool) -> UIImage? {
+        stackPicture.map { UIImage(cgImage: $0, scale: 1, orientation: Self.turn(turned, mirrored: mirrored)) }
+    }
+
+    /// How a picture as the sensor reads it lies on the screen, turned clockwise by what the camera's coordinator gives, then
+    /// for the front camera left for right.
+    nonisolated static func turn(_ degrees: CGFloat, mirrored: Bool = false) -> UIImage.Orientation {
         switch ((Int(degrees.rounded()) % 360) + 360) % 360 {
-        case 90: .right
-        case 180: .down
-        case 270: .left
-        default: .up
+        case 90: mirrored ? .leftMirrored : .right
+        case 180: mirrored ? .downMirrored : .down
+        case 270: mirrored ? .rightMirrored : .left
+        default: mirrored ? .upMirrored : .up
         }
     }
 
@@ -1296,8 +1301,8 @@ struct PhotoModeView: View {
         VStack(spacing: 8) {
             trouble.multilineTextAlignment(.center)
             ZStack {
-                // Sideways they are by the shutter, where the thumb is.
-                if !sideways, series != nil || !threeCameras { photoLenses }
+                // Sideways they are by the shutter, where the thumb is. Gone while a shot is taken: how far it is stands there.
+                if !sideways, series != nil || !threeCameras { photoLenses.opacity(tellsHowFar ? 0 : 1).accessibilityHidden(tellsHowFar) }
                 HStack {
                     if let last = model.last, last.mergeable, !MergeQueue.shared.has(last.folder), model.panorama.isEmpty {
                         Button { mergeBehind(last) } label: {
@@ -1317,6 +1322,9 @@ struct PhotoModeView: View {
         }
         .padding(10)
     }
+
+    /// Whether the picture's foot says how far a shot is: a long exposure's seconds, a series' frames.
+    private var tellsHowFar: Bool { model.state == .exposing || (model.state == .taking && model.seriesOf > 0) }
 
     /// The last shot merged behind the camera; a panorama on its own screen, as from its own.
     private func mergeBehind(_ last: PhotoModel.LastShot) {
@@ -1855,13 +1863,13 @@ struct PhotoModeView: View {
                     ProgressView().tint(Color.fg)
                 }
             case .exposing:
-                if let sum = model.stackPicture {
+                if let sum = model.stackShown(mirrored: lens == .front) {
                     Image(uiImage: sum).resizable().scaledToFit().accessibilityLabel("The long exposure so far")
                 }
                 VStack {
                     Spacer()
-                    Text(String(format: "%.1f s of %@ · %d frames", model.exposingShare * model.exposingSeconds,
-                                HandExposure.label(seconds: model.exposingSeconds), model.exposingFrames))
+                    Text(String(format: "%.1f s of %@ · %d frame%@", model.exposingShare * model.exposingSeconds,
+                                HandExposure.label(seconds: model.exposingSeconds), model.exposingFrames, model.exposingFrames == 1 ? "" : "s"))
                         .font(.footnote.monospacedDigit()).padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
                         .identified("photo.exposing")

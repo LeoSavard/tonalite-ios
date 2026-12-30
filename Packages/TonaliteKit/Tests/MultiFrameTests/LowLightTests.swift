@@ -272,7 +272,8 @@ private func off(_ rgb: [[Float]], _ truth: [[Float]], _ part: (x: Int, y: Int, 
     #expect(abs((blur ?? 0) - line / 12.0.squareRoot()) < 0.01 * line)
     #expect(Shake.blur(samples, from: 99.9, to: 100.1, focal: 12000) == nil && Shake.blur(samples, from: 101.9, to: 102.1, focal: 12000) == nil)
     #expect(Shake.samples("a,b\n1,2\n").isEmpty)
-    // The steadiest is the reference; one whose blur squared is over its own by more than 1.5 squared is out.
+    // The first about as steady as the steadiest is the reference; one whose blur squared is over its own by more than 1.5 squared is out.
+    #expect(Shake.kept([2.0, 0.9, 0.3, 1.4])?.reference == 1 && Shake.kept([2.0, 1.2, 0.3, 1.4])?.reference == 2)
     // and however shaken, the steadiest few are kept.
     let kept = Shake.kept([2.0, 0.3, 1.4, 1.6, 4.0], least: 0)
     #expect(kept?.reference == 1 && kept?.kept == [false, true, true, false, false])
@@ -281,21 +282,29 @@ private func off(_ rgb: [[Float]], _ truth: [[Float]], _ part: (x: Int, y: Int, 
     #expect(!Shake.enough([2.0, 0.3, 1.4], wanted: 3, limit: 8) && Shake.enough([2.0, 0.3, 1.4, 0.2], wanted: 3, limit: 8) && Shake.enough([9, 0.3], wanted: 3, limit: 2))
 }
 
-/// With every frame's shake known the steadiest is the reference, wherever it lies in the burst, and a frame much
-/// more shaken is left out; without, the sharpest picture of the first few, as before.
-@Test func theSteadiestFrameIsTheReference() throws {
+/// With every frame's shake known the first about as steady as the steadiest is the reference, near the press, and a frame
+/// much more shaken is left out; without, the sharpest picture of the first few, as before.
+@Test func theFirstOfTheSteadiestIsTheReference() throws {
     let b = burst(6)
     var frames = b.frames(Array(0..<6))
     for (k, shake) in [2.5, 0.9, 0.6, 1.1, 0.2, 4.0].enumerated() { frames[k].shake = shake }
     let merged = try LowLight.merge(frames)
-    #expect(merged.reference == 4 && merged.gave.allSatisfy { $0 > 0.9 })
+    #expect(merged.reference == 1 && merged.gave.allSatisfy { $0 > 0.9 })
     // A burst of ten: the two most shaken are over the limit and beyond the eight steadiest.
-    frames = b.frames([0, 1, 2, 3, 4, 5, 0, 1, 2, 3])
+    // (The reference in it once: a copy of it, which no camera gives, would outweigh the rest.)
+    frames = b.frames([0, 1, 2, 3, 4, 5, 0, 4, 2, 3])
     for (k, shake) in [2.5, 0.9, 0.6, 1.1, 0.2, 4.0, 0.3, 0.4, 0.5, 0.7].enumerated() { frames[k].shake = shake }
     let ten = try LowLight.merge(frames)
     print(ten.notes.joined(separator: "\n"))
-    #expect(ten.reference == 4 && ten.gave[0] == 0 && ten.gave[5] == 0 && ten.gave[1] > 0.9 && ten.gave[9] > 0.9)
-    #expect(off(ten.rgb, b.truths[4]) < 0.8 * off(try LowLight.merge(b.frames([4])).rgb, b.truths[4]))
+    #expect(ten.reference == 1 && ten.gave[0] == 0 && ten.gave[5] == 0 && ten.gave[4] > 0.9 && ten.gave[9] > 0.9)
+    let one = off(try LowLight.merge(b.frames([1])).rgb, b.truths[1]), all = off(ten.rgb, b.truths[1])
+    #expect(all < 0.8 * one, "\(all) beside one frame's \(one)")
+    // Six that show something else: the shaken one is merged after all, since only three others show the same.
+    let c = burst(6, other: 3)
+    frames = c.frames([0, 1, 2, 3, 3, 3, 3, 3, 3, 4])
+    for (k, shake) in [5.0, 0.2, 0.3, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.5].enumerated() { frames[k].shake = shake }
+    let few = try LowLight.merge(frames)
+    #expect(few.reference == 1 && few.gave[0] > 0.9 && few.gave[2] > 0.9 && few.gave[9] > 0.9 && few.gave[3..<9].allSatisfy { $0 == 0 }, "\(few.gave)")
     // One frame's shake not known: by the pictures, as before.
     frames = b.frames(Array(0..<6))
     for (k, shake) in [2.5, 0.9, 0.6, 1.1, 0.2, 4.0].enumerated() where k != 2 { frames[k].shake = shake }

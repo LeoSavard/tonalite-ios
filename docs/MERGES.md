@@ -360,8 +360,8 @@ reduction made for white noise leaves blotches. Burst and HDR keep the merge abo
 
 **The merge** (`MosaicMerge`, on the mosaic, one frame in memory at a time):
 
-1. **The reference** is the steadiest frame where the burst has the hand's motion beside it ("The hand's shake"
-   below); else the sharpest of the first three frames: the power of its grey between two blurs (sigma 2 and 6),
+1. **The reference** is the first frame about as steady as the steadiest where the burst has the hand's motion beside it ("The
+   hand's shake" below); else the sharpest of the first three frames: the power of its grey between two blurs (sigma 2 and 6),
    where the picture still shows and noise adds the same to every frame.
 2. **A frame's place** is found by phase correlation (Kuglin and Hines 1975; `PhaseShift`), which adds up every
    sensel's say and needs no corner: the whole frame's shift first, on the middle of the grey at half its size; then
@@ -559,12 +559,14 @@ picture darker than its surround by an eighth (a blur of 1.5 against one of 6), 
 **The hand's shake** (`Shake`, 2026-12-30). Where a burst's folder holds `motion.csv`, each frame's shake is the
 spread of its picture's path while it was exposed (root mean square, sensels): the phone's rotation rate about its x
 and y summed over the frame, times the lens's focal length in sensels (the frame's `intrinsics`), times what the
-stabiliser leaves. That share is taken as 0.4: the owner's bursts moved 2.9 sensels between frames of 1/15 s, the
-same hand's turn in another take is 7.6, and the covered frames' carried noise 2 to 10. No burst has had both yet.
-The steadiest frame is the reference. A frame's time is taken as the start of its exposure (`Shake.frameTimeIs`, the
-one place; `Shake` is in Still, since the camera's mode reads the hand with it). A frame is merged while its shake
-squared is over the reference's by no more than 1.5² (it then shows a pattern eight sensels wide at half the
-reference's strength at least), and the eight steadiest are merged whatever theirs. Without every frame's shake the
+stabiliser leaves. That share is 0.85, measured on the owner's shots of 2026-12-30 (docs/PHOTO-MODE.md, "On the phone"); it
+had been taken as 0.4, and what is said below of bursts made with the owner's hand is with that.
+The reference is the first frame whose shake squared is over the steadiest's by no more than 1 (`Shake.soon`): what moves in
+the scene is shown as the reference has it, and that is to be near the press. A frame's time is the end of its exposure
+(`Shake.frameTimeIs`, the one place; `Shake` is in Still, since the camera's mode reads the hand with it). A frame is merged
+while its shake squared is over the reference's by no more than 1.5² (it then shows a pattern eight sensels wide at half the
+reference's strength at least), and the eight steadiest are merged whatever theirs; where some of those show something else,
+the shaken ones are merged after all, the steadiest first, until eight are in. Without every frame's shake the
 merge chooses by the pictures, as before. A thing that moves in the scene is not the gyroscope's to see: step 3's
 rule holds it, unchanged.
 
@@ -585,8 +587,8 @@ What it earns, on bursts of 16 made with the owner's hand, by the telephoto:
 
 `motion.csv` is Capture's motion file (Core Motion's device motion): notes begin with #, then a line that names the
 columns, `t`, `rot_x` and `rot_y` among them (radians a second about the phone's x and y), then the samples. `t` is
-in seconds on the clock of the frames' `time` in shot.json, and a frame is taken as exposed from its `time` for its
-`exposureSeconds`. A frame the samples do not cover, or with samples more than 0.05 s apart in it, has no shake.
+in seconds on the clock of the frames' `time` in shot.json, and a frame is taken as exposed for its `exposureSeconds` up to
+its `time`. A frame the samples do not cover, or with samples more than 0.05 s apart in it, has no shake.
 
 **Measured** (a Mac of 16 threads, Release, eight frames of 4224 × 3024; before 2026-12-30's changes, which add a
 pass over the mosaic):
