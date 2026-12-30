@@ -39,7 +39,7 @@ enum MergeKind: String, CaseIterable, Identifiable {
         case .focusStack:
             "Choose photos of one view, focused at different distances."
         case .print:
-            "Choose overlapping close-ups of one photo on paper."
+            "Choose overlapping close-ups of one photo on paper, or take them here."
         }
     }
 
@@ -224,6 +224,8 @@ struct MergePhotosView: View {
     @State private var optionsOpen = false
     /// Merged without some of its photos: said before it opens.
     @State private var partial: (url: URL, leftOut: [String])?
+    /// The print's own camera, over this sheet.
+    @State private var takingPrint = false
 
     var body: some View {
         NavigationStack {
@@ -243,6 +245,12 @@ struct MergePhotosView: View {
                             .identified("merge.files")
                     }
                     .disabled(model.merging != nil)
+                    if model.kind == .print {
+                        // With the app's own camera, guided over the print (PrintCamera.swift).
+                        WideButton("Take the photos", systemImage: "camera", quiet: !model.sources.isEmpty) { takingPrint = true }
+                            .identified("merge.print.take")
+                            .disabled(model.merging != nil)
+                    }
                 }
                 .listRowBackground(Color.clear)
                 if !model.sources.isEmpty || model.fetching > 0 {
@@ -314,6 +322,16 @@ struct MergePhotosView: View {
                               note: "The screen stays on until this ends; keep Tonalité open.") {
                     WorkingButton("Back") { working = false }
                         .identified("working.back")
+                }
+            }
+            .fullScreenCover(isPresented: $takingPrint) {
+                PrintCameraView(glare: model.removeGlare) { url in
+                    takingPrint = false
+                    // The cover gone first, then the sheet, then the editor.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        dismiss()
+                        open(url)
+                    }
                 }
             }
             .alert(partial?.leftOut.count == 1 ? "1 photo left out" : "\(partial?.leftOut.count ?? 0) photos left out",

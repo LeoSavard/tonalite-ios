@@ -107,6 +107,8 @@ enum PrintSolve {
         /// What is left between where a detail is and where the others say, in `unit`s: the median.
         var left: Double
         var pairs: Int
+        /// The lens's distortion, where it was looked for.
+        var lens = Distortion.none
     }
 
     // MARK: Two photos
@@ -220,9 +222,10 @@ enum PrintSolve {
 
     /// The cameras and the print's heights from `pairs` of `count` photos, each of whose photos reaches to `reach`
     /// (x / z, y / z at its corners) from its middle. `unit`: a pixel of the photos the details were found on, as
-    /// x / z. `curl`: whether the print's heights are looked for.
+    /// x / z. `curl`: whether the print's heights are looked for. `lens`: whether the lens's distortion is, one for
+    /// all the photos (Lens.swift), from `start`: the matches are then the pinhole's for `start`, and the maps too.
     static func solve(_ pairs: [Pair], count: Int, reach: [(Double, Double)], unit: Double, curl: Bool = true,
-                      progress: (Double) -> Void = { _ in }) -> Solved {
+                      lens fit: Bool = false, from start: Distortion = .none, progress: (Double) -> Void = { _ in }) -> Solved {
         // From the photo that shares the most, outwards along the pairs, each by the plane's map to one placed.
         var shared = [Int](repeating: 0, count: count)
         for p in pairs { shared[p.a] += p.matches.count; shared[p.b] += p.matches.count }
@@ -268,8 +271,23 @@ enum PrintSolve {
         let used = agreed.map { p -> Pair in
             // At most 300 a pair, spread through them: more say the same again.
             let step = max(1, p.matches.count / 300)
-            return Pair(a: p.a, b: p.b, matches: stride(from: 0, to: p.matches.count, by: step).map { p.matches[$0] }, map: p.map)
+            var kept = stride(from: 0, to: p.matches.count, by: step).map { p.matches[$0] }
+            // As the lens drew them: what is left is measured there, in the photos' own pixels.
+            if !start.isNone {
+                kept = kept.compactMap { m in
+                    guard let a = start.distort(m.a.0, m.a.1), let b = start.distort(m.b.0, m.b.1) else { return nil }
+                    return (a, b)
+                }
+            }
+            return Pair(a: p.a, b: p.b, matches: kept, map: p.map)
         }
+        // The pinhole's matches for a lens.
+        func straight(_ l: Distortion) -> [[Match]] {
+            guard !l.isNone else { return used.map(\.matches) }
+            return used.map { $0.matches.map { (l.undistort($0.a.0, $0.a.1), l.undistort($0.b.0, $0.b.1)) } }
+        }
+        var lens = start
+        var pinhole = straight(lens)
         // The unknowns: the root's lean (2), each other photo's six, then the heights.
         var slot = [Int](repeating: -1, count: count)
         var n = 2
@@ -277,11 +295,19 @@ enum PrintSolve {
         let first = n
         let nodes = surface.heights.count
         if curl { n += nodes }
-        // A detail seen from `a` at `m.a`, where `b` would see it, against where it did: both ways, four numbers.
-        func gap(_ m: Match, _ pa: Pose, _ pb: Pose, _ s: Surface) -> (Double, Double, Double, Double) {
+        // Then the lens's two.
+        let glass = n
+        if fit { n += 2 }
+        // A detail seen from `a` at `m.a` (`u.a` for the pinhole), where `b` would see it, against where it did: both
+        // ways, four numbers.
+        func gap(_ m: Match, _ u: Match, _ pa: Pose, _ pb: Pose, _ s: Surface, _ l: Distortion) -> (Double, Double, Double, Double) {
             var out = (0.0, 0.0, 0.0, 0.0)
-            if let x = s.met(pa, m.a.0, m.a.1), let q = pb.sees(x.0, x.1, x.2) { (out.0, out.1) = ((q.0 - m.b.0) / unit, (q.1 - m.b.1) / unit) }
-            if let x = s.met(pb, m.b.0, m.b.1), let q = pa.sees(x.0, x.1, x.2) { (out.2, out.3) = ((q.0 - m.a.0) / unit, (q.1 - m.a.1) / unit) }
+            if let x = s.met(pa, u.a.0, u.a.1), let q = pb.sees(x.0, x.1, x.2), let d = l.distort(q.0, q.1) {
+                (out.0, out.1) = ((d.0 - m.b.0) / unit, (d.1 - m.b.1) / unit)
+            }
+            if let x = s.met(pb, u.b.0, u.b.1), let q = pa.sees(x.0, x.1, x.2), let d = l.distort(q.0, q.1) {
+                (out.2, out.3) = ((d.0 - m.a.0) / unit, (d.1 - m.a.1) / unit)
+            }
             return out
         }
         func changed(_ p: Pose, _ k: Int, _ e: Double, root: Bool) -> Pose {
@@ -300,12 +326,12 @@ enum PrintSolve {
         let smooth = 0.5 / unit, none = 0.02 * smooth
         var damping = 1e-3
         var left = 0.0
-        func cost(_ poses: [Pose?], _ s: Surface) -> (Double, Double) {
+        func cost(_ poses: [Pose?], _ s: Surface, _ l: Distortion, _ pinhole: [[Match]]) -> (Double, Double) {
             var sum = 0.0
             var all: [Double] = []
-            for p in used {
-                for m in p.matches {
-                    let g = gap(m, poses[p.a]!, poses[p.b]!, s)
+            for (k, p) in used.enumerated() {
+                for (j, m) in p.matches.enumerated() {
+                    let g = gap(m, pinhole[k][j], poses[p.a]!, poses[p.b]!, s, l)
                     for v in [g.0, g.1, g.2, g.3] { sum += 2 * ((1 + v * v / 4).squareRoot() - 1) * 4; all.append(abs(v)) }
                 }
             }
@@ -313,15 +339,20 @@ enum PrintSolve {
             all.sort()
             return (sum, all.isEmpty ? 0 : all[all.count / 2])
         }
-        var now = cost(poses, surface)
+        var now = cost(poses, surface, lens, pinhole)
         left = now.1
         for round in 0..<30 {
             progress(Double(round) / 30)
             var jtj = [Double](repeating: 0, count: n * n), jtr = [Double](repeating: 0, count: n)
-            for p in used {
+            // The lens a little other, each of its two numbers in turn.
+            let nudge = 1e-6
+            let others = fit ? [Distortion(k1: lens.k1 + nudge, k2: lens.k2), Distortion(k1: lens.k1, k2: lens.k2 + nudge)] : []
+            let otherPinholes = others.map(straight)
+            for (pk, p) in used.enumerated() {
                 let (pa, pb) = (poses[p.a]!, poses[p.b]!)
-                for m in p.matches {
-                    let g = gap(m, pa, pb, surface)
+                for (mk, m) in p.matches.enumerated() {
+                    let u = pinhole[pk][mk]
+                    let g = gap(m, u, pa, pb, surface, lens)
                     let base = [g.0, g.1, g.2, g.3]
                     // What moves it: the two cameras, and the heights about the two places it meets the print.
                     var columns: [(Int, [Double])] = []
@@ -330,7 +361,7 @@ enum PrintSolve {
                         for k in 0..<(isRoot ? 2 : 6) {
                             let e = 1e-6
                             let q = changed(isA ? pa : pb, k, e, root: isRoot)
-                            let d = gap(m, isA ? q : pa, isA ? pb : q, surface)
+                            let d = gap(m, u, isA ? q : pa, isA ? pb : q, surface, lens)
                             columns.append(((isRoot ? 0 : slot[photo]) + k, [(d.0 - g.0) / e, (d.1 - g.1) / e, (d.2 - g.2) / e, (d.3 - g.3) / e]))
                         }
                     }
@@ -345,9 +376,13 @@ enum PrintSolve {
                             let e = 1e-6
                             var s = surface
                             s.heights[node] += e
-                            let d = gap(m, pa, pb, s)
+                            let d = gap(m, u, pa, pb, s, lens)
                             columns.append((first + node, [(d.0 - g.0) / e, (d.1 - g.1) / e, (d.2 - g.2) / e, (d.3 - g.3) / e]))
                         }
+                    }
+                    for (k, other) in others.enumerated() {
+                        let d = gap(m, otherPinholes[k][pk][mk], pa, pb, surface, other)
+                        columns.append((glass + k, [(d.0 - g.0) / nudge, (d.1 - g.1) / nudge, (d.2 - g.2) / nudge, (d.3 - g.3) / nudge]))
                     }
                     for r in 0..<4 {
                         // Far off counts less (the square root of 1 + (v / 2)², Charbonnier's).
@@ -385,10 +420,13 @@ enum PrintSolve {
                 }
                 var s = surface
                 if curl { for i in 0..<nodes { s.heights[i] += step[first + i] } }
-                let then = cost(tried, s)
+                let l = fit ? Distortion(k1: lens.k1 + step[glass], k2: lens.k2 + step[glass + 1]) : lens
+                let straightened = fit ? straight(l) : pinhole
+                let then = cost(tried, s, l, straightened)
                 if then.0 < now.0 {
                     let gain = (now.0 - then.0) / max(now.0, 1e-12)
                     (poses, surface, now, damping, better) = (tried, s, then, max(damping / 3, 1e-9), true)
+                    (lens, pinhole) = (l, straightened)
                     left = then.1
                     if gain < 1e-5 { better = false }
                     break
@@ -398,7 +436,9 @@ enum PrintSolve {
             if !better { break }
         }
         progress(1)
-        return Solved(poses: poses, surface: surface, left: left, pairs: agreed.count)
+        var out = Solved(poses: poses, surface: surface, left: left, pairs: agreed.count)
+        out.lens = lens
+        return out
     }
 
     /// What holds the heights smooth: each one's second differences across and down, and itself.

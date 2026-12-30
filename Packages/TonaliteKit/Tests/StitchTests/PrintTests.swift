@@ -91,6 +91,44 @@ private let stands: [PrintSolve.Pose] = [
     #expect(flat.left > 3 * found.left)
 }
 
+@Test func theLensIsFoundWithTheCameras() throws {
+    // The same details as a lens that bends drew them: a sensor's frames, not straightened.
+    let surface = curled(), glass = Distortion(k1: -0.12, k2: 0.02)
+    var seed: UInt64 = 11
+    func random() -> Double {
+        seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Double(seed >> 11) / Double(1 << 53)
+    }
+    // A wide lens: the photos reach three times as far from their middles.
+    let reach = (0.9, 0.675)
+    let wide = stands.map { p in PrintSolve.Pose(r: p.r, t: (p.t.0 * 2.5, p.t.1 * 2.5, p.t.2)) }
+    let points = (0..<2500).map { _ in (random() * 4 - 2, random() * 3 - 1.5) }
+    var pairs: [PrintSolve.Pair] = []
+    for a in 0..<wide.count {
+        for b in (a + 1)..<wide.count {
+            var matches: [PrintSolve.Match] = []
+            for p in points {
+                let h = surface.height(p.0, p.1)
+                guard let u = wide[a].sees(p.0, p.1, h), let v = wide[b].sees(p.0, p.1, h),
+                      let du = glass.distort(u.0, u.1), let dv = glass.distort(v.0, v.1),
+                      abs(du.0) < reach.0, abs(du.1) < reach.1, abs(dv.0) < reach.0, abs(dv.1) < reach.1 else { continue }
+                matches.append((du, dv))
+            }
+            guard let agreed = PrintSolve.agreeing(matches, near: 20.0 / 600) else { continue }
+            pairs.append(PrintSolve.Pair(a: a, b: b, matches: agreed.kept, map: agreed.map))
+        }
+    }
+    #expect(pairs.count >= 7)
+    let reaches = [(Double, Double)](repeating: reach, count: wide.count)
+    let pinhole = PrintSolve.solve(pairs, count: wide.count, reach: reaches, unit: 1.0 / 600)
+    let found = PrintSolve.solve(pairs, count: wide.count, reach: reaches, unit: 1.0 / 600, lens: true)
+    print(String(format: "left: %.3f px taken for a pinhole, %.3f px with its lens found, %.4f and %.4f for %.4f and %.4f",
+                 pinhole.left, found.left, found.lens.k1, found.lens.k2, glass.k1, glass.k2))
+    #expect(found.left < 0.1)
+    #expect(pinhole.left > 3 * found.left)
+    #expect(abs(found.lens.k1 - glass.k1) < 0.02)
+}
+
 /// How far a merge's picture is from its first photo, which is clean in every merge here, where that photo saw the
 /// print: the mean of what is between their greens, the picture's brought to the photo's by one gain.
 private func off(_ frames: [Frame], _ options: PrintMerge.Options = .init()) throws -> (apart: Double, width: Int, height: Int, notes: [String]) {
@@ -181,6 +219,11 @@ private func off(_ frames: [Frame], _ options: PrintMerge.Options = .init()) thr
     print(String(format: "found at %.3f, %.3f (%.3f, %.3f), %.2f times closer, %d details agree", first.middle.x, first.middle.y, e.x, e.y, first.closer, first.agree))
     #expect(abs(first.middle.x - e.x) < 0.01 && abs(first.middle.y - e.y) < 0.01)
     #expect(abs(first.closer - 2.2) < 0.15)
+    // Its own middle is the middle of it, and the first photo's is to the right of that and below (0.3 and 0.2 of the
+    // print from it, of the 0.8 and 0.6 the close-up sees).
+    let own = try #require(first.inPicture(first.middle)), centre = try #require(first.inPicture(.init(x: 0.5, y: 0.5)))
+    #expect(abs(own.x - 0.5) < 0.01 && abs(own.y - 0.5) < 0.01)
+    #expect(abs(centre.x - 0.875) < 0.02 && abs(centre.y - 0.833) < 0.02)
     guide.plan(for: first)
     // A close-up sees 1 / 2.2 of the first photo each way: three across and three down share 0.4 between two.
     #expect(guide.columns == 3 && guide.rows == 3)
@@ -194,4 +237,35 @@ private func off(_ frames: [Frame], _ options: PrintMerge.Options = .init()) thr
     // Two taken with one between them not: a hole.
     guide.took(at: guide.spots[2].at)
     #expect(guide.holes == [1])
+}
+
+@Test func aPrintTakenWithTheStandInCameraIsGuidedAndMerged() throws {
+    // What the app's screen does with no camera: the whole print, then a close-up at each of the guide's points.
+    let fields = PrintCapture.standInFields
+    var guide = PrintGuide(overview: PrintCapture.picture(PrintCapture.standIn(at: nil), fieldOfView: fields.whole, edge: 1600))
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("print-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var package = PrintCapture.Package(taken: "2026-12-30T12:00:00Z", lens: "ultraWide")
+    var aim = PrintGuide.Place(x: 0.3, y: 0.3)
+    var count = 0
+    while count < 20 {
+        let frame = PrintCapture.standIn(at: aim, time: Double(count))
+        let found = try #require(guide.find(PrintCapture.picture(frame, fieldOfView: fields.near)))
+        #expect(abs(found.middle.x - aim.x) < 0.03 && abs(found.middle.y - aim.y) < 0.03)
+        if count == 0 { guide.plan(for: found) }
+        guide.took(at: found.middle)
+        count += 1
+        package.frames.append(try PanoramaCapture.write([frame], index: count, lens: "ultraWide", orientation: 1, looking: .identity, track: nil,
+                                                        fieldOfView: fields.near, folder: folder, date: Date(timeIntervalSince1970: 0)))
+        guard let next = guide.next else { break }
+        aim = guide.spots[next].at
+    }
+    print("the stand-in print: \(guide.columns) × \(guide.rows) points, \(count) close-ups")
+    #expect(guide.next == nil && count <= guide.spots.count + 1)
+    try package.write(folder)
+    let out = try PrintCapture.merge(folder, to: folder.appendingPathComponent("merged.dng"))
+    print(out.notes.joined(separator: "; "))
+    #expect(out.leftOut.isEmpty)
+    #expect(out.result.width > 900 && out.result.height > 650)
 }

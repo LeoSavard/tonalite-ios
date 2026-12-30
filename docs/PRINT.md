@@ -15,7 +15,7 @@ overlapping the last by a third or more, in rows. One photo of the whole print m
 others and fills what they missed, and counts for little where they saw. Light from the side, the phone's own shadow
 off the print.
 
-## Taking one: the guide (2026-12-30, the engine alone)
+## Taking one: the guide and the camera's screen (2026-12-30)
 
 The owner (2026-12-30, on the printed photo): "add a grid like the panorama mode". A panorama's guide places its
 points by how the phone turns (Core Motion). Over a print the phone moves and does not turn, so its motion says
@@ -38,11 +38,50 @@ The test (`PrintTests`, the guide's): a first photo from 2.2 times as far as the
 within a hundredth of the first photo's width (79 details agree), 2.3 times closer; the grid is three by three; a
 frame from another place, leaning, is found within two hundredths.
 
-**Not built: the camera's screen.** Nothing in the app calls the guide yet: there is no print mode in the photo
-camera, no points drawn, no exposure, white or focus held, no stand-in print for the simulator, and the merge is
-still asked from Merge photos. How long `find` takes on a phone is not known (on Linux a call is a few
-milliseconds of details and three matchings of 500 against 1500). The grid takes the print to fill the first
-photo: the print's own edge is not found.
+### The camera's screen
+
+`App/Tonalite/PrintCamera.swift`, opened by **Take the photos** in Merge photos, Printed photo. It asks nothing of
+that screen but the glare's choice and where to open the merge, so the camera's own screen could open it too (where
+it is reached from is the owner's to say). The owner's choices (2026-12-30):
+
+- **The ultra wide lens alone**, which focuses from nearest; a phone without one, its main lens. **No flash, no
+  light**: either would be more glare on the paper.
+- **It starts with one photo of the whole print**, then the close-ups.
+- **The exposure and the white are held from the first close-up**, so the close-ups compare. **The focus is each
+  close-up's own**: the autofocus goes on, and the shutter waits (1.5 s at most) until the lens has stopped. A tap
+  on the picture focuses there and leaves the exposure.
+- **The points**: the camera's own picture is found on the first photo about five times a second (a frame of the
+  sensor, 420 pixels long), and the grid's points are drawn over the picture where they are on the print: a ring
+  for each still to take, the next one filled (at the picture's edge while it is off it), yellow for one left out
+  between two taken, a dot for each taken, and a ring in the middle to bring the next into. Nothing is drawn while
+  the picture is not found. The shutter is the person's: nothing is taken by itself.
+- **The grid** comes from the first close-up found, and is planned again when a later one is a quarter closer. A
+  close-up found nowhere on the first photo is kept and said: the merge places the photos itself.
+
+**The frames are the sensor's**, four merged into each photo as a panorama's direction (`PanoramaCapture.write`),
+in `Shots/print-…/` with `print.json` (`PrintCapture.Package`: the first photo, the close-ups, what was held).
+**Merge** closes the camera and merges the close-ups (`PrintCapture.merge`: developed as a panorama's frames, each
+turned upright, the first photo not among them), into `merged_print-….dng` beside them, which Shots shows as a
+printed photo. Leaving before the merge deletes what was taken, after asking: nothing else in the app shows a
+print's frames.
+
+**The lens.** A photo the phone develops comes straightened; the sensor's frames do not (docs/PANORAMA.md, "The
+lens"). So for these the merge finds the lens's distortion with the cameras (`PrintMerge.Options.lens`; Brown's two
+radial terms, one lens for all the photos): two more unknowns in step 2, what is left measured where the lens drew
+each detail; then the photos' details are matched again with the lens found, since one plane's map loses those the
+lens bent away near the edges, and the fit is made again from there. Off for photos from Photos or Files.
+
+**In the simulator** there is no camera: the print is the test world seen about one direction
+(`PrintCapture.standIn`), the whole of it at 80°, a close-up at 36° turned to the next point (the stand-in hand goes
+there by itself), and the picture's place is a plain dark screen with the points on it.
+
+**Not checked on a phone or in Xcode** (2026-12-30): the screen is written on Linux, where the app does not
+compile; it parses, and everything under it is tested (below). Not known: whether the sensor's ultra wide frames,
+bent as they are, are found on the first photo as well as the made-up ones; how long a `find` takes on a phone, and
+so how often the points really move (they jump from place to place between finds: they are not carried by the
+phone's motion as a panorama's are); what the ultra wide's distortion really is and whether two radial terms are
+enough for it close up; how the merge of sixteen 12 MP frames does for memory (they are kept in mapped files past
+120 million pixels in all). The grid takes the print to fill the first photo: the print's own edge is not found.
 
 ## What it does
 
@@ -98,6 +137,11 @@ scuffs) is in the picture.
 0.04 taken for flat); six made-up photos of a curled print, exposed each on its own, merged: all placed, the picture
 within 0.006 of a clean photo of it, and no further with a sparkle put in one photo. `realCloseUpsOfAPrint` merges a
 folder named by `TONALITE_PRINT_FRAMES` (plain linear files; its header says how they are laid out).
+`theLensIsFoundWithTheCameras`: the details as a lens of −0.12, 0.02 drew them, six wide photos: 0.78 px left taken
+for a pinhole, 0.016 with the lens found (−0.122, 0.020). `aPrintTakenWithTheStandInCameraIsGuidedAndMerged`: what
+the screen does with the stand-in camera, end to end: the whole print, a close-up at each of the guide's twelve
+points (each found within three hundredths of where it was aimed), written as the camera writes them, merged from
+the folder with none left out.
 
 `RenderTests/PaperPrintTests`: `PhotoMerge.paperPrint` from photos in files, as the app calls it: six made-up close-ups
 of a made-up sheet as JPEGs, one stored on its side, all placed, the merge as large as they saw it and opening within

@@ -34,6 +34,18 @@ public struct PrintGuide: Sendable {
         public var closer: Double
         /// The details that agree.
         public var agree: Int
+        /// The first photo's places to the picture's, 0 to 1 across it and down it: row-major 3 × 3.
+        var back: [Double]?
+
+        /// Where a place of the first photo is in the picture, 0 to 1 across it and down it (outside that, off the
+        /// picture); nil where it is behind the camera.
+        public func inPicture(_ place: Place) -> Place? {
+            guard let back else { return nil }
+            let z = back[6] * place.x + back[7] * place.y + back[8]
+            guard z * back[8] > 0 else { return nil }
+            let p = PrintSolve.apply(back, (place.x, place.y))
+            return Place(x: p.0, y: p.1)
+        }
     }
 
     /// How much of a close-up its neighbours share with it, each way: a third, and a little for a hand's aim.
@@ -88,7 +100,9 @@ public struct PrintGuide: Sendable {
         guard span > 0.05, span < 1.5 else { return nil }
         // Its angle of view against the first photo's, for lenses that differ.
         let closer = (w / c.focal) / (Double(width) / focal) / span
-        return Found(corners: corners, middle: place(w / 2, h / 2), closer: closer, agree: best.kept.count)
+        var found = Found(corners: corners, middle: place(w / 2, h / 2), closer: closer, agree: best.kept.count)
+        found.back = PrintSolve.map(corners.map { ($0.x, $0.y) }, [(0, 0), (1, 0), (1, 1), (0, 1)])
+        return found
     }
 
     /// The grid for close-ups like `found`: points over the first photo, `overlap` of a close-up shared between two.

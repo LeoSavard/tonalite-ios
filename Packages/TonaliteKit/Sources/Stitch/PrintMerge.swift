@@ -16,6 +16,9 @@ public enum PrintMerge {
         public var glare = true
         /// The print's curl looked for; off, the print is taken for flat.
         public var curl = true
+        /// The lens's distortion found with the cameras, one for all the photos: for frames as a sensor gave them (the
+        /// app's own camera). A photo the phone developed comes straightened: off.
+        public var lens = false
         public var maxPixels = 150_000_000
 
         public init() {}
@@ -104,15 +107,29 @@ public enum PrintMerge {
                         progress: @escaping (String, Double) -> Void = { _, _ in }) throws -> (placed: [Placed], sheet: Sheet, lines: [String], leftOut: [String]) {
         guard frames.count >= 2 else { throw MosaicDNG.Failure.shape("a print needs two photos") }
         progress("Placing", 0)
-        let found = pairs(frames) { progress("Placing", 0.6 * $0) }
+        var frames = frames
+        let share = options.lens ? 0.5 : 1
+        var found = pairs(frames) { progress("Placing", 0.6 * share * $0) }
         let reach = frames.map { f in (Double(f.picture.width) / 2 / f.camera.focal, Double(f.picture.height) / 2 / f.camera.focal) }
-        let solved = PrintSolve.solve(found.pairs, count: frames.count, reach: reach, unit: found.unit, curl: options.curl) { progress("Placing", 0.6 + 0.4 * $0) }
+        var solved = PrintSolve.solve(found.pairs, count: frames.count, reach: reach, unit: found.unit, curl: options.curl, lens: options.lens) {
+            progress("Placing", (0.6 + 0.4 * $0) * share)
+        }
+        if options.lens, !solved.lens.isNone {
+            // Again with the lens found: the details it bent away from one plane's map, near the photos' edges, agree now.
+            for i in frames.indices { frames[i].distortion = solved.lens }
+            found = pairs(frames) { progress("Placing", 0.5 + 0.3 * $0) }
+            solved = PrintSolve.solve(found.pairs, count: frames.count, reach: reach, unit: found.unit, curl: options.curl, lens: true, from: solved.lens) {
+                progress("Placing", 0.8 + 0.2 * $0)
+            }
+            for i in frames.indices { frames[i].distortion = solved.lens }
+        }
         let leftOut = frames.indices.filter { solved.poses[$0] == nil }.map { frames[$0].name }
         var placed = frames.indices.compactMap { i in solved.poses[i].map { Placed(frame: frames[i], pose: $0) } }
         guard placed.count >= 2 else { throw MosaicDNG.Failure.shape("these photos share no detail: not one print") }
         let sheet = sheet(&placed, solved.surface, maxPixels: options.maxPixels)
         var lines = notes + [String(format: "%d photos placed over one print by the details %d pairs of them share, %.2f px left", placed.count, solved.pairs, solved.left)]
         if !leftOut.isEmpty { lines.append("found nowhere, left out: " + leftOut.joined(separator: ", ")) }
+        if options.lens { lines.append(String(format: "the lens's distortion found with them: %.4f, %.4f", solved.lens.k1, solved.lens.k2)) }
         if options.curl {
             // In thousandths of the distance the nearest photo was taken from.
             let near = placed.map { $0.pose.t.2 }.min() ?? 1
@@ -190,7 +207,8 @@ public enum PrintMerge {
             let f = p.frame
             let (w, h) = (Double(f.picture.width), Double(f.picture.height))
             return [(0.0, 0.0), (w, 0), (w, h), (0, h), (w / 2, 0), (w, h / 2), (w / 2, h), (0, h / 2)].compactMap { c in
-                surface.met(p.pose, (c.0 - f.camera.cx) / f.camera.focal, (c.1 - f.camera.cy) / f.camera.focal).map { ($0.0, $0.1) }
+                let u = f.distortion.undistort((c.0 - f.camera.cx) / f.camera.focal, (c.1 - f.camera.cy) / f.camera.focal)
+                return surface.met(p.pose, u.0, u.1).map { ($0.0, $0.1) }
             }
         }
         let fineness = placed.map { $0.frame.camera.focal / $0.pose.t.2 }
@@ -224,8 +242,8 @@ public enum PrintMerge {
         let z = r[6] * qx + r[7] * qy + r[8] * h + p.pose.t.2
         guard z > 1e-6 else { return nil }
         let f = p.frame.camera
-        return ((r[0] * qx + r[1] * qy + r[2] * h + p.pose.t.0) / z * f.focal + f.cx - 0.5,
-                (r[3] * qx + r[4] * qy + r[5] * h + p.pose.t.1) / z * f.focal + f.cy - 0.5, f.focal / z / sheet.scale)
+        guard let d = p.frame.distortion.distort((r[0] * qx + r[1] * qy + r[2] * h + p.pose.t.0) / z, (r[3] * qx + r[4] * qy + r[5] * h + p.pose.t.1) / z) else { return nil }
+        return (d.0 * f.focal + f.cx - 0.5, d.1 * f.focal + f.cy - 0.5, f.focal / z / sheet.scale)
     }
 
     /// What a photo counts at a place of it: less towards its edges, where a lens is at its worst and where a photo
