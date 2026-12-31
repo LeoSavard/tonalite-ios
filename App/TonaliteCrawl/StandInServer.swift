@@ -1008,7 +1008,25 @@ final class StandInServer: @unchecked Sendable {
                 "to": "panoramas", "dest": "\(package)/\(name)", "day": f["day"] as? String ?? "",
                 "modified": f["modified"] ?? 0, "imported": false, "ticked": true,
             ]
-            if !package.hasPrefix("pano-"), name.lowercased().hasSuffix(".dng") {
+            if !path.hasPrefix("Shots/"), !package.hasPrefix("pano-") {
+                // A card's or a folder's file (Send to server), by its ending (`contract/server/push-plan-card.json`).
+                let day = f["day"] as? String ?? "", dest = "\(day.prefix(4))/\(day)/\(name)"
+                out["package"] = nil
+                switch name.split(separator: ".").last.map({ $0.lowercased() }) {
+                case _ where name.hasPrefix("."):
+                    (out["kind"], out["state"], out["to"], out["dest"], out["ticked"], out["why"]) = ("skipped", "skipped", nil, nil, false, "A hidden file.")
+                case "nef", "dng", "jpg":
+                    (out["kind"], out["to"], out["folder"], out["dest"]) = ("photo", "photos", "Editing", dest)
+                case "mp4", "mov":
+                    (out["kind"], out["to"], out["folder"], out["dest"]) = ("video", "videos", footageFolder ?? "Videos", dest)
+                default:
+                    (out["kind"], out["state"], out["to"], out["dest"], out["ticked"], out["why"]) = ("unknown", "unreadable", nil, nil, false, "Not a photo or a film this server reads.")
+                }
+                if out["to"] != nil {
+                    out["state"] = photos[path] == size ? "here" : "send"
+                    if out["state"] as? String == "send" { bytes += size }
+                }
+            } else if !package.hasPrefix("pano-"), name.lowercased().hasSuffix(".dng") {
                 // A shot of the phone's library: a photo, filed by its day.
                 let day = f["day"] as? String ?? ""
                 (out["kind"], out["to"], out["package"]) = ("photo", "photos", nil)
@@ -1036,6 +1054,7 @@ final class StandInServer: @unchecked Sendable {
             "panoramas": Set(files.compactMap { $0["package"] as? String }).count,
             "here": files.count { $0["state"] as? String == "here" },
             "refused": files.count { $0["state"] as? String == "refused" },
+            "photos": files.count { $0["kind"] as? String == "photo" && $0["state"] as? String == "send" },
         ]
         let space: [String: Int] = ["free": 500_000_000_000, "left": 500_000_000_000, "quota": 0, "used": 0]
         let answer: [String: Any] = ["plan": id, "files": files, "piece": piece, "bytes": bytes, "counts": counts, "space": space]

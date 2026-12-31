@@ -35,8 +35,8 @@ final class ServerPanoramasCrawl: XCTestCase {
         let base = try server.start()
         defer { server.stop() }
         let s = try StandIn(self, "photo-send", timeline: false)
-        try await pair(s, with: base)
-        defer { unpair(s) }
+        try await s.pair(with: base)
+        defer { s.unpair() }
         try need(s.tap("home.photos", within: 40), "no Photos on Home")
         try need(s.tap("photos.camera", within: 20), "Photos has no camera")
         let mode = s.app.buttons["photo.series"]
@@ -79,8 +79,8 @@ final class ServerPanoramasCrawl: XCTestCase {
         let s = try StandIn(self, "panoramas-send", timeline: false)
         let id = "pano-20261220-101010"
         let sizes = try Self.package(id, in: s.library)
-        try await pair(s, with: base)
-        defer { unpair(s) }
+        try await s.pair(with: base)
+        defer { s.unpair() }
         try openPanoramas(s)
 
         let send = s.element("panorama.\(id).send")
@@ -140,8 +140,8 @@ final class ServerPanoramasCrawl: XCTestCase {
         defer { server.stop() }
         let s = try StandIn(self, "panoramas-finished",
                             arguments: ["-camera.mode", "photo", "-photo.panorama", "YES", "-photo.panorama.auto", "NO", "-photo.panorama.vary", "NO"], timeline: false)
-        try await pair(s, with: base)
-        defer { unpair(s) }
+        try await s.pair(with: base)
+        defer { s.unpair() }
 
         // The camera, Panorama lit: two frames, Done, and the camera closed without merging.
         try need(s.tap("camera.open", within: 40), "no camera button on Home")
@@ -201,8 +201,8 @@ final class ServerPanoramasCrawl: XCTestCase {
         let s = try StandIn(self, "panoramas-frames", timeline: false)
         let id = "pano-20261220-121212"
         let sizes = try Self.package(id, in: s.library, drawnAt: 0.6)
-        try await pair(s, with: base)
-        defer { unpair(s) }
+        try await s.pair(with: base)
+        defer { s.unpair() }
         try openPanoramas(s)
 
         try press(s, "panorama.\(id).send")
@@ -244,8 +244,8 @@ final class ServerPanoramasCrawl: XCTestCase {
         let base = try server.start()
         defer { server.stop() }
         let s = try StandIn(self, "panoramas-ways", timeline: false)
-        try await pair(s, with: base)
-        defer { unpair(s) }
+        try await s.pair(with: base)
+        defer { s.unpair() }
         try openPanoramas(s)
 
         try need(s.element("panorama.\(id).phone.open").waitForExistence(timeout: 20),
@@ -334,44 +334,12 @@ final class ServerPanoramasCrawl: XCTestCase {
 
     // MARK: Getting there
 
-    /// The app paired with the stand-in at `base`, by the link the editor's QR code holds. A library of its own
-    /// begins with no server (Storage.swift's `StandInLibrary`): this pairing lasts the run, and the settings put
-    /// back at its end hold none of it.
-    @MainActor
-    private func pair(_ s: StandIn, with base: URL) async throws {
-        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
-        request.httpMethod = "POST"
-        let (data, _) = try await URLSession.shared.data(for: request)
-        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
-        var link = URLComponents(string: "tonalite://pair")!
-        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
-        try need(s.element("home.photos").waitForExistence(timeout: 40), "Home didn't come")
-        s.app.open(link.url!)
-        let confirm = s.app.buttons["pair.confirm"]
-        try need(confirm.waitForExistence(timeout: 15), "the link doesn't offer to pair")
-        confirm.tap()
-        try need(confirm.waitForNonExistence(timeout: 15), "pairing with the stand-in server didn't end")
-    }
-
     /// Home → Photos → From your server → Panoramas.
     @MainActor
     private func openPanoramas(_ s: StandIn) throws {
         try need(s.tap("home.photos", within: 40), "no Photos on Home")
         try need(s.tap("open.server", within: 20), "Photos offers no From your server although one is paired")
         try need(s.tap("server.panoramas", within: 20), "From your server offers no Panoramas although the server merges them")
-    }
-
-    /// Unpaired in Settings, where Home can be reached from where the test ended: the token this run's pairing
-    /// kept goes with it.
-    @MainActor
-    private func unpair(_ s: StandIn) {
-        let back = s.app.buttons["Back to Tonalité"].firstMatch
-        if back.exists { back.tap() }
-        let settings = s.app.buttons["Settings"].firstMatch
-        guard settings.waitForExistence(timeout: 10), settings.isHittable else { return }
-        settings.tap()
-        let unpair = s.app.buttons["server.unpair"]
-        if unpair.waitForExistence(timeout: 10) { unpair.tap() }
     }
 
     // MARK: On the page

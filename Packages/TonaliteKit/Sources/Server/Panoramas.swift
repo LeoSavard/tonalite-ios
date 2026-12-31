@@ -369,6 +369,22 @@ public struct PushPlan: Decodable, Equatable, Sendable {
         public let state: State
         public let package: String?
         public let why: String?
+        // A folder's plan (SendFolder.swift) reads these too.
+        /// To be sent unless the person says otherwise; false, offered.
+        public let ticked: Bool?
+        /// `photos`, `videos`, `immich` or `panoramas`, the folder by the name the server gives it, and the file's place in it.
+        public let to: String?
+        public let folder: String?
+        public let dest: String?
+        /// The photo or clip a sidecar goes with.
+        public let of: String?
+        public let day: String?
+        public let take: String?
+    }
+
+    /// The room the videos folder has, in bytes.
+    public struct Space: Decodable, Equatable, Sendable {
+        public let free: Int64
     }
 
     /// Names the plan for its uploads; it is kept a day, and until the server restarts.
@@ -376,6 +392,18 @@ public struct PushPlan: Decodable, Equatable, Sendable {
     public let files: [File]
     /// The size of the pieces a file is sent in, in bytes.
     public let piece: Int64
+    public let space: Space?
+
+    enum CodingKeys: String, CodingKey { case plan, files, piece, space }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        plan = try c.decode(String.self, forKey: .plan)
+        files = try c.decode([File].self, forKey: .files)
+        piece = try c.decode(Int64.self, forKey: .piece)
+        // Said beside the plan, and never a reason to fail it.
+        space = (try? c.decodeIfPresent(Space.self, forKey: .space)) ?? nil
+    }
 }
 
 /// Where an upload of a plan stands, as each request about it answers. The last piece of a panorama's file answers
@@ -387,6 +415,8 @@ public struct PushStanding: Decodable, Equatable, Sendable {
     public let size: Int64
     public let done: Bool
     public let here: Bool?
+    /// Where it was filed, relative to its folder, once done.
+    public let path: String?
     public let panorama: PanoramaPackage?
 }
 
@@ -463,12 +493,17 @@ extension ServerClient {
     }
 
     /// `POST /api/device/push/uploads`: a file of the plan about to be sent; how much of it is there already. Nil
-    /// when the plan is no longer there (the server's `404`): it is made again.
-    func startPush(server: URL, token: String, plan: String, path: String) async throws -> PushStanding? {
+    /// when the plan is no longer there (the server's `404`): it is made again. `sha256`: what the server checks the whole
+    /// file against before it files it. `merge`: when a panorama's package is merged, where that is not the plan's own.
+    func startPush(server: URL, token: String, plan: String, path: String, sha256: String? = nil,
+                   merge: PanoramaMergeWhen? = nil) async throws -> PushStanding? {
         var request = authorized(server, "push/uploads", token: token)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["plan": plan, "path": path], options: [.sortedKeys])
+        var body = ["plan": plan, "path": path]
+        body["sha256"] = sha256
+        body["panoramaMerge"] = merge?.rawValue
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         let (http, data) = try await exchange(request)
         if http.statusCode == 404 { return nil }
         guard (200..<300).contains(http.statusCode) else { throw Self.refusal(http, data) }

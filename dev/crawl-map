@@ -25,7 +25,10 @@ App/Tonalite/ScopePanel.swift CameraScreensCrawl LookCrawl
 App/Tonalite/PrintCamera.swift LibraryCrawl
 App/Tonalite/MergeQueue.swift SeriesCrawl LowLightCrawl LibraryCrawl
 App/Tonalite/ShotMerge.swift SeriesCrawl LowLightCrawl LibraryCrawl
-App/Tonalite/MergePhotos.swift Crawl
+App/Tonalite/MergePhotos.swift Crawl HomeToolsCrawl
+App/Tonalite/MergeTool.swift HomeToolsCrawl
+App/Tonalite/SendPage.swift HomeToolsCrawl
+App/Tonalite/FolderSender.swift HomeToolsCrawl
 App/Tonalite/ProjectionMenu.swift LibraryCrawl
 App/Tonalite/ShotLibrary.swift LibraryCrawl ServerPanoramasCrawl
 App/Tonalite/PanoramaSender.swift ServerPanoramasCrawl
@@ -103,7 +106,7 @@ App/Tonalite/CreditsView.swift CreditsCrawl
 App/Tonalite/GlossaryView.swift GlossaryPage
 App/Tonalite/SettingsView.swift ScreensCrawl CreditsCrawl DriveCrawl ReportCrawl
 App/Tonalite/Storage.swift DriveCrawl LibraryCrawl VideoLibraryCrawl
-App/Tonalite/HomeView.swift @wide ScreensCrawl
+App/Tonalite/HomeView.swift @wide ScreensCrawl HomeToolsCrawl
 App/Tonalite/ContentView.swift @wide @editor
 App/Tonalite/TonaliteApp.swift @wide ReportCrawl CreditsCrawl
 App/Tonalite/Style.swift @wide ScreensCrawl

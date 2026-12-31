@@ -22,7 +22,7 @@ final class WhereFilesGoCrawl: XCTestCase {
         defer { server.stop() }
         let s = try StandIn(self, "where-files-go", takes: Self.runs.map { (URL(fileURLWithPath: take), $0) })
         let app = s.app
-        try await pair(s, with: base)
+        try await s.pair(with: base)
 
         // Settings: the server, and none of its folders.
         app.buttons["Settings"].firstMatch.tap()
@@ -95,21 +95,5 @@ final class WhereFilesGoCrawl: XCTestCase {
         cancelled("a timeline's video")
         app.buttons["Cancel"].firstMatch.tap()
         XCTAssertFalse(server.requests.contains { $0.hasPrefix("POST") && $0.contains("/footage/") }, "something was sent by Cancel: \(server.requests.filter { $0.hasPrefix("POST") })")
-    }
-
-    @MainActor
-    private func pair(_ s: StandIn, with base: URL) async throws {
-        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
-        request.httpMethod = "POST"
-        let (data, _) = try await URLSession.shared.data(for: request)
-        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
-        var link = URLComponents(string: "tonalite://pair")!
-        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
-        XCTAssertTrue(s.element("home.photos").waitForExistence(timeout: 40), "Home didn't come")
-        s.app.open(link.url!)
-        let confirm = s.app.buttons["pair.confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "the link doesn't offer to pair")
-        confirm.tap()
-        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15), "pairing didn't end")
     }
 }

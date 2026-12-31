@@ -15,6 +15,8 @@ import SwiftUI
 /// The pages Home opens, by value: made only when opened, and kept in `HomeNavigation.path`.
 enum HomePage: Hashable {
     case photos, videos, takes
+    /// A card or a folder sent to the person's own server (SendPage.swift).
+    case send
     /// A timeline, by its project's id.
     case timeline(String)
     /// A clip's own edit, by its key.
@@ -49,6 +51,8 @@ struct HomeView: View {
     @State private var library = VideoLibrary.shared
     @State private var glossary = false
     @AppStorage(CameraMode.key) private var cameraMode = CameraMode.video
+    /// What Merge photos was asked for, in its own menu, and where that leads.
+    @State private var merge = MergeAsked()
 
     var body: some View {
         NavigationStack(path: $navigation.path) {
@@ -56,8 +60,19 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     zone(.photos, title: "Photos", systemImage: "photo",
                          text: "Edit RAWs and photos, or merge several into one. The original is never lost.")
+                    // What needs no photo open first (the owner, 2026-12-30: "add a "standalone tools" sub header and add the merge").
+                    Text("Standalone tools").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 8)
+                    MergeTool(asked: $merge)
+                        .padding(.bottom, 12)
                     zone(.videos, title: "Videos", systemImage: "film",
                          text: "Develop the camera's takes into films, grade and cut them, and export the timeline.")
+                    NavigationLink(value: HomePage.send) {
+                        ToolRow(title: "Send to server", text: "A camera’s card, or any folder.", systemImage: "sdcard", mark: "chevron.right")
+                    }
+                    .buttonStyle(.plain)
+                    .identified("home.send")
                 }
                 .padding(16)
                 .padding(.bottom, 76)
@@ -82,6 +97,7 @@ struct HomeView: View {
                 }
             }
         }
+        .mergeTool($merge, open: openFile)
         .fullScreenCover(isPresented: $navigation.camera, onDismiss: {
             DevelopQueue.shared.refresh(in: Takes.shared.root, also: Takes.shared.others)
             Task { await TakesModel.shared.sendIfAllowed() }
@@ -104,6 +120,8 @@ struct HomeView: View {
             VideosPage()
         case .takes:
             TakesView()
+        case .send:
+            SendPage()
         case .timeline(let id):
             if let project = library.project(id) {
                 VideoEditorView(project: project, edit: grade)

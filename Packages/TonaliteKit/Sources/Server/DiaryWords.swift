@@ -24,6 +24,11 @@ public enum DiaryWords {
             case .damaged: "it arrived damaged"
             case .conflict: "the server has another file of that name"
             }
+        case let e as FolderSendError:
+            return switch e {
+            case .gone: "the folder is no longer there"
+            case .lost: "the connection was lost for good"
+            }
         case let e as PanoramaSendError:
             return switch e {
             case .refused: "the server refused a file of it"
