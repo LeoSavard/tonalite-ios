@@ -345,7 +345,8 @@ final class PhotoModel {
     func setFastFlash(_ on: Bool) { camera?.setFastFlash(on) }
 
     nonisolated private static func fastFlashHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (Bool) -> Void {
-        { on in Task { @MainActor in if model.camera === cam { model.readied(on) } } }
+        // Holding neither (Capture's Handler.swift): made of `cam` and kept by it, it kept every camera from being freed.
+        Handler.weakly(model, cam) { model, cam, on in if model.camera === cam { model.readied(on) } }
     }
 
     nonisolated private static func biasHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable (Float) -> Void {
