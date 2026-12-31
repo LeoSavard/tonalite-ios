@@ -723,7 +723,10 @@ Seventeen shots by the owner, sixteen of the main lens and one of the telephoto,
   1/4 s 1.4 and 2.5. Sixteen frames of 1/15 s at ISO 4000 beside eight of 1/2 s at ISO 400, the same view: a plain part's
   noise 0.59 against 0.44 to 0.59, and what moved in the scene far sharper.
 - **One shot was violet all over**: the camera's own white, 7 s after it opened, had blue 2.1 times and red 0.7 of what the
-  same view had 26 s later, and was held for every frame. Why is not known; the notes and the diary say the white from now on.
+  same view had 26 s later, and was held for every frame. The owner's explanation, from years of pictures: orange lamps, which a
+  camera takes for the light of the whole scene and corrects for too much. It fits: for that shot the camera's colour matrix
+  lies towards the ones it gave under lamps indoors, and none of the other 24 taken outdoors that day does. A shot that stands
+  out from those around it is what to look for; the notes and the diary say the white from now on.
 - **Merged again on the Mac with all of that**, from the same frames: by hand at 1/4 s a quarter more of the finest detail at no
   more noise; at 1/9 s 5 %; where much of the scene moved, as before.
 
