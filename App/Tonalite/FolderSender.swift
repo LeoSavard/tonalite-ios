@@ -88,12 +88,14 @@ final class FolderSender {
             return
         }
         #endif
-        let kept = UserDefaults.standard.array(forKey: Self.keptKey) as? [[String: Any]] ?? []
+        let kept = (UserDefaults.standard.array(forKey: Self.keptKey) as? [[String: Any]] ?? []).compactMap { entry -> (name: String, bookmark: Data)? in
+            guard let name = entry["name"] as? String, let data = entry["bookmark"] as? Data else { return nil }
+            return (name, data)
+        }
         known = await Task.detached(priority: .userInitiated) {
-            kept.compactMap { entry -> Known? in
+            kept.compactMap { name, data -> Known? in
                 var stale = false
-                guard let data = entry["bookmark"] as? Data, let name = entry["name"] as? String,
-                      let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return nil }
+                guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return nil }
                 let lent = url.startAccessingSecurityScopedResource()
                 defer { if lent { url.stopAccessingSecurityScopedResource() } }
                 return (try? url.checkResourceIsReachable()) == true ? Known(url: url, name: name) : nil

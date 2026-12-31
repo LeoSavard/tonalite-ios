@@ -9,6 +9,7 @@
 
 import Server
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SendPage: View {
     @State private var sender = FolderSender.shared
