@@ -80,7 +80,7 @@ final class PrintCameraModel {
         Task {
             do {
                 // The ultra wide; a phone without one, its main lens.
-                let cam = try await Task.detached(priority: .userInitiated) { () -> StillCamera in
+                let cam = try await CameraCalls.run { () -> StillCamera in
                     var failure: Error?
                     for lens in [CaptureCamera.ultraWide, .main] {
                         let cam = StillCamera(options: StillCamera.Options(threeCameras: false, depth: false, lens: lens), say: PhotoModel.log)
@@ -94,9 +94,9 @@ final class PrintCameraModel {
                         }
                     }
                     throw failure ?? CocoaError(.featureUnsupported)
-                }.value
+                }
                 guard stage == .opening else {
-                    Task.detached { cam.close() }
+                    CameraCalls.start { cam.close() }
                     return
                 }
                 let layer = cam.previewLayer()
@@ -139,7 +139,7 @@ final class PrintCameraModel {
         if let cam = camera {
             camera = nil
             let gate = gate
-            Task.detached {
+            CameraCalls.start {
                 gate.lock.withLock {
                     cam.letGo()
                     cam.close()
@@ -159,7 +159,7 @@ final class PrintCameraModel {
         guard let cam = camera, let layer else { return }
         let p = layer.captureDevicePointConverted(fromLayerPoint: point)
         guard (0...1).contains(p.x), (0...1).contains(p.y) else { return }
-        Task.detached { cam.focus(at: p, exposing: false) }
+        CameraCalls.set { cam.focus(at: p, exposing: false) }
         #endif
     }
 
@@ -230,7 +230,7 @@ final class PrintCameraModel {
         #endif
         Task {
             do {
-                let out = try await Task.detached(priority: .userInitiated) { () -> Taken in
+                let out = try await CameraCalls.run { () -> Taken in
                     let got = try grab()
                     guard let one = got.frames.first else { throw CocoaError(.fileReadUnknown) }
                     let written = try PanoramaCapture.write(got.frames, index: index, lens: lens, orientation: got.orientation, looking: .identity,
@@ -240,7 +240,7 @@ final class PrintCameraModel {
                         return Taken(frame: written, guide: PrintGuide(overview: whole), found: nil, held: nil)
                     }
                     return Taken(frame: written, guide: nil, found: guideNow?.find(PrintCapture.picture(one, fieldOfView: fieldOfView)), held: got.held)
-                }.value
+                }
                 // Left meanwhile: nothing to add it to.
                 guard self.folder == folder else {
                     taking = false
@@ -305,10 +305,10 @@ final class PrintCameraModel {
                 #else
                 guard let cam = model.camera else { return }
                 let gate = model.gate, fieldOfView = cam.fieldOfView
-                let found = await Task.detached(priority: .utility) { () -> PrintGuide.Found? in
+                let found = await CameraCalls.get { () -> PrintGuide.Found? in
                     guard let frame = gate.lock.withLock({ try? cam.grab().frame }) else { return nil }
                     return guide.find(PrintCapture.picture(frame, fieldOfView: fieldOfView))
-                }.value
+                }
                 #endif
                 guard !Task.isCancelled, !model.taking else { continue }
                 model.seen = found

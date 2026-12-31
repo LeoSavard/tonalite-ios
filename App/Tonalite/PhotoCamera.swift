@@ -261,7 +261,7 @@ final class PhotoModel {
         (inPhotoFormat, lightDeclined, lightByItself) = (false, false, false)
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) { try cam.open() }.value
+                try await CameraCalls.run { try cam.open() }
                 camera = cam
                 cam.setFastFlash(UserDefaults.standard.bool(forKey: PhotoOptions.fastFlashKey))
                 cam.setFlash(flash)
@@ -369,7 +369,7 @@ final class PhotoModel {
     func setBias(_ stops: Float) {
         PhotoSession.shared.bias = stops
         guard let cam = camera else { return }
-        Task.detached { cam.setBias(stops) }
+        CameraCalls.set { cam.setBias(stops) }
     }
 
     #if !targetEnvironment(simulator)
@@ -418,7 +418,8 @@ final class PhotoModel {
         guard let cam = camera else { return }
         camera = nil
         cam.show(nil)
-        Task.detached { cam.close() }
+        // On the camera's own threads (Capture's CameraCalls.swift): whatever else the app is doing, a camera left is closed.
+        CameraCalls.start { cam.close() }
     }
 
     func setFlash(_ f: FlashChoice) {
@@ -446,7 +447,7 @@ final class PhotoModel {
         #if !targetEnvironment(simulator)
         guard let cam = camera else { return }
         Task {
-            let did = await Task.detached { cam.setLight(on) }.value
+            let did = await CameraCalls.ask { cam.setLight(on) }
             if on, !did, camera === cam {
                 previewLight = false
                 // By itself and refused (the phone too warm): nothing to say, the photo is only slower.
@@ -480,7 +481,7 @@ final class PhotoModel {
     func expose(seconds: Double?, iso: Float?) {
         hand = (seconds, iso)
         guard let cam = camera else { return }
-        Task.detached { cam.expose(seconds: seconds, iso: iso) }
+        CameraCalls.set { cam.expose(seconds: seconds, iso: iso) }
     }
 
     /// The shutter. With `series`, a bracket or a burst of the main camera's frames, merged at once.
@@ -508,7 +509,7 @@ final class PhotoModel {
         #endif
         Task {
             do {
-                let shot = try await Task.detached(priority: .userInitiated, operation: work).value
+                let shot = try await CameraCalls.run(work)
                 PhotoLook.keep(look, in: folder, cost: lookCost)
                 let taken = LastShot(folder: folder, shot: shot)
                 last = taken
@@ -523,7 +524,7 @@ final class PhotoModel {
             if let why = cam.lost { lost = why }
             // The flash's photo format leaves the camera to expose by itself: a hand's is set again.
             // And the depth's or the flash's format, its focus.
-            if handLens != nil || PhotoSession.shared.bias != 0 { Task.detached { cam.refocus() } }
+            if handLens != nil || PhotoSession.shared.bias != 0 { CameraCalls.set { cam.refocus() } }
             if flash != .off, hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
             #endif
             state = .ready
@@ -688,7 +689,7 @@ final class PhotoModel {
         #endif
         Task {
             do {
-                let shot = try await Task.detached(priority: .userInitiated, operation: work).value
+                let shot = try await CameraCalls.run(work)
                 PhotoLook.keep(look, in: folder, cost: lookCost)
                 let taken = LastShot(folder: folder, shot: shot)
                 last = taken
@@ -796,7 +797,7 @@ final class PhotoModel {
         // Locked, the focus stays, and the tap is for the exposure.
         let focusing = handLens == nil
         focusedAt = point
-        Task.detached { cam.focus(at: point, exposing: exposing, focusing: focusing) }
+        CameraCalls.set { cam.focus(at: point, exposing: exposing, focusing: focusing) }
         return true
     }
 
@@ -827,7 +828,7 @@ final class PhotoModel {
         handLens = lens
         guard let cam = camera else { return }
         let point = focusedAt
-        Task.detached { if let lens { cam.focus(lens: lens) } else { cam.focus(at: point, exposing: false) } }
+        CameraCalls.set { if let lens { cam.focus(lens: lens) } else { cam.focus(at: point, exposing: false) } }
     }
 
     /// Where the camera's own focus has the lens, while the slider shows it.

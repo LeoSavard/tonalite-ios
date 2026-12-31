@@ -350,11 +350,11 @@ final class PanoramaModel {
         let box = box
         surveyTask = Task { [weak self] in
             while !Task.isCancelled, self?.surveying == true {
-                let sample = await Task.detached(priority: .userInitiated) { () -> PanoramaSurvey.Sample? in
+                let sample = await CameraCalls.get { () -> PanoramaSurvey.Sample? in
                     guard let got = try? camera.grab(),
                           let looking = box.rotation(at: got.frame.camera.time + (got.frame.camera.exposureSeconds ?? 0) / 2) else { return nil }
                     return PanoramaCapture.sample(got.frame, looking: looking)
-                }.value
+                }
                 if let sample, let self, self.surveying {
                     self.survey.add(sample)
                     self.surveyed.append(sample)
@@ -388,7 +388,7 @@ final class PanoramaModel {
         heldByPlan = !byHand
         #if !targetEnvironment(simulator)
         if let camera, byHand || !vary {
-            Task.detached {
+            CameraCalls.set {
                 if byHand {
                     camera.hold(true, focusing: true)
                 } else {
@@ -520,7 +520,7 @@ final class PanoramaModel {
         #endif
         Task {
             do {
-                let got = try await Task.detached(priority: .userInitiated) { try grab() }.value
+                let got = try await CameraCalls.run { try grab() }
                 // Where the first of them looked: the direction's place on the screen, whichever frame its merge brings
                 // the others to.
                 let shot = got.frames[0]
@@ -632,7 +632,7 @@ final class PanoramaModel {
         closedStats = nil
         if let camera {
             let (byPlan, held) = (heldByPlan, ended?.pano.exposureHeld == true)
-            Task.detached {
+            CameraCalls.set {
                 if byPlan { camera.letGo() } else if held { camera.hold(false) }
             }
         }
