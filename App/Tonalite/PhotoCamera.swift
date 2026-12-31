@@ -916,6 +916,11 @@ struct PhotoModeView: View {
     @State private var settingsOpen = false
     /// Where a tap focused, on the picture, until its mark goes.
     @State private var focused: FocusMark.Place?
+    /// The virtual horizon over the picture, the video camera's too (Capture's HorizonView.swift).
+    @AppStorage(HorizonView.key) private var horizon = false
+    /// The exposure's compensation beside the picture, across from the focus: since a tap on the picture, or on its own glyph.
+    @State private var compensating = false
+    @State private var exposureTaps = 0
     /// The focus slider beside the picture since the last tap, and how many there have been.
     @State private var focusing = false
     @State private var focusTaps = 0
@@ -1168,39 +1173,17 @@ struct PhotoModeView: View {
                     .padding(10)
                     .background(Color.ground.opacity(0.85), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
             }
-            HStack(alignment: .top) {
-                if let scope { ScopePanel(tool: scope, scope: model.scope) }
-                Spacer(minLength: 0)
-                if session.bias != 0 {
-                    // Camera Control's compensation: said while there is any, and taken back by a tap.
-                    Button { model.setBias(0) } label: { Text(String(format: "%+.1f EV", session.bias)).monospacedDigit() }
-                        .buttonStyle(ControlButtonStyle(tone: .overPhoto, pressed: true, chip: true))
-                        .accessibilityLabel(String(format: "Exposure %+.1f stops", session.bias))
-                        .accessibilityHint("Back to the camera's own")
-                        .identified("photo.bias")
-                        .padding(.top, 4)
+            // The glyphs beside the histogram, or over it where both do not fit.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top) {
+                    if let scope { ScopePanel(tool: scope, scope: model.scope) }
+                    Spacer(minLength: 0)
+                    glyphs
                 }
-                // The bulb comes on the flash's far side: the flash's glyph stays where it is (the owner, 2026-12-27).
-                if flashOffered, flash != .off { previewLightButton }
-                if flashOffered { flashButton }
-                Button { notesOpen.toggle() } label: {
-                    Image(systemName: notesOpen ? "info.circle.fill" : "info.circle").font(.system(size: 18))
-                        .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack { Spacer(minLength: 0); glyphs }
+                    if let scope { ScopePanel(tool: scope, scope: model.scope) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("What the camera runs")
-                .accessibilityValue(model.summary)
-                .identified("photo.info")
-                Button { settingsOpen = true } label: {
-                    Image(systemName: "gearshape").font(.system(size: 18))
-                        .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(model.state == .taking || model.state == .exposing)
-                .accessibilityLabel("Photo camera settings")
-                .identified("photo.settings")
             }
             if notesOpen {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1218,6 +1201,74 @@ struct PhotoModeView: View {
             }
         }
         .padding(10)
+    }
+
+    /// The compensation can be set: the camera chooses the exposure, and no panorama holds it.
+    private var compensates: Bool { session.seconds == nil && session.iso == nil && !panoramaOn && !model.inPhotoFormat }
+
+    /// The switches over the picture's top.
+    @ViewBuilder private var glyphs: some View {
+        HStack(alignment: .top) {
+            horizonButton
+            if compensates { compensationButton }
+            // The bulb comes on the flash's far side: the flash's glyph stays where it is (the owner, 2026-12-27).
+            if flashOffered, flash != .off { previewLightButton }
+            if flashOffered { flashButton }
+            Button { notesOpen.toggle() } label: {
+                Image(systemName: notesOpen ? "info.circle.fill" : "info.circle").font(.system(size: 18))
+                    .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("What the camera runs")
+            .accessibilityValue(model.summary)
+            .identified("photo.info")
+            Button { settingsOpen = true } label: {
+                Image(systemName: "gearshape").font(.system(size: 18))
+                    .foregroundStyle(Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.state == .taking || model.state == .exposing)
+            .accessibilityLabel("Photo camera settings")
+            .identified("photo.settings")
+        }
+    }
+
+    /// The exposure's compensation: a glyph, its stops once there are any; it opens the slider, and closes it.
+    private var compensationButton: some View {
+        Button {
+            (compensating, exposureTaps) = (!compensating, exposureTaps + 1)
+        } label: {
+            Group {
+                if session.bias == 0 {
+                    Image(systemName: "plusminus.circle").font(.system(size: 18))
+                } else {
+                    Text(ExposureSlider.words(session.bias)).font(.subheadline.weight(.semibold).monospacedDigit())
+                }
+            }
+            .foregroundStyle(session.bias != 0 || compensating ? Color.pick : Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.state == .taking || model.state == .exposing)
+        .accessibilityLabel("Exposure compensation")
+        .accessibilityValue(ExposureSlider.words(session.bias) + " stops")
+        .identified("photo.bias")
+    }
+
+    /// The virtual horizon: a switch, the second tap puts it out.
+    private var horizonButton: some View {
+        Button { horizon.toggle() } label: {
+            Image(systemName: horizon ? "level.fill" : "level").font(.system(size: 18))
+                .foregroundStyle(horizon ? Color.pick : Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Virtual horizon")
+        .accessibilityValue(horizon ? "On" : "Off")
+        .accessibilityAddTraits(horizon ? .isSelected : [])
+        .identified("photo.horizon")
     }
 
     /// The flash, a glyph on the picture: off, on when it is dark, on. Depth goes out for it.
@@ -1293,7 +1344,7 @@ struct PhotoModeView: View {
                             + (threeCameras && series == nil ? " Merged, the photo keeps it; around what the main lens sees, it is estimated." : "")
                         : "This iPhone can't measure depth now, so the photo has none."))
         }
-        if session.bias != 0 { all.append(("Exposure", String(format: "%+.1f stops from what the camera would choose. Tap it on the picture to go back.", session.bias))) }
+        if session.bias != 0 { all.append(("Exposure", String(format: "%+.1f stops from what the camera would choose. Tap it on the picture to change it.", session.bias))) }
         if flash != .off {
             all.append(("Flash", (flash == .auto ? "Fires when it is dark." : "Fires with every photo.")
                         + (model.handLens == nil ? " It focuses where you tapped, or by itself." : "")))
@@ -1854,6 +1905,7 @@ struct PhotoModeView: View {
                     if model.focus(atLayerPoint: p) {
                         focused = .init(point: p)
                         (focusing, focusTaps) = (true, focusTaps + 1)
+                        if compensates { (compensating, exposureTaps) = (true, exposureTaps + 1) }
                     }
                 }
                 .onChange(of: look) { model.showLook() }
@@ -1861,7 +1913,11 @@ struct PhotoModeView: View {
             }
             #if targetEnvironment(simulator)
             // No lens to move: the slider all the same.
-            Color.clear.contentShape(Rectangle()).onTapGesture { if !closeMenus() { (focusing, focusTaps) = (true, focusTaps + 1) } }
+            Color.clear.contentShape(Rectangle()).onTapGesture {
+                guard !closeMenus() else { return }
+                (focusing, focusTaps) = (true, focusTaps + 1)
+                if compensates { (compensating, exposureTaps) = (true, exposureTaps + 1) }
+            }
             if let thumb = model.thumbnail {
                 Image(uiImage: thumb).resizable().scaledToFit().opacity(0.6).allowsHitTesting(false)
                     .accessibilityLabel("The last shot")
@@ -1875,6 +1931,16 @@ struct PhotoModeView: View {
             if focusing, exposureMenu == nil, !panoramaOptions, model.panorama.frames.isEmpty {
                 focusSlider.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: AppSettings.shared.hand == .left ? .leading : .trailing)
             }
+            if compensating, compensates, exposureMenu == nil {
+                ExposureSlider(bias: session.bias, tap: exposureTaps, set: { v in
+                    model.setBias(v)
+                    // The focus came with the same tap: it stays as long.
+                    if focusing { focusTaps += 1 }
+                }, gone: { compensating = false })
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: AppSettings.shared.hand == .left ? .trailing : .leading)
+            }
+            if horizon, !panoramaOn, model.state == .ready || model.state == .taking { HorizonView(front: lens == .front) }
             switch model.state {
             case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
             case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).multilineTextAlignment(.center).padding(16)

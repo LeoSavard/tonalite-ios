@@ -16,7 +16,7 @@
 # What every page stands on: one test of each part, and the bugs found before.
 @wide Regress OnThePhoto CameraScreensCrawl LibraryCrawl TimelineCrawl VideoLibraryCrawl
 
-App/Tonalite/PhotoCamera.swift @photo-camera OnThePhoto/testPinchAndDoubleTapZoom
+App/Tonalite/PhotoCamera.swift @photo-camera HorizonCrawl OnThePhoto/testPinchAndDoubleTapZoom
 App/Tonalite/PhotoExposure.swift @photo-camera
 App/Tonalite/PhotoPanorama.swift LibraryCrawl CameraScreensCrawl ServerPanoramasCrawl
 App/Tonalite/PhotoLook.swift LookCrawl
@@ -119,6 +119,8 @@ App/Tonalite/Resources/* CreditsCrawl
 App/Tonalite/Assets.xcassets/* -
 App/Tonalite/PrivacyInfo.xcprivacy -
 
+Packages/TonaliteKit/Sources/Capture/HorizonView.swift HorizonCrawl
+Packages/TonaliteKit/Sources/Capture/ExposureSlider.swift HorizonCrawl
 Packages/TonaliteKit/Sources/Capture/Still*.swift @photo-camera
 Packages/TonaliteKit/Sources/Capture/Flash*.swift @photo-camera
 Packages/TonaliteKit/Sources/Capture/*.swift @video-camera @photo-camera

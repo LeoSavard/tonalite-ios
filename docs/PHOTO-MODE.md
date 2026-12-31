@@ -414,10 +414,30 @@ scope, Shutter, ISO and Mode, then the lenses one over the other beside the shut
 video under it. iOS keeps as much clear at the edge without the island as at the one with it; at the right both cameras take that
 strip back (`CameraEdges.used`). `testPhotoModeSideways` holds it to this, turned both ways.
 
+**The exposure slider** (`Capture/ExposureSlider.swift`; the owner, 2026-12-31: "There also needs to be a quick way to set exposure
+compensation without using the Camera Control interface"), in photo and in video: at the edge across from the focus slider, and
+like it. A tap on the picture brings both; in photo its own glyph over the picture (±, or the stops once there are any) brings it
+alone, and puts it away. Brighter up, three stops each way by thirds, a tick felt at each (not while a take records, whose sound
+would have it); its top says the stops and gives the exposure back. It leaves four seconds after the last touch; what was set stays,
+and is Camera Control's too. Not there where nothing of the exposure is the camera's: a shutter or an ISO by hand in photo, both in
+video. The video camera's Exposure tile is as it was.
+
+**The virtual horizon** (`Capture/HorizonView.swift`, the numbers in `Still/Horizon.swift`; the owner, 2026-12-31: "I like the Nikon D5's
+virtual horizon that shows a plane ahead of the camera if it pitches forward and back, and that is held in a compass that shows angle
+on the roll axis"), over the picture's middle in photo (a glyph beside the compensation's) and in video (Tools, Level); one
+switch for both, kept. A compass with a mark each ten degrees, on which the horizon's two ends show the roll; in it the level
+ground ahead, which rises as the camera points down (35° take it to the compass's edge); the camera's own wings stand still in
+the middle. What is level is green, within 0.7°; the words under it say the rest ("Roll 6° · Down 9°"). The roll is from the
+nearest way of holding the phone square, so a screen locked upright is level held sideways too. Within 25° of straight down or
+up there is no horizon to show: a square with the paper's plane, as over a print (docs/PRINT.md, "The plane"), flat when the phone
+is. From the phone's motion at 60 a second, read only while it shows. Not in a panorama, whose own guide has the middle, and
+not in the photo: only over it. The simulator's stands as it is told (`-horizon.roll 7 -horizon.pitch m9`, m for minus). `HorizonCrawl`
+walks both.
+
 **Camera Control**, the button on the phone's side (`Capture/HardwareButton.swift`; the owner, 2026-12-25), in photo and in video: a
 light press shows Exposure (the compensation, three stops either way) or Focus (as the focus slider), a slide on it moves the one
 shown, and a press is the shutter, as the volume buttons are (in video not while the sound is heard in headphones, whose volume
-they are). In photo mode a compensation shows on the picture while there is one, and a tap there takes it back. Settings, Camera
+they are). In photo mode the compensation shows on its glyph over the picture, whoever set it (the exposure slider, above). Settings, Camera
 has it off. The simulator has no such button: **not tried on the phone yet**.
 
 **What a setting does** (`Capture/SettingNotes.swift`; the owner, 2026-12-26) is no longer a paragraph at a menu's foot, in photo or

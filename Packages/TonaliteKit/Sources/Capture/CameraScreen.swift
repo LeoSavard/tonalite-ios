@@ -530,6 +530,8 @@ public final class CameraModel: ObservableObject {
     /// The focus slider beside the picture (FocusSlider.swift), since the last tap.
     @Published public var focusing = false
     public private(set) var focusTaps = 0
+    /// Another control beside the picture was touched: what came with the tap stays its few seconds more.
+    public func touchedFocus() { focusTaps += 1 }
     private var focusedAt = CGPoint(x: 0.5, y: 0.5)
 
     /// Lock was tapped, and the lens has not stopped yet.
@@ -843,6 +845,10 @@ public struct CameraView: View {
     @State private var recording = false
     /// The recorder's own figures (the GPU, frames, the meter) under the controls, for tests; off for shooting.
     @AppStorage("camera.details") private var details = false
+    /// The virtual horizon over the picture, the photo camera's too (HorizonView.swift).
+    @AppStorage(HorizonView.key) private var horizon = false
+    /// The exposure's slider came with the last tap on the picture, and has not left yet.
+    @State private var compensating = false
     /// Held sideways, the controls against the left edge rather than the right (Settings → Hand, left-handed), as the
     /// editor's tools are.
     public var controlsOnLeft: Bool
@@ -988,6 +994,16 @@ public struct CameraView: View {
                         .padding(8)
                 }
             }
+            // Across from it, the exposure's compensation, where the camera chooses anything of the exposure (ExposureSlider.swift).
+            .overlay(alignment: controlsOnLeft ? .trailing : .leading) {
+                if compensating, open == nil, model.controls.shutter == .auto || model.controls.iso <= 0 {
+                    ExposureSlider(bias: model.bias, range: model.biasRange, tap: model.focusTaps, ticks: model.state != .recording,
+                                   set: { model.setBias($0); if model.focusing { model.touchedFocus() } }, gone: { compensating = false })
+                        .padding(8)
+                }
+            }
+            .onChange(of: model.focusTaps) { compensating = true }
+            .overlay { if horizon, model.state != .starting { HorizonView(front: model.lens == .front) } }
             .overlay(alignment: .topTrailing) {
                 // The waveform, small, over the picture's corner; in the grid's place in the monitoring view.
                 if showsWaveform && !monitorView { waveOverlay.padding(8) }
@@ -1407,6 +1423,11 @@ public struct CameraView: View {
                     choice("SDR", model.look == .standard) { model.setMonitor(look: .standard) }
                     choice("Final", model.look == .rendered) { model.setMonitor(look: .rendered) }
                 }
+            }
+            toolRow("Level") {
+                choice("Virtual horizon", horizon) { horizon.toggle() }
+                    .accessibilityAddTraits(horizon ? .isSelected : [])
+                    .identified("camera.horizon")
             }
             if !model.levels.isEmpty {
                 toolRow("Listen") {
