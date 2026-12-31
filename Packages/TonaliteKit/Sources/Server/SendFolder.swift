@@ -26,7 +26,7 @@ public struct FolderFile: Equatable, Sendable {
 public enum SendFolder {
     /// Every file under `folder`, its path beginning with `name` (`NIKON D850/DCIM/100NIKON/DSC_0001.NEF`), by path. As the
     /// web's tool lists a folder: a hidden folder is not entered (`.Spotlight-V100`, `.Trashes`), a hidden file is listed, for
-    /// the server to say that it leaves it out. A link is followed nowhere. Throws where the folder itself can't be read.
+    /// the server to say that it leaves it out (but a Mac's `._…`, which Apple's own listing passes over). A link is followed nowhere. Throws where the folder itself can't be read.
     public static func files(in folder: URL, named name: String, timeZone: TimeZone = .current) throws -> [FolderFile] {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
         var out: [FolderFile] = []
@@ -91,14 +91,17 @@ public struct FolderPlan: Equatable, Sendable {
     public var panoramas: Int { Set(plan.files.filter { $0.kind == "panorama" && $0.state == .send }.compactMap(\.package)).count }
 
     /// "12 photos, 3 videos, 1 take to send".
-    public var summary: String {
+    public var summary: String { what.map { $0 + " to send" } ?? "Nothing to send" }
+
+    /// "12 photos, 3 videos, 1 take"; nil where nothing goes.
+    public var what: String? {
         let going = toSend
         func n(_ kinds: Set<String>) -> Int { going.count { kinds.contains($0.kind) } }
         let takes = Set(going.filter { $0.kind == "take" }.map { "\($0.day ?? "")/\($0.take ?? "")" }).count
         let what = [(n(["photo"]), "photo"), (n(["video", "export"]), "video"), (n(["picture"]), "picture"), (takes, "take"), (panoramas, "panorama")]
             .filter { $0.0 > 0 }.map { Self.count($0.0, $0.1) }
-        if what.isEmpty, !going.isEmpty { return Self.count(going.count, "file") + " to send" }
-        return what.isEmpty ? "Nothing to send" : what.joined(separator: ", ") + " to send"
+        if what.isEmpty { return going.isEmpty ? nil : Self.count(going.count, "file") }
+        return what.joined(separator: ", ")
     }
 
     /// "4 already there · 2 not a photo or a video · 3 left out"; nil where every file goes.

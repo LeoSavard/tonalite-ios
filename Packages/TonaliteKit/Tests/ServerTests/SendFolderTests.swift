@@ -26,7 +26,7 @@ private func card() throws -> URL {
     try put("DCIM/100NIKON/DSC_0001.NEF", 1_300_000, 1)
     try put("DCIM/100NIKON/DSC_0001.XMP", 200, 2)
     try put("DCIM/100NIKON/DSC_0002.NEF", 40_000, 3)
-    try put("DCIM/100NIKON/._DSC_0001.NEF", 40, 4)
+    try put("DCIM/100NIKON/.DSC_0001.NEF", 40, 4)
     try put("PRIVATE/M4ROOT/CLIP/C0001.MP4", 50_000, 5)
     try put(".Trashes/DSC_0009.NEF", 10, 6)
     return top
@@ -36,7 +36,7 @@ private func card() throws -> URL {
     let top = try card()
     defer { try? FileManager.default.removeItem(at: top) }
     let files = try SendFolder.files(in: top, named: "NIKON D850", timeZone: TimeZone(secondsFromGMT: 0)!)
-    #expect(files.map(\.listed.path) == ["NIKON D850/DCIM/100NIKON/._DSC_0001.NEF", "NIKON D850/DCIM/100NIKON/DSC_0001.NEF",
+    #expect(files.map(\.listed.path) == ["NIKON D850/DCIM/100NIKON/.DSC_0001.NEF", "NIKON D850/DCIM/100NIKON/DSC_0001.NEF",
                                          "NIKON D850/DCIM/100NIKON/DSC_0001.XMP", "NIKON D850/DCIM/100NIKON/DSC_0002.NEF",
                                          "NIKON D850/PRIVATE/M4ROOT/CLIP/C0001.MP4"],
             "a hidden folder is not entered; a hidden file is listed, for the server to leave out")

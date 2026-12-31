@@ -217,7 +217,11 @@ final class FolderSender {
             return false
         }
         let began = Date(), files = files, merge: PanoramaMergeWhen = mergeOnArrival ? .arrival : .later, client = client
+        // What the engine says, in its order, read to the last word before the end is told.
+        let (events, say) = AsyncStream.makeStream(of: FolderSendEvent.self)
+        let heard = Task { for await e in events { hear(e, mine, told) } }
         let task = Task { [self] in
+            defer { say.finish() }
             if again {
                 // What it was chosen to do, kept; what is there now, the server's to say.
                 let fresh = try await ask()
@@ -227,14 +231,14 @@ final class FolderSender {
                 }
                 for (path, s) in standings where s != .sent && going.contains(path) { standings[path] = .waiting }
                 guard let plan else { return }
-                try await client.sendFolder(FolderPlan(fresh.plan, exports: plan.exports), files: files, merge: merge, folder: folder, server: server, token: token,
-                                            hear(told))
+                try await client.sendFolder(FolderPlan(fresh.plan, exports: plan.exports), files: files, merge: merge, folder: folder, server: server, token: token) { say.yield($0) }
             } else if let plan {
-                try await client.sendFolder(plan, files: files, merge: merge, folder: folder, server: server, token: token, hear(told))
+                try await client.sendFolder(plan, files: files, merge: merge, folder: folder, server: server, token: token) { say.yield($0) }
             }
         }
         work = task
         let result = await task.result
+        await heard.value
         // Paused, or another folder since.
         guard phase == .sending, self.folder == folder, mine == runs else {
             Diagnostics.note(String(format: "send: a folder stopped after %.0f s, %d sent", Date().timeIntervalSince(began), sentCount))
@@ -253,27 +257,16 @@ final class FolderSender {
         }
     }
 
-    /// The engine's events, from its tasks, into the standings, and the whole's share to the system's own screen.
-    private func hear(_ told: @escaping (Double, String) -> Void) -> @Sendable (FolderSendEvent) -> Void {
-        let say = OnMain(told)
-        return { [weak self] e in
-            Task { @MainActor in
-                guard let self, self.phase == .sending else { return }
-                switch e {
-                case .reading(let path): self.standings[path] = .reading
-                case .at(let path, let bytes): self.standings[path] = .going(bytes)
-                case .sent(let path, _): self.standings[path] = .sent
-                case .failed(let path, let why): self.standings[path] = .failed(why)
-                }
-                say.body(self.share, "\(self.sentCount) of \(FolderPlan.count(self.plan?.toSend.count ?? 0, "file"))")
-            }
+    /// The engine's word on a file into the standings, and the whole's share to the system's own screen.
+    private func hear(_ e: FolderSendEvent, _ mine: Int, _ told: (Double, String) -> Void) {
+        guard phase == .sending, mine == runs else { return }
+        switch e {
+        case .reading(let path): standings[path] = .reading
+        case .at(let path, let bytes): standings[path] = .going(bytes)
+        case .sent(let path, _): standings[path] = .sent
+        case .failed(let path, let why): standings[path] = .failed(why)
         }
-    }
-
-    /// A main actor's closure, carried by one that is not and called on the main actor alone.
-    private final class OnMain: @unchecked Sendable {
-        let body: (Double, String) -> Void
-        init(_ body: @escaping (Double, String) -> Void) { self.body = body }
+        told(share, "\(sentCount) of \(FolderPlan.count(plan?.toSend.count ?? 0, "file"))")
     }
 }
 

@@ -155,7 +155,7 @@ struct SendPage: View {
             card {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(sender.name).font(.footnote).lineLimit(1).truncationMode(.middle)
-                    Text(plan.summary).font(.body.weight(.medium)).foregroundStyle(Color.fg).identified("send.summary")
+                    Text(sender.phase == .planned ? plan.summary : plan.what ?? plan.summary).font(.body.weight(.medium)).foregroundStyle(Color.fg).identified("send.summary")
                     if let others = plan.others { Text(others).font(.footnote) }
                     if plan.bytes > 0 {
                         Text(Self.size(plan.bytes) + (plan.plan.space.map { " · \(Self.size($0.free)) free there" } ?? ""))
