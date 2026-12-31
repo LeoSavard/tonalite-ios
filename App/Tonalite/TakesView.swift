@@ -14,6 +14,7 @@
 import AVKit
 import BackgroundTasks
 import Capture
+import Library
 import Network
 import Observation
 import Photos
@@ -392,9 +393,9 @@ final class TakesModel {
             return
         }
         do {
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: film, options: nil)
-            }
+            // Not a change block written here: it would be the main actor's, Photos runs it on a queue of its own, and
+            // Swift's check then stops the app (Library's `perform`).
+            try await PhotoLibrary.addVideo(file: film)
             notice = "Saved to Photos."
         } catch {
             notice = "Couldn’t save to Photos: \(error.localizedDescription)"

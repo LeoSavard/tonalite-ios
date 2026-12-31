@@ -96,3 +96,11 @@ private func found(_ pattern: String, but allowed: (String, String) -> Bool = { 
         #expect(long.isEmpty, "\(long.joined(separator: "\n"))")
     }
 }
+
+/// Photos runs a change block on a queue of its own. One written in the app's screens belongs to the main actor, and
+/// Swift's check stops the app the moment Photos runs it (saving a developed film to Photos did, until 2026-12-30): a
+/// change goes through Library's `PhotoLibrary`, whose block belongs to no actor.
+@Test("No change to Photos is written in the screens") func photosChangesGoThroughTheLibrary() {
+    let own = found(#"performChanges"#)
+    #expect(own.isEmpty, "\(own.joined(separator: "\n"))")
+}

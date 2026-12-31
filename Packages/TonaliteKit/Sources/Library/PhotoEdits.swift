@@ -91,6 +91,11 @@ extension PhotoLibrary {
         try await perform(.create(file))
     }
 
+    /// Adds a movie to the library as a video of its own (a developed take). The caller has asked for leave to add.
+    public static func addVideo(file: URL) async throws {
+        try await perform(.film(file))
+    }
+
     /// Takes the photo back to its original, whoever edited it.
     @MainActor
     public static func revert(localIdentifier: String) async throws {
@@ -126,6 +131,7 @@ extension PhotoLibrary {
                 let options = PHAssetResourceCreationOptions()
                 options.originalFilename = file.lastPathComponent
                 PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: options)
+            case .film(let file): PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: file, options: nil)
             }
         }
     }
@@ -136,6 +142,7 @@ extension PhotoLibrary {
         case edit(PHAsset, PHContentEditingOutput)
         case revert(PHAsset)
         case create(URL)
+        case film(URL)
     }
 
     /// Carries the editing input from PhotoKit's callback, which runs on the main thread, back to the caller there.
