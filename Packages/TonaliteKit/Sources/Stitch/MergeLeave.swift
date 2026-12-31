@@ -25,6 +25,8 @@ public final class MergeLeave: @unchecked Sendable {
     /// Gives the system's task back, with whether the merge went well; nil once it has been, or where none was lent.
     private var giveBack: ((Bool) -> Void)?
     private let say: @Sendable (String) -> Void
+    /// Under the condition: the merge stands still now.
+    private var stands = false
 
     /// `giveBack`: the system's task, ended; nil without one.
     public init(say: @escaping @Sendable (String) -> Void = { _ in }, giveBack: ((Bool) -> Void)?) {
@@ -33,6 +35,9 @@ public final class MergeLeave: @unchecked Sendable {
 
     /// The system's task is still the merge's.
     public var lent: Bool { Self.screen.withLock { giveBack != nil } }
+
+    /// The merge stands still, waiting for the app.
+    var standing: Bool { Self.screen.withLock { stands } }
 
     /// The merge is over: the task given back, if it still is the merge's.
     public func end(well: Bool) { take()?(well) }
@@ -60,7 +65,9 @@ public final class MergeLeave: @unchecked Sendable {
         Self.screen.lock()
         guard Self.away, giveBack == nil else { return Self.screen.unlock() }
         let began = Date()
+        stands = true
         while Self.away, giveBack == nil { Self.screen.wait() }
+        stands = false
         Self.screen.unlock()
         say(String(format: "merge: goes on, after %.0f s with the app away", Date().timeIntervalSince(began)))
     }

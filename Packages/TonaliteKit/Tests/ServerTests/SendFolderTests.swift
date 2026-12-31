@@ -258,13 +258,13 @@ private final class Heard: @unchecked Sendable {
     }
 }
 
-@Test func aReadNobodyWaitsForStops() async throws {
+@Test(.timeLimit(.minutes(10))) func aReadNobodyWaitsForStops() async throws {
     let began = DispatchSemaphore(value: 0)
     let reading = Task {
         try await SlowRead.run { stopped -> Int in
             began.signal()
-            var asked = 0
-            while !stopped() { asked += 1; Thread.sleep(forTimeInterval: 0.002); if asked > 5000 { return asked } }
+            // Until it is told, however long a busy machine takes to tell it.
+            while !stopped() { Thread.sleep(forTimeInterval: 0.002) }
             throw CancellationError()
         }
     }

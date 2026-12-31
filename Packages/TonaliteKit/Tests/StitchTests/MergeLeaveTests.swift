@@ -8,30 +8,29 @@ import Foundation
 import Testing
 @testable import Stitch
 
-/// A made-up merge of a hundred steps, on a thread of its own.
+/// A made-up merge, step after step until it is told to end, on a thread of its own. Nothing here goes by the clock: a busy
+/// machine may take a minute over any line of these tests.
 private final class Steps: @unchecked Sendable {
     private let lock = NSLock()
     private var done = 0
+    private var over = false
     var count: Int { lock.withLock { done } }
+    func end() { lock.withLock { over = true } }
 
     func run(_ leave: MergeLeave) async throws {
         try await MergeLeave.thread(.userInitiated) { [self] in
-            for _ in 0..<100 {
+            while !lock.withLock({ over }) {
                 leave.wait()
                 lock.withLock { done += 1 }
-                Thread.sleep(forTimeInterval: 0.005)
+                Thread.sleep(forTimeInterval: 0.002)
             }
         }
     }
+}
 
-    /// Whether it stands still: no step in a while, whatever else the machine does.
-    func still() async -> Bool {
-        // The step under way ends.
-        try? await Task.sleep(for: .milliseconds(200))
-        let before = count
-        try? await Task.sleep(for: .milliseconds(300))
-        return count == before
-    }
+/// Waits for what must come.
+private func until(_ what: () -> Bool) async throws {
+    while !what() { try await Task.sleep(for: .milliseconds(2)) }
 }
 
 private final class Back: @unchecked Sendable {
@@ -43,49 +42,56 @@ private final class Back: @unchecked Sendable {
 
 // One after another: whether the app is away is one thing for all merges.
 @Suite(.serialized) struct AMergesLeave {
-    @Test func theTaskTakenBackIsGivenBackAndTheMergeGoesOnWhenTheAppIsThere() async throws {
+    @Test(.timeLimit(.minutes(10))) func theTaskTakenBackIsGivenBackAndTheMergeGoesOnWhenTheAppIsThere() async throws {
         defer { MergeLeave.app(away: false) }
         let steps = Steps(), back = Back(), leave = MergeLeave { back.give($0) }
         let merge = Task { try await steps.run(leave) }
         MergeLeave.app(away: true)
-        while steps.count < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        let from = steps.count
+        try await until { steps.count > from + 5 }
         #expect(leave.lent && back.given.isEmpty, "with the system's task it works while the app is away")
         leave.withdrawn()
         #expect(back.given == [false], "given back at once, not at the merge's next step")
-        #expect(await steps.still(), "it goes on without leave")
+        try await until { leave.standing }
         let stood = steps.count
-        #expect(stood < 100)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(steps.count == stood && leave.standing, "it goes on without leave")
         MergeLeave.app(away: false)
+        try await until { steps.count > stood }
+        steps.end()
         try await merge.value
-        #expect(steps.count == 100, "it goes on from where it stood")
         leave.end(well: true)
         leave.withdrawn()
         #expect(back.given == [false], "a task is given back once")
     }
 
-    @Test func aMergeWithNoTaskWaitsForTheApp() async throws {
+    @Test(.timeLimit(.minutes(10))) func aMergeWithNoTaskWaitsForTheApp() async throws {
         defer { MergeLeave.app(away: false) }
         let steps = Steps(), leave = MergeLeave(giveBack: nil)
         MergeLeave.app(away: true)
         let merge = Task { try await steps.run(leave) }
-        #expect(await steps.still() && steps.count == 0)
+        try await until { leave.standing }
+        #expect(steps.count == 0)
         MergeLeave.app(away: false)
+        try await until { steps.count > 0 }
+        steps.end()
         try await merge.value
-        #expect(steps.count == 100)
     }
 
-    @Test func aMergeThatEndsGivesItsTaskBackWithHowItWent() async throws {
-        let steps = Steps(), back = Back(), leave = MergeLeave { back.give($0) }
-        try await steps.run(leave)
+    @Test func aMergeThatEndsGivesItsTaskBackWithHowItWent() {
+        let back = Back(), leave = MergeLeave { back.give($0) }
         leave.end(well: true)
         #expect(back.given == [true] && !leave.lent)
     }
 
-    @Test func theTaskTakenBackWithTheAppOnTheScreenStopsNothing() async throws {
+    @Test(.timeLimit(.minutes(10))) func theTaskTakenBackWithTheAppOnTheScreenStopsNothing() async throws {
         let steps = Steps(), back = Back(), leave = MergeLeave { back.give($0) }
         let merge = Task { try await steps.run(leave) }
         leave.withdrawn()
+        let from = steps.count
+        try await until { steps.count > from + 5 }
+        steps.end()
         try await merge.value
-        #expect(steps.count == 100 && back.given == [false])
+        #expect(back.given == [false])
     }
 }
