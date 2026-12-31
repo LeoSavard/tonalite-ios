@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Panoramas on their way to your server, and what it has made of them, for the panoramas' page (ServerPanoramas.swift)
-// and the library's tiles (ShotLibrary.swift). One goes at a time; it goes on when its page is closed, and when the app
+// What is taken with the app's photo camera on its way to your server: panoramas, and what it has made of them, for the
+// panoramas' page (ServerPanoramas.swift) and the library's tiles (ShotLibrary.swift); and every other shot, as a photo
+// among the server's own (the owner, 2026-12-30: "add the "send to server" feature"). One goes at a time; it goes on when its page is closed, and when the app
 // leaves the screen ("Sending the app to the background doesn't keep transfers running", the owner, 2026-12-24): a
 // continued processing task, as a take's sending is (TakesView.swift). What the system stops waits, and goes on when
 // the app is in front again; the server keeps what has arrived.
@@ -21,7 +22,34 @@ final class PanoramaSender {
     struct Job: Identifiable {
         let folder: URL
         let names: [String]
+        /// A photo's words for the screen ("Low light"); nil, a panorama.
+        var photo: String?
         var id: String { folder.lastPathComponent }
+        var what: String { photo ?? "Panorama" }
+    }
+
+    /// The photos sent, by their shots' folders: the file and its size, as it was sent. One merged since is another.
+    private(set) var sent = UserDefaults.standard.dictionary(forKey: sentKey) as? [String: String] ?? [:]
+    private static let sentKey = "shots.sent"
+    nonisolated private static func mark(_ url: URL) -> String {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
+        return "\(url.lastPathComponent) \(size?.int64Value ?? 0)"
+    }
+
+    /// The picture of a shot is on the server, as this phone sent it.
+    func has(_ picture: URL) -> Bool {
+        guard let was = sent[picture.deletingLastPathComponent().lastPathComponent] else { return false }
+        return was == Self.mark(picture)
+    }
+
+    /// Sends a shot's picture: its merge, or its one frame.
+    func send(photo picture: URL, title: String) {
+        let folder = picture.deletingLastPathComponent(), id = folder.lastPathComponent
+        guard going[id] == nil, YourServer.shared.credentials != nil else { return }
+        failures[id] = nil
+        going[id] = PanoramaSendProgress(file: "", sent: 0, total: 0)
+        waiting.append(Job(folder: folder, names: [picture.lastPathComponent], photo: title))
+        begin()
     }
 
     /// What goes or waits, by package: how far.
@@ -93,7 +121,7 @@ final class PanoramaSender {
         if continued() { return }
         // While the app is open; a little longer if it leaves the screen.
         Task {
-            let grace = UIApplication.shared.beginBackgroundTask(withName: "Sending panoramas") { [weak self] in self?.interrupt() }
+            let grace = UIApplication.shared.beginBackgroundTask(withName: "Sending to your server") { [weak self] in self?.interrupt() }
             await run(nil)
             UIApplication.shared.endBackgroundTask(grace)
         }
@@ -151,26 +179,29 @@ final class PanoramaSender {
             let job = waiting.removeFirst()
             current = job
             let began = Date()
-            Diagnostics.note("send: a panorama, \(job.names.count) files, \(waiting.count) more waiting")
+            let kind = job.photo == nil ? "the panorama" : "the photo"
+            Diagnostics.note("send: \(kind), \(job.names.count) files, \(waiting.count) more waiting")
+            let told: (PanoramaSendProgress) -> Void = { [weak self] p in
+                guard let self, current?.id == job.id else { return }
+                going[job.id] = p
+                let all = Double(done + waiting.count + 1)
+                box?.task.progress.completedUnitCount = Int64((Double(done) + p.share) / all * 1000)
+                box?.task.updateTitle("Sending to your server", subtitle: "\(job.what), \(Int((p.share * 100).rounded(.down))) %")
+            }
             let task = Task {
+                if job.photo != nil { return try await client.sendShot(folder: job.folder, names: job.names, server: server, token: token, told) }
                 guard let from = await Task.detached(operation: { Self.source(job.folder, names: job.names) }).value else {
                     throw PanoramaSendError.missing(Shot.mergedName(in: job.folder))
                 }
                 defer { if from != job.folder { try? FileManager.default.removeItem(at: from) } }
-                _ = try await client.sendPanorama(folder: from, names: job.names, server: server, token: token) { [weak self] p in
-                    guard let self, current?.id == job.id else { return }
-                    going[job.id] = p
-                    let all = Double(done + waiting.count + 1)
-                    box?.task.progress.completedUnitCount = Int64((Double(done) + p.share) / all * 1000)
-                    box?.task.updateTitle("Sending to your server", subtitle: "Panorama, \(Int((p.share * 100).rounded(.down))) %")
-                }
+                _ = try await client.sendPanorama(folder: from, names: job.names, server: server, token: token, told)
             }
             work = task
             let result = await task.result
             work = nil
             // Not the one going any more: stopped, by the person (`pause`) or the system (`interrupt`).
             guard current?.id == job.id else {
-                Diagnostics.note(String(format: "send: the panorama stopped after %.0f s", Date().timeIntervalSince(began)))
+                Diagnostics.note(String(format: "send: \(kind) stopped after %.0f s", Date().timeIntervalSince(began)))
                 if waiting.first?.id == job.id { return }
                 continue
             }
@@ -179,9 +210,13 @@ final class PanoramaSender {
             done += 1
             if case .failure(let error) = result {
                 failures[job.id] = "\(error)"
-                Diagnostics.note("send: the panorama: \(Diagnostics.why(error))")
+                Diagnostics.note("send: \(kind): \(Diagnostics.why(error))")
             } else {
-                Diagnostics.note(String(format: "send: the panorama is on the server, %.0f s", Date().timeIntervalSince(began)))
+                if job.photo != nil, let name = job.names.first {
+                    sent[job.id] = Self.mark(job.folder.appendingPathComponent(name))
+                    UserDefaults.standard.set(sent, forKey: Self.sentKey)
+                }
+                Diagnostics.note(String(format: "send: \(kind) is on the server, %.0f s", Date().timeIntervalSince(began)))
             }
             ended += 1
         }

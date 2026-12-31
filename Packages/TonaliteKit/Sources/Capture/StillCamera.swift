@@ -12,6 +12,7 @@
 #if canImport(Metal)  // the GPU and the camera: Apple's platforms only; on Linux this compiles to nothing (docs/CI.md)
 #if os(iOS)  // the camera: the iPhone only
 import AVFoundation
+import Catching
 import CoreMedia
 import CoreVideo
 import ImageIO
@@ -199,6 +200,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Opens the cameras and starts them. Blocks: call it off the main thread.
     public func open() throws {
+        // The camera before this one lets go of its session first. Several at once is what the front camera was opened into
+        // on 2026-12-30, and what the framework then raised stopped the app.
+        let handed = CameraHandover.waitUntilFree()
+        if !handed.free || handed.waited > 0.3 {
+            say(String(format: "photo: waited %.1f s for the camera before", handed.waited) + (handed.free ? "" : ", which has not let go"))
+        }
         hold = CameraHandover.Hold()
         say("photo: opening, lens \(options.lens.label)" + (options.depth ? ", depth" : "") + (options.threeCameras ? ", three cameras" : "") + (options.series ? ", a series" : ""))
         let asked = DispatchSemaphore(value: 0)
@@ -314,7 +321,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
         attachButton()
         say("photo: the session starts")
-        session.startRunning()
+        try Self.caught("the camera's session did not start", say) { session.startRunning() }
         say("photo: the session runs: \(session.isRunning)")
         watchWhite(main)
         // For a series' `motion.csv`, with what came before the press; a panorama has a reader of its own.
@@ -367,7 +374,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         session = multi ? AVCaptureMultiCamSession() : AVCaptureSession()
         session.beginConfiguration()
         var committed = false
-        defer { if !committed { session.commitConfiguration() } }
+        defer { if !committed { try? commit("a camera") } }
         if !multi { session.sessionPreset = .inputPriority }
         for c in cameras {
             let dev = devices[c]!
@@ -408,8 +415,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 try addDepth(from: lidarInput, multi: multi)
             }
         }
-        session.commitConfiguration()
         committed = true
+        try commit("its inputs and outputs")
         // Formats and rates, the cost read once each is set: the other cameras step down first, then the main one.
         var tried: [String] = []
         for rate in [30, 24, 15] {
@@ -591,12 +598,30 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Each output's frames as 'btp2', which it offers once its camera runs a 'btp2' format.
     private func rawFrames() throws {
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
-        for out in videoOutputs {
-            let c = outputs[ObjectIdentifier(out)]?.label ?? "a"
-            guard out.availableVideoPixelFormatTypes.contains(Self.btp2) else { throw err("'btp2' not offered for the \(c) camera") }
-            out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
+        let set = Result {
+            for out in videoOutputs {
+                let c = outputs[ObjectIdentifier(out)]?.label ?? "a"
+                guard out.availableVideoPixelFormatTypes.contains(Self.btp2) else { throw err("'btp2' not offered for the \(c) camera") }
+                out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: Self.btp2]
+            }
         }
+        try commit("its frames as 'btp2'")
+        try set.get()
+    }
+
+    /// The session's changes put in place. What the framework raises against them is an error here, said in the diary, and not
+    /// the end of the app.
+    private func commit(_ what: String) throws {
+        let session = session
+        try Self.caught("the camera did not take \(what)", say) { session.commitConfiguration() }
+    }
+
+    /// One call of the camera's framework: what it raises, as an error.
+    private static func caught(_ what: String, _ say: (String) -> Void, _ body: () -> Void) throws {
+        guard let e = TonaliteCaught(body) else { return }
+        let why = "\(what): \(e.name.rawValue): \(e.reason ?? "no reason given")"
+        say("photo: RAISED, " + why)
+        throw NSError(domain: "StillCamera", code: 2, userInfo: [NSLocalizedDescriptionKey: why])
     }
 
     private func withinCost() -> Bool {
@@ -606,9 +631,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Sets each camera's format, `steps[i]` down from its largest, at `rate`; false if one has none there.
     private func setFormats(rate: Int, steps: [Int]) throws -> Bool {
-        let multi = session is AVCaptureMultiCamSession
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
+        let set = Result { try formats(rate: rate, steps: steps) }
+        try commit("its format")
+        return try set.get()
+    }
+
+    private func formats(rate: Int, steps: [Int]) throws -> Bool {
+        let multi = session is AVCaptureMultiCamSession
         for (i, c) in cameras.enumerated() {
             let dev = devices[c]!
             let all = Self.rawFormats(dev, multi: multi, depth: c == .main && depthWay == .throughLidarCamera)
@@ -863,9 +893,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if dev.isFocusModeSupported(.locked) { dev.focusMode = .locked }
     }
 
+    /// Lets go of the camera. The session first, and nothing before it that waits for anything else: a camera left running
+    /// is in the way of the next.
     public func close() {
-        motion.watch(nil)
-        motion.stop()
         lock.withLock { running = false; pending = nil; newestFrame = nil; photoFormatHeld = false }
         flashGate.withLock { armed = nil }
         arming.async { [weak self] in self?.watchAuto() }
@@ -879,6 +909,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         depthOut.setDelegate(nil, callbackQueue: nil)
         say(String(format: "photo: the session stopped in %.0f ms", (CACurrentMediaTime() - began) * 1000))
         hold = nil
+        motion.watch(nil)
+        motion.stop()
     }
 
     // MARK: Exposure by hand

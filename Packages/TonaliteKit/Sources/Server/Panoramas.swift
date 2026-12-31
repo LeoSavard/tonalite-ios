@@ -401,7 +401,7 @@ public enum PanoramaSendError: Error, Equatable, Sendable, CustomStringConvertib
     public var description: String {
         switch self {
         case let .refused(file, why): "\(file): \(why)"
-        case let .missing(file): "\(file) of the panorama is no longer on this phone."
+        case let .missing(file): "\(file) is no longer on this phone."
         case .planGone: "Your server lost track of what was being sent. Send it again: what arrived is kept."
         }
     }
@@ -498,7 +498,23 @@ extension ServerClient {
                              server: URL, token: String, isolation: isolated (any Actor)? = #isolation,
                              _ progress: (PanoramaSendProgress) -> Void = { _ in }) async throws -> PanoramaPackage {
         let package = folder.lastPathComponent
-        let order = Self.sendingOrder(names)
+        if let last = try await push(folder: folder, order: Self.sendingOrder(names), merge: when, server: server, token: token, progress), last.id == package { return last }
+        return try await panorama(server: server, token: token, id: package)
+    }
+
+    /// Sends photos taken with the app, the files `names` of the shot in `folder` (`low-light-…`, `burst-…`, `shot-…`), to be filed
+    /// among the server's photos by the day they were taken, as Send footage files a photo (docs/VIDEO.md there: `Shots/<shot>/<name>` is a
+    /// photo of the phone's library). In pieces, from where the server has each; what is there already is not sent again, and
+    /// nothing there is replaced.
+    public func sendShot(folder: URL, names: [String], server: URL, token: String, isolation: isolated (any Actor)? = #isolation,
+                         _ progress: (PanoramaSendProgress) -> Void = { _ in }) async throws {
+        _ = try await push(folder: folder, order: names, merge: .later, server: server, token: token, progress)
+    }
+
+    /// The files `order` of `folder`, one after the other, each planned by the server first. The last panorama's package a file
+    /// of it answered.
+    private func push(folder: URL, order: [String], merge when: PanoramaMergeWhen, server: URL, token: String, isolation: isolated (any Actor)? = #isolation,
+                      _ progress: (PanoramaSendProgress) -> Void) async throws -> PanoramaPackage? {
         let files = try Self.pushFiles(folder: folder, names: order)
         let total = files.reduce(0) { $0 + $1.size }
         var plan = try await planPush(server: server, token: token, files: files, panoramaMerge: when)
@@ -543,8 +559,7 @@ extension ServerClient {
             progress(PanoramaSendProgress(file: name, sent: arrived, total: total))
             if let p = standing?.panorama { last = p }
         }
-        if let last, last.id == package { return last }
-        return try await panorama(server: server, token: token, id: package)
+        return last
     }
 
     // MARK: Following it

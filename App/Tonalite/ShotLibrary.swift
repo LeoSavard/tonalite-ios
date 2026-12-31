@@ -169,6 +169,7 @@ private struct ShotTile: View {
     @State private var image: UIImage?
     @State private var sender = PanoramaSender.shared
     @State private var bytes: Int64 = 0
+    @State private var asked: ToSend?
     private var package: String { item.folder.lastPathComponent }
 
     var body: some View {
@@ -252,8 +253,11 @@ private struct ShotTile: View {
                 if YourServer.shared.mergesPanoramas || YourServer.shared.takesFinishedPanoramas {
                     server.padding(.horizontal, 8).padding(.bottom, 8)
                 }
+            } else if YourServer.shared.takesPhotos {
+                photo.padding(.horizontal, 8).padding(.bottom, 8)
             }
         }
+        .sendSheet($asked)
         .background(Color.panel)
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .task(id: item.picture) {
@@ -291,6 +295,42 @@ private struct ShotTile: View {
                 .accessibilityLabel("Merge this panorama again as another projection")
                 .identified("library.merge.again")
             }
+        }
+    }
+
+    /// Any other shot and your server: its picture sent to be a photo among the server's, on its way, or there.
+    private var photo: some View {
+        HStack(spacing: 8) {
+            if let going = sender.going[package] {
+                ProgressView(value: going.share).tint(Color.pick)
+                Button("Pause") { sender.pause(package) }
+                    .controlButton(.quiet)
+                    .accessibilityLabel("Pause sending this \(item.title.lowercased())")
+                    .identified("library.pause")
+            } else if sender.has(item.picture) {
+                Text("On your server").font(.caption).foregroundStyle(Color.fg2)
+                Spacer(minLength: 0)
+            } else {
+                Text(sender.failures[package] ?? (bytes > 0 ? PanoramaWords.bytes(bytes) : "")).font(.caption)
+                    .foregroundStyle(sender.failures[package] == nil ? Color.fg2 : Color.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Send") {
+                    let (picture, title) = (item.picture, item.title)
+                    // What, how much and where it is filed, before it goes (WhereFilesGoView.swift).
+                    asked = ToSend(what: title, bytes: bytes > 0 ? bytes : nil, kinds: [WhereFilesGo.photos], day: FootagePath.day(of: item.taken)) {
+                        sender.send(photo: picture, title: title)
+                    }
+                }
+                .controlButton(.quiet)
+                .accessibilityLabel("Send this \(item.title.lowercased()) to your server")
+                .identified("library.send")
+            }
+        }
+        .frame(minHeight: 44)
+        .task(id: item.picture) {
+            let picture = item.picture
+            bytes = await Task.detached { ((try? FileManager.default.attributesOfItem(atPath: picture.path))?[.size] as? NSNumber)?.int64Value ?? 0 }.value
         }
     }
 

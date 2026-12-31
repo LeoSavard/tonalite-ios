@@ -17,10 +17,90 @@
 # TONALITE_CRAWL_OUT is where the report and screenshots go (default ~/.cache/tonalite-crawl/<time>-<simulator>).
 # TONALITE_DERIVED_DATA is where it builds (default ~/.cache/tonalite-ios-crawl-dd-<simulator>, one a simulator).
 # TONALITE_CRAWL_ONLY runs those tests alone, space-separated ("LutTool MaskTool/testModelMasks"), not the walk.
+# --changed [BASE] works that list out from what changed since BASE (origin/main unless given), what is not committed yet and
+# new files with it, by dev/crawl-map; --list says it, with about how long it takes, and stops. Before a release tag
+# everything runs all the same (docs/TESTING.md).
 # The stress test (App/TonaliteCrawl/Stress.swift; docs/TESTING.md): TONALITE_STRESS_SEED, TONALITE_STRESS_ACTIONS,
 # TONALITE_STRESS_HANG, TONALITE_STRESS_MEMORY_MB, TONALITE_STRESS_ROUNDS and TONALITE_STRESS_MB_A_ROUND are passed on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# --changed [BASE] and --list, before anything of the simulator's.
+changed="" base="" list="" want_base="" rest=()
+for a in "$@"; do
+  if [[ -n "$want_base" && "$a" != -* && ! -e "$a" ]]; then base="$a"; want_base=""; continue; fi
+  want_base=""
+  case "$a" in
+    --changed) changed=1; want_base=1 ;;
+    --list) list=1 ;;
+    *) rest+=("$a") ;;
+  esac
+done
+set -- ${rest[@]+"${rest[@]}"}
+if [[ -n "$list" && -z "$changed" ]]; then echo "crawl: --list goes with --changed" >&2; exit 2; fi
+if [[ -n "$changed" ]]; then
+  base="${base:-origin/main}"
+  git rev-parse --verify --quiet "$base^{commit}" >/dev/null || { echo "crawl: --changed: no commit $base (fetch, or name the base)" >&2; exit 2; }
+  paths="$( { git diff --name-only --no-renames "$base...HEAD"; git diff --name-only --no-renames HEAD; git ls-files --others --exclude-standard; } | sort -u)"
+  # The map read as the shell reads patterns: the first line a path matches.
+  areas=() patterns=() asks=()
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*|'~'*) continue ;; esac
+    if [[ "$line" == @* ]]; then areas+=("$line"); else patterns+=("${line%% *}"); asks+=("${line#* }"); fi
+  done < dev/crawl-map
+  # An area's tests, areas in it too.
+  expand() {
+    local w a
+    for w in "$@"; do
+      if [[ "$w" == @* ]]; then
+        for a in "${areas[@]}"; do if [[ "${a%% *}" == "$w" ]]; then expand ${a#* }; fi; done
+      else echo "$w"; fi
+    done
+  }
+  tests="" missing=""
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    found=""
+    case "$p" in
+      App/TonaliteCrawl/*.swift)
+        # A test changed: itself. What the tests share: those that use it.
+        if [[ -f "$p" ]]; then
+          found="$(sed -nE 's/^final class ([A-Za-z0-9]+): XCTestCase.*/\1/p' "$p" | tr '\n' ' ')"
+          case "$p" in
+            */StandInServer.swift) found="@server TimelineSyncCrawl" ;;
+            */StandIn.swift|*/Crawl.swift) found="@wide" ;;
+          esac
+        fi
+        [[ -n "$found" ]] || found="-" ;;
+      App/Tonalite/*|Packages/TonaliteKit/Sources/*)
+        i=0
+        while [[ $i -lt ${#patterns[@]} ]]; do
+          # shellcheck disable=SC2053  (the pattern is one)
+          if [[ "$p" == ${patterns[$i]} ]]; then found="${asks[$i]}"; break; fi
+          i=$((i + 1))
+        done
+        if [[ -z "$found" ]]; then missing="$missing  $p"$'\n'; continue; fi ;;
+      App/*.xcodeproj/*|App/Tonalite-Info.plist|App/Tonalite.entitlements) found="@wide" ;;
+      *) continue ;;
+    esac
+    echo "  $p -> $found"
+    if [[ "$found" != - ]]; then tests="$tests $(expand $found | tr '\n' ' ')"; fi
+  done <<<"$paths"
+  if [[ -n "$missing" ]]; then printf 'crawl: no line of dev/crawl-map names:\n%s' "$missing" >&2; exit 2; fi
+  # Each once; one test of a class that runs whole anyway is not named beside it. The person's own library and a real server
+  # are not these runs'.
+  tests="$(printf '%s\n' $tests | { grep -vx 'Pairing' || true; } | sort -u)"
+  tests="$(while IFS= read -r t; do
+    if [[ "$t" == */* ]] && printf '%s\n' "$tests" | grep -qx "${t%%/*}"; then continue; fi
+    [[ -z "$t" ]] || echo "$t"
+  done <<<"$tests")"
+  if [[ -z "$tests" ]]; then echo "crawl --changed $base: no screen's test shows what changed; nothing to run"; exit 0; fi
+  seconds="$(while IFS= read -r t; do awk -v t="${t%%/*}" -v one="$t" '$0 ~ /^~/ && $2 == t { print (one ~ /\//) ? 30 : substr($1, 2) }' dev/crawl-map; done <<<"$tests" | awk '{ n += $1 } END { print n + 0 }')"
+  all="$(awk '/^~/ { n += substr($1, 2) } END { print n + 0 }' dev/crawl-map)"
+  echo "crawl --changed $base: $(printf '%s\n' "$tests" | grep -c .) to run, about $(( (seconds + 59) / 60 )) minutes of the whole's $(( all / 60 )): $(echo $tests)"
+  if [[ -n "$list" ]]; then exit 0; fi
+  TONALITE_CRAWL_ONLY="$(echo $tests)"
+fi
 
 sim="${TONALITE_SIMULATOR:-}"
 if [[ -z "$sim" ]]; then

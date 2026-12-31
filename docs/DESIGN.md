@@ -1081,7 +1081,13 @@ person sends as they like.
   and its stack into the diary (the camera's framework throws them for a setting a camera lacks); a trap writes its
   signal and its stack with what a signal's handler may use, then goes on as it would have, so iOS still makes its own
   report; and iOS's account of a crash or a hang (MetricKit, given at the next start) is kept as it comes, the last
-  five. A start after the app did not close by itself says so.
+  five. A start after the app did not close by itself says so. The handlers are functions of no actor and are taken away as they are
+  called: until 2026-12-30 they were the main actor's, and a crash of any other thread trapped again in its own handler, for
+  ever, the app standing still with one core busy (the owner's report of that day, as the front camera was opened).
+- **Whether the workers answer** (`App/Tonalite/Pulse.swift`): while the app is on the screen Dispatch's shared workers and Swift's are asked
+  for a sign of life every ten seconds; when one gives none for eight, the diary says STUCK and where every thread stands,
+  as places in the images they are in. Dispatch gives an app some sixty such threads: when all of them wait, what is asked next
+  never runs, and nothing crashes.
 - **The report** (Settings → Report a problem): the build, the phone's model and iOS, its room, heat and memory; the
   diary's last 400 kB; iOS's last three crash accounts; the camera's last four runs (`log.txt`, the start and the end
   of `events.jsonl`) and what the phone's cameras offer (`cameras.json`). Written as

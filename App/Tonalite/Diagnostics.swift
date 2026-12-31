@@ -21,6 +21,34 @@ import UIKit
 nonisolated(unsafe) private var crashDescriptor: Int32 = -1
 nonisolated(unsafe) private var crashFrames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
 
+// The handlers are functions of the file, of no actor. Written as closures in `begin`, which is the main actor's, they were
+// the main actor's too: Swift checks that as such a closure is called, and off the main thread the check is itself a trap.
+// So a crash of any other thread trapped again in the handler of the trap, for ever: the app stood still, one core busy, and
+// neither closed nor said why (the owner's report, 2026-12-30: the camera's framework raised an exception as the front
+// camera was opened).
+
+/// An exception nobody catches (the camera's framework raises them for a setting a camera lacks): its name, its reason
+/// and where, before the app stops.
+private func uncaught(_ e: NSException) {
+    Diagnostics.note("EXCEPTION \(e.name.rawValue): \(e.reason ?? "")\n" + e.callStackSymbols.prefix(40).joined(separator: "\n"))
+}
+
+/// A trap (a value that should be there and isn't, an index past the end): the signal and where, written with what a
+/// handler may use, then the signal as it would have been, so that iOS still makes its report.
+private func stopped(_ s: Int32) {
+    if crashDescriptor >= 0 {
+        let words: StaticString = "SIGNAL (5 trap, 6 abort, 10 bus, 11 segv): the stack follows\n"
+        _ = write(crashDescriptor, words.utf8Start, words.utf8CodeUnitCount)
+        var digits: (UInt8, UInt8, UInt8) = (UInt8(ascii: "0") + UInt8(s / 10 % 10), UInt8(ascii: "0") + UInt8(s % 10), 10)
+        _ = write(crashDescriptor, &digits, 3)
+        let n = backtrace(&crashFrames, 64)
+        backtrace_symbols_fd(&crashFrames, n, crashDescriptor)
+        fsync(crashDescriptor)
+    }
+    signal(s, SIG_DFL)
+    raise(s)
+}
+
 final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let shared = Diagnostics()
 
@@ -59,29 +87,17 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
             diary.note("the app's code is loaded at \(String(format: "0x%lx", UInt(bitPattern: header))) (\(String(cString: _dyld_get_image_name(0)).split(separator: "/").last ?? ""))")
         }
         crashDescriptor = diary.descriptor
-        // An exception nobody catches (the camera's framework throws them for a setting a camera lacks): its name,
-        // its reason and where, before the app stops.
-        NSSetUncaughtExceptionHandler { e in
-            Diagnostics.note("EXCEPTION \(e.name.rawValue): \(e.reason ?? "")\n" + e.callStackSymbols.prefix(40).joined(separator: "\n"))
-        }
-        // A trap (a value that should be there and isn't, an index past the end): the signal and where, written
-        // with what a handler may use, then the signal as it would have been, so that iOS still makes its report.
+        NSSetUncaughtExceptionHandler(uncaught)
+        // Each handler is taken away as it is called, and does not hold its own signal back: whatever fails inside one ends the
+        // app, as iOS does by itself, and never calls it again.
         for s in [SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE] {
-            signal(s) { s in
-                if crashDescriptor >= 0 {
-                    let words: StaticString = "SIGNAL (5 trap, 6 abort, 10 bus, 11 segv): the stack follows\n"
-                    _ = write(crashDescriptor, words.utf8Start, words.utf8CodeUnitCount)
-                    var digits: [UInt8] = [UInt8(ascii: "0") + UInt8(s / 10 % 10), UInt8(ascii: "0") + UInt8(s % 10), 10]
-                    _ = write(crashDescriptor, &digits, 3)
-                    let n = backtrace(&crashFrames, 64)
-                    backtrace_symbols_fd(&crashFrames, n, crashDescriptor)
-                    fsync(crashDescriptor)
-                }
-                signal(s, SIG_DFL)
-                raise(s)
-            }
+            var action = sigaction()
+            action.__sigaction_u.__sa_handler = stopped
+            action.sa_flags = Int32(bitPattern: UInt32(SA_RESETHAND)) | SA_NODEFER
+            sigaction(s, &action, nil)
         }
         MXMetricManager.shared.add(self)
+        Pulse.shared.begin()
         #if DEBUG
         // The test of the screens stops the app on purpose (`-diagnostics.stop trap`, or `exception`), then reads
         // the report of the next start (TonaliteCrawl's ReportCrawl.swift).
@@ -90,6 +106,15 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
             let nothing: Int? = Int("none")
             diary.note("stopping on purpose: \(nothing!)")
         case "exception": NSException(name: .invalidArgumentException, reason: "stopped on purpose, for the test", userInfo: nil).raise()
+        // The same off the main thread, where most of the app's work is.
+        case "trap-behind":
+            let nothing: Int? = Int("none")
+            Task.detached { Diagnostics.note("stopping on purpose: \(nothing!)") }
+        case "exception-behind":
+            Task.detached { NSException(name: .invalidArgumentException, reason: "stopped on purpose, for the test", userInfo: nil).raise() }
+        // Every shared worker taken for a while: what Pulse.swift is to notice.
+        case "stall":
+            for _ in 0..<200 { DispatchQueue.global(qos: .utility).async { Thread.sleep(forTimeInterval: 25) } }
         default: break
         }
         #endif
@@ -97,6 +122,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
 
     /// The scene's phase: in the background the app may be ended without a word, which is not a crash.
     func scene(active: Bool, background: Bool) {
+        Pulse.shared.watches(active && !background)
         if background {
             UserDefaults.standard.set(false, forKey: Self.runningKey)
             diary.note("in the background")
@@ -164,7 +190,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
         try fm.createDirectory(at: Self.reports, withIntermediateDirectories: true)
         let url = Self.reports.appendingPathComponent("Tonalite-report-\(Self.stamp.string(from: Date())).txt")
         try text.write(to: url, atomically: true, encoding: .utf8)
-        Self.marks = ["SIGNAL (", "EXCEPTION ", "stopped on purpose, for the test", "did not close by itself", "—— start"].filter(text.contains).joined(separator: "|")
+        Self.marks = ["SIGNAL (", "EXCEPTION ", "stopped on purpose, for the test", "did not close by itself", "—— start", "STUCK"].filter(text.contains).joined(separator: "|")
         Self.files(in: Self.reports, prefix: "Tonalite-report-").dropLast(3).forEach { try? fm.removeItem(at: $0) }
         diary.note("a report was made: \(url.lastPathComponent), \(text.utf8.count / 1000) kB")
         return url

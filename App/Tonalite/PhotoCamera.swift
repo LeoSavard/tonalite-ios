@@ -581,9 +581,10 @@ final class PhotoModel {
             (seriesOf, holdingStill) = (0, false)
             state = .ready
             guard let taken else { return }
-            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
-            // Merged behind the camera, which can take the next at once (MergeQueue.swift).
+            // Merged behind the camera, which can take the next at once (MergeQueue.swift). Before the thumbnail, which the merge
+            // has no need of: four shots of 2026-12-30 waited for theirs, and were never merged.
             if last?.folder == folder { mergeBehind() } else { MergeQueue.shared.add(folder, kind: taken.kind) }
+            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
         }
     }
 
@@ -769,10 +770,11 @@ final class PhotoModel {
     #endif
 
     /// The DNG's own preview, turned as the phone was held.
+    /// (Made from the RAW itself until 2026-12-30: two seconds and more of its develop for 240 points, after every shot.)
     nonisolated static func thumbnail(_ url: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
                   kCGImageSourceCreateThumbnailWithTransform: true,
                   kCGImageSourceThumbnailMaxPixelSize: 240,
               ] as CFDictionary) else { return nil }

@@ -25,8 +25,8 @@
 # every test target depending on any of those runs. Package.swift, this script, or anything of the package no target
 # owns → everything. What the tests read outside the package (`contract/`, NOTICE, LICENSE, the app's credits.json
 # and project file → ServerTests; TestSets/ → RenderTests) selects that target. A change under App/ is the app's
-# screens: it is tested by one crawl test (TONALITE_CRAWL_ONLY=<test> dev/crawl; docs/TESTING.md), reminded here and
-# not run. docs/, *.md, dev/ (this script apart), .github/ and the like: no test reads them. A .metal file is its
+# screens: ServerTests' StyleTests read its sources, and its screens' own tests are dev/crawl --changed's
+# (docs/TESTING.md), reminded here and not run. docs/, *.md, dev/ (this script apart), .github/ and the like: no test reads them. A .metal file is its
 # target's like any file, but Linux compiles the Metal modules to nothing: a Mac must run those. `--list` prints the
 # plan (each path → its target; the targets depending on them; the test targets) and stops. Other arguments still
 # go to the test command.
@@ -124,6 +124,9 @@ if [[ -n "$changed" ]]; then
       contract/*|NOTICE|LICENSE|App/Tonalite/Resources/credits.json|App/Tonalite/Resources/NOTICE.txt|App/Tonalite/Resources/LICENSE.txt|App/Tonalite.xcodeproj/project.pbxproj)
         extra+=("ServerTests|$p|ContractTests and CreditsTests read it"); swift_too=1 ;;
       TestSets/*) extra+=("RenderTests|$p|TestSetTests reads it"); swift_too=1 ;;
+      # The style guide is held over the app's sources, and the crawl's map over their names (StyleTests).
+      App/Tonalite/*.swift) app=1; extra+=("ServerTests|$p|StyleTests reads it"); swift_too=1 ;;
+      dev/crawl-map|App/TonaliteCrawl/*.swift) app=1; extra+=("ServerTests|$p|StyleTests reads it"); swift_too=1 ;;
       App/*) app=1; quiet+=("$p -> the app") ;;
       *) quiet+=("$p -> no test reads it") ;;
     esac
@@ -150,7 +153,7 @@ if [[ -n "$changed" ]]; then
   done
   for q in ${quiet[@]+"${quiet[@]}"}; do echo "  $q"; done
   if [[ -n "$app" ]]; then
-    echo "  the app: its screens are tested by one crawl test, on a Mac: TONALITE_CRAWL_ONLY=<test> dev/crawl (docs/TESTING.md)"
+    echo "  the app: its screens' tests, on a Mac: dev/crawl --changed $base (--list says which and how long; docs/TESTING.md)"
   fi
   if [[ -n "$metal" ]]; then
     echo "  .metal: Linux compiles the Metal modules to nothing; their tests mean something on a Mac with Xcode only"

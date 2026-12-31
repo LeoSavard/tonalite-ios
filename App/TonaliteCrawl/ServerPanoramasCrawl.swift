@@ -25,6 +25,44 @@ final class ServerPanoramasCrawl: XCTestCase {
         if !condition() { throw Stopped(description: message()) }
     }
 
+    /// A photo taken here goes to the server from its tile in the library: what, how much and where first, then sent, and
+    /// said to be there, also once the app has started again.
+    @MainActor
+    func testAPhotoOfTheLibraryIsSentToTheServer() async throws {
+        let server = StandInServer()
+        server.panoramas = true
+        server.footageFolder = "Videos"
+        let base = try server.start()
+        defer { server.stop() }
+        let s = try StandIn(self, "photo-send", timeline: false)
+        try await pair(s, with: base)
+        defer { unpair(s) }
+        try need(s.tap("home.photos", within: 40), "no Photos on Home")
+        try need(s.tap("photos.camera", within: 20), "Photos has no camera")
+        let mode = s.app.buttons["photo.series"]
+        try need(mode.waitForExistence(timeout: 20), "the photo camera didn't come")
+        if mode.label != "Mode Single" { mode.tap(); s.app.buttons["photo.single"].tap() }
+        s.app.buttons["camera.shutter"].tap()
+        try need(s.app.buttons["photo.last"].waitForExistence(timeout: 30), "no photo came")
+        s.app.buttons["camera.close"].tap()
+        let send = s.app.buttons.matching(identifier: "library.send").firstMatch
+        try need(send.waitForExistence(timeout: 20), "the library offers no Send for a photo, with a server paired")
+        for _ in 0..<6 where !send.isHittable { s.app.swipeUp(velocity: .slow) }
+        s.keep(self, "Library: a photo to send")
+        send.tap()
+        let goes = s.element("storage.photos")
+        XCTAssertTrue(goes.waitForExistence(timeout: 10) && goes.label.contains("Editing"), "nothing says where a photo goes")
+        s.keep(self, "Library: before a photo goes")
+        try press(s, "send.start")
+        let there = s.app.staticTexts["On your server"].firstMatch
+        try need(there.waitForExistence(timeout: 30), "the photo isn't said to be on the server: \(failure(s)) \(server.requests(from: 0).filter { $0.contains("/push/") })")
+        s.keep(self, "Library: a photo on the server")
+        let sent = server.photosSent
+        XCTAssertEqual(sent.count, 1, "\(sent)")
+        XCTAssertTrue(sent.first.map { $0.key.hasPrefix("Shots/shot-") && $0.key.hasSuffix(".dng") && $0.value > 1000 } == true, "\(sent)")
+        XCTAssertFalse(send.exists, "a photo on the server is still offered to be sent")
+    }
+
     /// A package sent to a server that takes no merge of the phone's: listed under On this phone with its frames
     /// counted, sent whole (each file as it is, the long frame in three pieces, the record last), then listed as the
     /// server has it, its first merge under way and then filed, and that merge opened in the editor.

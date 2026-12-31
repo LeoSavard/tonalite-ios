@@ -70,6 +70,13 @@ final class YourServer {
         return false
     }
 
+    /// The server files photos this phone sends among its own (Send footage's device routes, in library mode; its docs/VIDEO.md,
+    /// "Send footage"). One with no folder for photos says so when it is asked.
+    var takesPhotos: Bool {
+        if case .ready(let capabilities) = state { return capabilities.takesPhotos }
+        return false
+    }
+
     /// The server takes a panorama this phone merged in place of its frames.
     var takesFinishedPanoramas: Bool {
         if case .ready(let capabilities) = state { return capabilities.takesFinishedPanoramas }

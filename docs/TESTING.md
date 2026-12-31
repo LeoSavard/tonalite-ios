@@ -6,7 +6,7 @@ the app. The goal is to break it before a user does and fix the bugs they uncove
 Before a release tag `vX.Y.Z` is pushed, and only then (the owner, 2026-12-19: "Run the regression test and
 usability tests on release tags only, they take too much time for incremental updates"). An everyday change runs
 the tests of what it touched: `dev/test --changed` for the engine (the test targets its diff reaches, worked out from
-the package graph; below), one test of the screens by `TONALITE_CRAWL_ONLY` where a screen changed. What an everyday
+the package graph; below), and `dev/crawl --changed` for the screens (the tests of the files it touched; below). What an everyday
 change breaks elsewhere is found at the release, and fixed before its tag.
 
 ```sh
@@ -35,11 +35,20 @@ as ever. The rules, kept in `dev/test`:
 - `Package.swift`, `dev/test` itself, or a path of the package no target owns: everything.
 - What a test reads outside the package: `contract/`, NOTICE, LICENSE, the app's `credits.json` and project file
   (ContractTests, CreditsTests) run ServerTests; `TestSets/` runs RenderTests.
-- `App/`: the screens are tested by one crawl test on a Mac (`TONALITE_CRAWL_ONLY=<test> dev/crawl`); the plan says
-  so and runs what else the diff touched.
+- `App/`: the style guide is held over the app's sources (`StyleTests`, in ServerTests); the screens' own tests are
+  `dev/crawl --changed`'s, which the plan says.
 - `docs/`, `*.md`, the other `dev/` scripts, `.github/`: no test reads them, "nothing to run".
 - A `.metal` file is its target's like any file, but Linux compiles the Metal modules to nothing: on a Mac with
   Xcode its targets' tests run; elsewhere the plan is printed and nothing runs for it.
+
+`dev/crawl --changed [BASE]` does the same for the screens (the owner, 2026-12-30: "is it possible to segment those tests so
+they only run on the modules affected by a change or a series of changes?"). `dev/crawl-map` names, for each file of the app
+and each target of the package, the tests that go through what it draws or does; a file no line names is an error, here and
+in `StyleTests`, so that none is changed with nothing run for it. `--list` says which would run and about how long, beside the whole's
+three hours: a change to one panel is a minute or two, one to the photo camera a quarter of an hour, one to what every page
+stands on (`Style.swift`, `ContentView.swift`) half an hour. BASE takes a series of changes as one: the last release's tag, or the branch
+this one stands on. The map is what somebody judged: a break in a screen the change was not thought to reach is found at the
+release, where everything runs.
 
 A change inside a target runs that target's tests whole, not one file's: one test by hand is still
 `-only-testing:<bundle>/<test>`. The Beelink and the release tag run everything (docs/CI.md).

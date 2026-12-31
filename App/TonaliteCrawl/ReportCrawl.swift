@@ -69,4 +69,35 @@ final class ReportCrawl: XCTestCase {
         XCTAssertTrue(marks.contains("EXCEPTION "), marks)
         XCTAssertTrue(marks.contains("stopped on purpose, for the test"), marks)
     }
+
+    /// Off the main thread, where the camera, the merges and the exports are: the app is gone, and not standing still in its
+    /// own handler, and the report says why (the owner's report, 2026-12-30).
+    @MainActor
+    func testATrapOffTheMainThreadStopsTheAppAndIsInTheReport() throws {
+        stop(by: "trap-behind")
+        let marks = try report()
+        XCTAssertTrue(marks.contains("SIGNAL ("), marks)
+        XCTAssertTrue(marks.contains("did not close by itself"), marks)
+    }
+
+    @MainActor
+    func testAnExceptionOffTheMainThreadStopsTheAppAndIsInTheReport() throws {
+        stop(by: "exception-behind")
+        let marks = try report()
+        XCTAssertTrue(marks.contains("EXCEPTION ") && marks.contains("stopped on purpose, for the test"), marks)
+        XCTAssertTrue(marks.contains("did not close by itself"), marks)
+    }
+
+    /// Every shared worker taken for a while: the diary has where the threads stand (Pulse.swift), and the app goes on.
+    @MainActor
+    func testWorkersThatDoNotAnswerAreWrittenDown() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-diagnostics.stop", "stall"]
+        app.launch()
+        RunLoop.current.run(until: Date().addingTimeInterval(24))
+        XCTAssertEqual(app.state, .runningForeground)
+        app.terminate()
+        let marks = try report()
+        XCTAssertTrue(marks.contains("STUCK"), marks)
+    }
 }

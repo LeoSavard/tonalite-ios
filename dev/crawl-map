@@ -1,0 +1,194 @@
+# Which tests of the screens a changed file asks for (`dev/crawl --changed`; docs/CRAWL.md, "Only what changed").
+#
+#   @<area> <tests or areas…>      a name for several tests
+#   <path pattern> <tests or areas…>   the first line whose pattern a changed path matches (the shell's *, ?)
+#   ~<seconds> <test>               about how long a test takes on an Intel Mac's simulator, for the estimate (2026-12-30)
+#
+# A file of the app that no line names fails ServerTests' StyleTests, and `--changed` says so: a new file gets a line here.
+# `-` is a file whose change no screen test shows. The tests are App/TonaliteCrawl's classes, or class/test.
+
+@photo-camera CameraScreensCrawl SeriesCrawl LowLightCrawl LibraryCrawl LookCrawl
+@video-camera CameraScreensCrawl CameraCrawl BackSwipeCrawl
+@editor OnThePhoto PhotoAlone OwnerNotes LookToolsCrawl EditorSidewaysCrawl
+@timeline TimelineCrawl TimelineLayoutCrawl LanesCrawl ScrubCrawl LevelCrawl TimingCrawl TransformCrawl CutFadeCrawl OverlayCrawl TitleCrawl
+@clips VideoLibraryCrawl ClipPageCrawl GradeCrawl
+@server ServerPhotoCrawl ServerPanoramasCrawl ServerVideosCrawl ServerMasksCrawl WhereFilesGoCrawl
+# What every page stands on: one test of each part, and the bugs found before.
+@wide Regress OnThePhoto CameraScreensCrawl LibraryCrawl TimelineCrawl VideoLibraryCrawl
+
+App/Tonalite/PhotoCamera.swift @photo-camera OnThePhoto/testPinchAndDoubleTapZoom
+App/Tonalite/PhotoExposure.swift @photo-camera
+App/Tonalite/PhotoPanorama.swift LibraryCrawl CameraScreensCrawl ServerPanoramasCrawl
+App/Tonalite/PhotoLook.swift LookCrawl
+App/Tonalite/PhotoSettingsView.swift CameraScreensCrawl UsageCrawl
+App/Tonalite/ScopePanel.swift CameraScreensCrawl LookCrawl
+App/Tonalite/PrintCamera.swift LibraryCrawl
+App/Tonalite/MergeQueue.swift SeriesCrawl LowLightCrawl LibraryCrawl
+App/Tonalite/ShotMerge.swift SeriesCrawl LowLightCrawl LibraryCrawl
+App/Tonalite/MergePhotos.swift Crawl
+App/Tonalite/ProjectionMenu.swift LibraryCrawl
+App/Tonalite/ShotLibrary.swift LibraryCrawl ServerPanoramasCrawl
+App/Tonalite/PanoramaSender.swift ServerPanoramasCrawl
+App/Tonalite/ServerPanoramas.swift ServerPanoramasCrawl
+App/Tonalite/PhotosPage.swift LibraryCrawl SelectionCrawl ScreensCrawl
+App/Tonalite/SelectionBar.swift SelectionCrawl
+App/Tonalite/BatchExport.swift SelectionCrawl
+App/Tonalite/RecentStore.swift SelectionCrawl LookToolsCrawl
+
+App/Tonalite/Camera.swift @video-camera OnThePhoto/testPinchAndDoubleTapZoom
+App/Tonalite/CameraSettingsView.swift ScreensCrawl CameraScreensCrawl
+App/Tonalite/TakesView.swift CameraCrawl BackSwipeCrawl WhereFilesGoCrawl VideoLibraryCrawl
+App/Tonalite/DevelopSheet.swift VideoLibraryCrawl CameraCrawl
+App/Tonalite/WorkingScreen.swift BackSwipeCrawl CameraCrawl
+App/Tonalite/DiaryLines.swift CameraCrawl
+
+App/Tonalite/EditorModel.swift @editor MaskTool LutTool ServerPhotoCrawl
+App/Tonalite/ToolPanels.swift @editor GradeCrawl StockTool
+App/Tonalite/ToneSlider.swift @editor LookCrawl
+App/Tonalite/Tool.swift @editor ChannelsTool GradeCrawl
+App/Tonalite/Touches.swift OwnerNotes UsageCrawl
+App/Tonalite/PhotoCanvas.swift @editor
+App/Tonalite/PhotoGestures.swift @editor MaskTool
+App/Tonalite/HistogramView.swift OnThePhoto GradeCrawl
+App/Tonalite/LoupeView.swift ServerPhotoCrawl OwnerNotes
+App/Tonalite/ViewSheet.swift OwnerNotes
+App/Tonalite/HistoryPanel.swift LookToolsCrawl LookCrawl
+App/Tonalite/VersionTreeList.swift LookToolsCrawl GradeCrawl
+App/Tonalite/VirtualCopies.swift LookToolsCrawl
+App/Tonalite/LookTools.swift LookToolsCrawl LookCrawl
+App/Tonalite/CropPanel.swift LibraryCrawl OwnerNotes GradeCrawl
+App/Tonalite/CropOverlay.swift LibraryCrawl OwnerNotes
+App/Tonalite/FileCrop.swift LibraryCrawl
+App/Tonalite/FileSurround.swift LibraryCrawl
+App/Tonalite/FrameOverlay.swift LibraryCrawl
+App/Tonalite/ChannelsPanel.swift ChannelsTool
+App/Tonalite/LutPanel.swift LutTool
+App/Tonalite/LutLibrary.swift LutTool FromAnotherApp
+App/Tonalite/MasksPanel.swift MaskTool ServerMasksCrawl OwnerNotes
+App/Tonalite/MaskOverlay.swift MaskTool OwnerNotes
+App/Tonalite/RetouchOverlay.swift OwnerNotes
+App/Tonalite/DepthPanel.swift DepthTool ServerMasksCrawl
+App/Tonalite/ColourStock* StockTool ServerPhotoCrawl
+App/Tonalite/NegativeSection.swift StockTool
+App/Tonalite/Stock* StockTool
+App/Tonalite/ExportSheet.swift OnThePhoto SelectionCrawl
+App/Tonalite/ShareSheet.swift OnThePhoto FromAnotherApp
+App/Tonalite/SharedInbox.swift FromAnotherApp
+App/Tonalite/CameraProfileRow.swift ServerPhotoCrawl RawDecodeCrawl
+App/Tonalite/GeneratedDevelopDebugView.swift -
+
+App/Tonalite/VideoEditor.swift @timeline ScreensCrawl
+App/Tonalite/Timeline*.swift @timeline ScreensCrawl TimelineSyncCrawl
+App/Tonalite/TitleEditor.swift TitleCrawl
+App/Tonalite/TransformOverlay.swift TransformCrawl OverlayCrawl
+App/Tonalite/FullScreenPlayer.swift TimelineLayoutCrawl
+App/Tonalite/LevelMeter.swift LevelCrawl TimelineLayoutCrawl
+App/Tonalite/Waveforms.swift LevelCrawl TimelineCrawl ClipPageCrawl
+App/Tonalite/ClipEditor.swift @clips
+App/Tonalite/GradeDesk.swift GradeCrawl
+App/Tonalite/Video*.swift VideoLibraryCrawl ScreensCrawl ServerVideosCrawl
+App/Tonalite/WaitingArea.swift ScreensCrawl
+
+App/Tonalite/YourServer.swift @server Pairing
+App/Tonalite/Server*.swift @server
+App/Tonalite/EditSaveQueue.swift ServerPhotoCrawl
+App/Tonalite/IncompleteEdit.swift ServerPhotoCrawl LutTool
+App/Tonalite/ImportedFootage.swift ServerVideosCrawl WhereFilesGoCrawl
+App/Tonalite/WhereFilesGoView.swift WhereFilesGoCrawl ServerPanoramasCrawl
+
+App/Tonalite/Diagnostics.swift ReportCrawl
+App/Tonalite/Pulse.swift ReportCrawl
+App/Tonalite/UsageLog.swift UsageCrawl
+App/Tonalite/CreditsView.swift CreditsCrawl
+App/Tonalite/GlossaryView.swift GlossaryPage
+App/Tonalite/SettingsView.swift ScreensCrawl CreditsCrawl DriveCrawl ReportCrawl
+App/Tonalite/Storage.swift DriveCrawl LibraryCrawl VideoLibraryCrawl
+App/Tonalite/HomeView.swift @wide ScreensCrawl
+App/Tonalite/ContentView.swift @wide @editor
+App/Tonalite/TonaliteApp.swift @wide ReportCrawl CreditsCrawl
+App/Tonalite/Style.swift @wide ScreensCrawl
+App/Tonalite/AppSettings.swift @wide ScreensCrawl
+App/Tonalite/EdgeSwipeOnly.swift BackSwipeCrawl
+App/Tonalite/Resources/glossary.json GlossaryPage
+App/Tonalite/Resources/* CreditsCrawl
+App/Tonalite/Assets.xcassets/* -
+App/Tonalite/PrivacyInfo.xcprivacy -
+
+Packages/TonaliteKit/Sources/Capture/Still*.swift @photo-camera
+Packages/TonaliteKit/Sources/Capture/Flash*.swift @photo-camera
+Packages/TonaliteKit/Sources/Capture/*.swift @video-camera @photo-camera
+Packages/TonaliteKit/Sources/Catching/* @photo-camera
+Packages/TonaliteKit/Sources/Still/* SeriesCrawl LowLightCrawl LibraryCrawl
+Packages/TonaliteKit/Sources/MultiFrame/* SeriesCrawl LowLightCrawl
+Packages/TonaliteKit/Sources/Stitch/* LibraryCrawl
+Packages/TonaliteKit/Sources/PhotoMerge/* SeriesCrawl LowLightCrawl LibraryCrawl
+Packages/TonaliteKit/Sources/Server/* @server TimelineSyncCrawl
+Packages/TonaliteKit/Sources/Cut/* @timeline
+Packages/TonaliteKit/Sources/Export/* OnThePhoto TimelineCrawl GradeCrawl
+Packages/TonaliteKit/Sources/Video/* CameraCrawl VideoLibraryCrawl
+Packages/TonaliteKit/Sources/Library/* ReportCrawl VideoLibraryCrawl
+Packages/TonaliteKit/Sources/History/* LookToolsCrawl GradeCrawl
+Packages/TonaliteKit/Sources/Match/* ServerPhotoCrawl
+Packages/TonaliteKit/Sources/RawDecode/* RawDecodeCrawl
+Packages/TonaliteKit/Sources/RawIngest/* RawDecodeCrawl SeriesCrawl
+# What a picture looks like is the engine's tests' to hold (dev/test --changed); here, that the editor still shows one.
+# The command line's tools, and what only the engine's tests use.
+Packages/TonaliteKit/Sources/*-*/* -
+Packages/TonaliteKit/Sources/Evidence/* -
+Packages/TonaliteKit/Sources/TimelineFuzz/* -
+Packages/TonaliteKit/Sources/Masks/* MaskTool
+Packages/TonaliteKit/Sources/Develop/* OnThePhoto LookToolsCrawl
+Packages/TonaliteKit/Sources/DevelopUniforms/* OnThePhoto LookToolsCrawl
+Packages/TonaliteKit/Sources/ColorScience/* OnThePhoto StockTool
+Packages/TonaliteKit/Sources/Render/* OnThePhoto LookToolsCrawl GradeCrawl
+Packages/TonaliteKit/Sources/MetalKernels/* OnThePhoto LookToolsCrawl GradeCrawl
+Packages/TonaliteKit/Sources/Decode/* OnThePhoto RawDecodeCrawl
+
+~1593 Memory
+~1551 Crawl
+~1129 ServerPhotoCrawl
+~1125 ScreensCrawl
+~504 OwnerNotes
+~365 Regress
+~339 FromAnotherApp
+~306 CameraScreensCrawl
+~320 ServerPanoramasCrawl
+~261 Stress
+~170 GradeCrawl
+~144 SeriesCrawl
+~137 LookToolsCrawl
+~135 LibraryCrawl
+~131 VideoLibraryCrawl
+~140 ReportCrawl
+~127 CameraCrawl
+~115 LevelCrawl
+~109 LookCrawl
+~106 CutFadeCrawl
+~104 WhereFilesGoCrawl
+~92 ServerMasksCrawl
+~88 TimelineLayoutCrawl
+~88 BackSwipeCrawl
+~81 OverlayCrawl
+~73 TimelineCrawl
+~71 TitleCrawl
+~66 EditorSidewaysCrawl
+~65 OnThePhoto
+~64 TransformCrawl
+~63 CreditsCrawl
+~59 LowLightCrawl
+~58 MaskTool
+~58 DepthTool
+~57 ScrubCrawl
+~56 LanesCrawl
+~56 ClipPageCrawl
+~52 RawDecodeCrawl
+~50 TimingCrawl
+~47 SelectionCrawl
+~45 UsageCrawl
+~45 StockTool
+~41 LutTool
+~31 ChannelsTool
+~30 FirstOpenCrawl
+~22 PhotoAlone
+~18 DriveCrawl
+~15 GlossaryPage

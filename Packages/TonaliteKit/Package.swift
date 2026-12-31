@@ -107,7 +107,9 @@ let package = Package(
         .target(name: "Video", dependencies: ["MetalKernels"]),
         // The capture module: the sensor's mosaic recorded during a take, and developed later.
         // Render: the photo camera's picture is the editor's develop of each frame (StillMonitor).
-        .target(name: "Capture", dependencies: ["MetalKernels", "RawDecode", "RawIngest", "Render", "Video", "Still"], swiftSettings: swift5),
+        .target(name: "Capture", dependencies: ["Catching", "MetalKernels", "RawDecode", "RawIngest", "Render", "Video", "Still"], swiftSettings: swift5),
+        // One Objective-C function: what the camera's framework raises, caught (empty on Linux).
+        .target(name: "Catching"),
         // The develop as a Mac command (a take, or 'btp2' frames, to a movie).
         .executableTarget(name: "take-develop", dependencies: ["MetalKernels", "RawIngest", "Video", "Capture"],
                           swiftSettings: swift5),

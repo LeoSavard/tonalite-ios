@@ -80,6 +80,9 @@ public final class MotionLog {
         q.maxConcurrentOperationCount = 1
         q.qualityOfService = .userInitiated
         q.name = "motion"
+        // Of its own: on the shared workers the readings stopped when those were all taken, and `stop` waited for ever
+        // (the owner's report, 2026-12-30).
+        q.underlyingQueue = DispatchQueue(label: "motion", qos: .userInitiated)
         return q
     }()
     private let lock = NSLock()
@@ -114,7 +117,10 @@ public final class MotionLog {
 
     public func stop() {
         manager.stopDeviceMotionUpdates()
-        queue.waitUntilAllOperationsAreFinished()
+        // The readings under way, for a moment: a camera is not to stay open for them.
+        let done = DispatchSemaphore(value: 0)
+        queue.addOperation { done.signal() }
+        _ = done.wait(timeout: .now() + 0.5)
         _ = end()
     }
 

@@ -211,6 +211,15 @@ what it is and whether it waits to be merged. A bracket or a burst merges by its
 one at a time; while the camera takes something the merge stops at its next step (`MergeGate`), and goes on a second after.
 A panorama is sent from its tile (`PanoramaSender.swift`); one the server has made a picture of has a mark until it is opened.
 
+**Send** (the owner, 2026-12-30: "can you add the "send to server" feature that the server's phone build has? All the routes are
+there"): with a server paired and its library open to the phone, each shot's tile sends its picture, the merge or the one frame, to be a photo
+among the server's own. First the sheet every send has (docs/DESIGN.md, "Where files go"): what, how much, and where the server files it.
+It goes by Send footage's device routes, as a panorama does (`ServerClient.sendShot`, `PanoramaSender`): in pieces that go on where they
+stopped, on when the app leaves the screen, Pause stopping it; the server files it by its day and replaces nothing. The tile
+then says "On your server", until the shot is merged into another picture. A shot not merged yet is merged first; its frames are not
+sent. **The edit does not go with it**: the server names the key of a film it files and not of a photo, which the edit's route wants
+(asked, docs/PEER.md, P-97).
+
 ## Exposure by hand
 
 `App/Tonalite/PhotoExposure.swift`, `StillCamera.expose` and `handExposure`. Two chips, Shutter and ISO, each opening

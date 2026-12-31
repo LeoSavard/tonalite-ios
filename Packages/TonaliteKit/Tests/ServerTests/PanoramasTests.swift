@@ -304,7 +304,11 @@ final class PanoramaServer: URLProtocol, @unchecked Sendable {
             let (package, name) = parts(path)
             var out: [String: Any] = ["path": path, "size": size, "name": name, "kind": "panorama", "package": package,
                                       "merge": n["panoramaMerge"] as? String ?? "arrival", "to": "panoramas"]
-            if let here = filed[package]?[name] {
+            if !package.hasPrefix("pano-") {
+                (out["kind"], out["to"], out["package"]) = ("photo", "photos", nil)
+                out["state"] = filed[package]?[name]?.count == size ? "here" : name.hasSuffix(".dng") ? "send" : "unreadable"
+                if !name.hasSuffix(".dng") { out["why"] = "\(name) isn't a file this server reads." }
+            } else if let here = filed[package]?[name] {
                 out["state"] = here.count == size ? "here" : "refused"
                 if here.count != size { out["why"] = "A different \(name) is already in this panorama here: it is never replaced." }
             } else if name.contains(" ") {
@@ -484,6 +488,31 @@ private func packageFolder(_ name: String = "pano-20261220-101010", decided: Boo
         let after = PanoramaServer.lock.withLock { Array(PanoramaServer.requests.dropFirst(before)) }
         #expect(again.id == p.id)
         #expect(after == ["POST /api/device/push/plan", "GET /api/device/library/panoramas/\(p.id)"])
+    }
+
+    /// A shot that is no panorama: its picture goes as a photo of the phone's library, in pieces, and no panorama is asked for;
+    /// sent again nothing goes; what the server does not read is said in its words.
+    @Test func aShotIsSentAsAPhoto() async throws {
+        let client = ServerClient(session: PanoramaServer.session())
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shots-\(UUID().uuidString)").appendingPathComponent("low-light-20261230-191539")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        let name = "merged_low-light-20261230-191539.dng", data = Data((0..<(2 << 20) + 5).map { UInt8(truncatingIfNeeded: $0 &* 13) })
+        try data.write(to: folder.appendingPathComponent(name))
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("shot.json"))
+        var progress: [PanoramaSendProgress] = []
+        try await client.sendShot(folder: folder, names: [name], server: server, token: token) { progress.append($0) }
+        let (filed, requests) = PanoramaServer.lock.withLock { (PanoramaServer.filed["low-light-20261230-191539"] ?? [:], PanoramaServer.requests) }
+        #expect(filed == [name: data] && progress.last?.share == 1)
+        #expect(requests.filter { $0.hasPrefix("PATCH") }.count == 3 && !requests.contains { $0.contains("library/panoramas") })
+        try await client.sendShot(folder: folder, names: [name], server: server, token: token)
+        #expect(PanoramaServer.lock.withLock { Array(PanoramaServer.requests.dropFirst(requests.count)) } == ["POST /api/device/push/plan"])
+        await #expect(throws: PanoramaSendError.refused(file: "shot.json", why: "shot.json isn't a file this server reads.")) {
+            try await client.sendShot(folder: folder, names: ["shot.json"], server: server, token: token)
+        }
+        await #expect(throws: PanoramaSendError.missing("gone.dng")) {
+            try await client.sendShot(folder: folder, names: ["gone.dng"], server: server, token: token)
+        }
     }
 
     /// A plan the server forgot (it restarted) is made again and the sending goes on; a file the server refuses

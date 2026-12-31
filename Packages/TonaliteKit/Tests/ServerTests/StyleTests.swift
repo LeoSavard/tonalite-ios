@@ -28,6 +28,36 @@ private func found(_ pattern: String, but allowed: (String, String) -> Bool = { 
         .map { "\($0.file):\($0.at): \($0.text.trimmingCharacters(in: .whitespaces))" }
 }
 
+/// `dev/crawl --changed` chooses the tests of the screens by a map from files to tests: a file it does not name would be
+/// changed and nothing run for it.
+@Test("Every file of the app has its tests of the screens named") func everyFileIsInTheCrawlsMap() throws {
+    let map = try String(contentsOf: repo.appendingPathComponent("dev/crawl-map"), encoding: .utf8).split(separator: "\n").map(String.init)
+        .filter { !$0.hasPrefix("#") && !$0.hasPrefix("~") }
+    let areas = Dictionary(map.filter { $0.hasPrefix("@") }.map { l in (String(l.split(separator: " ")[0]), l.split(separator: " ").dropFirst().map(String.init)) }, uniquingKeysWith: { a, _ in a })
+    let rows = map.filter { !$0.hasPrefix("@") }.map { l in (pattern: String(l.split(separator: " ")[0]), tests: l.split(separator: " ").dropFirst().map(String.init)) }
+    var files: [String] = []
+    for folder in ["App/Tonalite", "Packages/TonaliteKit/Sources"] {
+        let root = repo.appendingPathComponent(folder)
+        for case let url as URL in FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) ?? FileManager.DirectoryEnumerator()
+        where ["swift", "metal", "m", "h"].contains(url.pathExtension) {
+            files.append(folder + url.path.replacingOccurrences(of: root.path, with: ""))
+        }
+    }
+    #expect(files.count > 300)
+    let unnamed = files.filter { f in !rows.contains { fnmatch($0.pattern, f, 0) == 0 } }
+    #expect(unnamed.isEmpty, "give each a line in dev/crawl-map: \(unnamed.joined(separator: ", "))")
+    // And every test named is there.
+    let crawls = repo.appendingPathComponent("App/TonaliteCrawl")
+    let classes = Set(try FileManager.default.contentsOfDirectory(at: crawls, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }.flatMap { file in
+        try String(contentsOf: file, encoding: .utf8).matches(of: /class ([A-Za-z0-9]+): XCTestCase/).map { String($0.output.1) }
+    })
+    for name in Set(rows.flatMap(\.tests) + areas.values.flatMap { $0 }) where name != "-" {
+        if name.hasPrefix("@") { #expect(areas[name] != nil, "no area \(name)") } else {
+            #expect(classes.contains(String(name.split(separator: "/")[0])), "no test \(name) in App/TonaliteCrawl")
+        }
+    }
+}
+
 @Suite("The style guide") struct StyleTests {
     @Test("There are sources to read") func sources() { #expect(lines.count > 20_000, "\(lines.count) lines") }
 

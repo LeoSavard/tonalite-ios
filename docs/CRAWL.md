@@ -40,6 +40,11 @@ TONALITE_STRESS_SEED=7 TONALITE_STRESS_ACTIONS=200 TONALITE_CRAWL_ONLY=Stress/te
 TONALITE_CRAWL_ONLY=Memory dev/crawl
 ```
 
+## Only what changed
+
+`dev/crawl --changed [BASE]` runs the tests `dev/crawl-map` names for the files changed since BASE (`origin/main` unless given);
+`--list` says which, and about how long (docs/TESTING.md, "An everyday change").
+
 ## What it is
 
 An XCUITest bundle, `App/TonaliteCrawl`, with its own scheme, `TonaliteCrawl`. XCUITest drives the real app on a
@@ -64,7 +69,7 @@ audit.
 | `BackSwipeCrawl` | Back by a swipe from the left edge in both cameras, on a photo in the editor and on a develop watched, and not by a slow drag, one from the middle, or on a zoomed photo; a tap under the cameras' way back (docs/UX-REVIEW.md, "Watched in use") |
 | `LookCrawl` | The look of the photo camera's picture (docs/PHOTO-MODE.md, "The look"): a preset saved in the editor, chosen on the camera, its chips in one row at their longest values; a photo and a burst merged behind the camera open with it, named in History, one Undo from without; Developed, nothing is added |
 | `WhereFilesGoCrawl` | Before anything goes to your server, where it goes (the server's S-72), against the stand-in server on a library of its own: the one sheet, from Takes, a take's page, a video's menu and Export on your server, by the day of what goes; another folder once the server is set another way; nothing sent by Cancel; no place listed in Settings or on the pages |
-| `ReportCrawl` | Settings → Report a problem (docs/DESIGN.md, "Report a problem"): a report is made; the app stopped on purpose by a trap and by an exception nobody catches, and the next report says so. |
+| `ReportCrawl` | Settings → Report a problem (docs/DESIGN.md, "Report a problem"): a report is made; the app stopped on purpose by a trap and by an exception nobody catches, on the main thread and off it, and the next report says so; its shared workers all taken for a while, and the diary has where they stood. |
 | `Stress` | The stress test (docs/TESTING.md, "The app's screens"): seeded random touches in each place of the app, on a library of its own, with checks every few of them. `TONALITE_STRESS_SEED`, `TONALITE_STRESS_ACTIONS`, `TONALITE_STRESS_HANG` and `TONALITE_STRESS_MEMORY_MB` are passed on to it. Not part of the walk: `TONALITE_CRAWL_ONLY=Stress`. |
 | `Memory` | Each screen opened and closed again and again, the app's footprint read after each closing; growth that doesn't stop fails (`TONALITE_STRESS_ROUNDS`, `TONALITE_STRESS_MB_A_ROUND`). `TONALITE_CRAWL_ONLY=Memory`. |
 | `ScreensCrawl` | The screens, sheets and menus the walk and the tests above don't reach, on a library of its own: the import menu's sources, the waiting area, the timeline's settings and History, an export and the exports list, the Videos page's names and menus, Settings' Library with a drive, the camera's settings, Photos' Recent, a clip's page. `TONALITE_CRAWL_ONLY=ScreensCrawl`. |

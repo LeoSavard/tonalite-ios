@@ -940,6 +940,9 @@ final class StandInServer: @unchecked Sendable {
 
     /// What the stand-in holds of a package, each file's size; the files in the order they arrived whole; and how
     /// many pieces each came in: for the test to check.
+    /// The photos sent, by the path the phone gave each, and their sizes.
+    private var photos: [String: Int] = [:]
+    var photosSent: [String: Int] { lock.withLock { photos } }
     func panoramaFiles(_ id: String) -> [String: Int] { lock.withLock { packages[id]?.files.mapValues(\.count) ?? [:] } }
     var panoramaArrivals: [String] { lock.withLock { arrived } }
     var panoramaPieces: [String: Int] { lock.withLock { pieces } }
@@ -1005,7 +1008,14 @@ final class StandInServer: @unchecked Sendable {
                 "to": "panoramas", "dest": "\(package)/\(name)", "day": f["day"] as? String ?? "",
                 "modified": f["modified"] ?? 0, "imported": false, "ticked": true,
             ]
-            if let here = packages[package]?.files[name] {
+            if !package.hasPrefix("pano-"), name.lowercased().hasSuffix(".dng") {
+                // A shot of the phone's library: a photo, filed by its day.
+                let day = f["day"] as? String ?? ""
+                (out["kind"], out["to"], out["package"]) = ("photo", "photos", nil)
+                (out["folder"], out["dest"]) = ("Editing", "\(day.prefix(4))/\(day)/\(name)")
+                out["state"] = photos[path] == size ? "here" : "send"
+                bytes += size
+            } else if let here = packages[package]?.files[name] {
                 out["state"] = here.count == size ? "here" : "refused"
                 if here.count != size { out["why"] = "A different \(name) is already in this panorama here: it is never replaced." }
             } else if !package.hasPrefix("pano-") || name.unicodeScalars.contains(where: { !plain.contains($0) }) {
@@ -1019,7 +1029,7 @@ final class StandInServer: @unchecked Sendable {
         }
         let id = "plan-" + Self.hex(12)
         plans[id] = files
-        for (package, listed) in Dictionary(grouping: files, by: { $0["package"] as? String ?? "" }) {
+        for (package, listed) in Dictionary(grouping: files.filter { $0["package"] != nil }, by: { $0["package"] as? String ?? "" }) {
             announced[package] = Set(listed.compactMap { $0["name"] as? String })
         }
         let counts: [String: Int] = [
@@ -1078,6 +1088,12 @@ final class StandInServer: @unchecked Sendable {
             return json(200, standing(upload))
         }
         uploads[id] = nil
+        if !package.hasPrefix("pano-") {
+            photos[upload.path] = upload.size
+            var answer = standing(upload)
+            (answer["to"], answer["path"]) = ("photos", "\(upload.day.prefix(4))/\(upload.day)/\(name)")
+            return json(200, answer)
+        }
         // Filed. Once every file it waits for is here the package is whole, and merged the first way where it was
         // sent to be merged on arrival; a picture the phone made is that merge as it is, filed at once.
         var p = packages[package] ?? Package(merge: upload.merge, day: upload.day.isEmpty ? "2026-12-20" : upload.day, owner: device)
