@@ -123,12 +123,13 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
     /// The scene's phase: in the background the app may be ended without a word, which is not a crash.
     func scene(active: Bool, background: Bool) {
         Pulse.shared.watches(active && !background)
+        let cameras = Self.openCameras
         if background {
             UserDefaults.standard.set(false, forKey: Self.runningKey)
-            diary.note("in the background")
+            diary.note("in the background" + cameras)
         } else if active {
             UserDefaults.standard.set(true, forKey: Self.runningKey)
-            diary.note("active; \(Self.state)")
+            diary.note("active; \(Self.state)" + cameras)
         }
     }
 

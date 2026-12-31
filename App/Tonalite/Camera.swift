@@ -22,6 +22,14 @@ enum CameraMode: String, CaseIterable, Identifiable {
     static let key = "camera.mode"
 }
 
+extension Diagnostics {
+    /// For the diary's lines of the app coming and going: the photo cameras not let go of, "" where there is none.
+    static var openCameras: String {
+        let open = CameraHandover.open
+        return open == 0 ? "" : "; \(open == 1 ? "a photo camera is" : "\(open) photo cameras are") open"
+    }
+}
+
 /// Where the camera's takes go, and what it says while it runs: Capture's `CameraHost`, kept by the app. A camera
 /// session's part of what was said goes into its folder as `log.txt`, as OpenGateLab keeps it.
 final class Takes: CameraHost, @unchecked Sendable {

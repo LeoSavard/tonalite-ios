@@ -158,6 +158,8 @@ final class YourServer {
     /// Where the server files what it is sent (Server's WhereFilesGo.swift), as it last answered: by the day asked
     /// for, "" for today. Shown on the sheet a send opens (WhereFilesGoView.swift), which reads it.
     private var filed: [String: WhereFilesGo] = [:]
+    /// The revision `filed` was read at: read again as a server is connected, and when its folders are set another way.
+    @ObservationIgnored private var filedRevision: Int?
 
     /// The server says where files go; `revision` moves when that was changed there.
     var saysWhereFilesGo: Capabilities.Storage? {
@@ -234,7 +236,7 @@ final class YourServer {
     func pair(_ link: PairLink, name: String) async throws {
         let paired = try await client.pair(link, name: name)
         if let old = pairing { await forget(old) }
-        filed = [:]
+        (filed, filedRevision) = ([:], nil)
         try Keychain.save(paired.token, for: paired.deviceId)
         pairing = Pairing(server: link.server, deviceId: paired.deviceId, name: name, pairedAt: .now)
         save()
@@ -281,6 +283,12 @@ final class YourServer {
             // its opening may have run before a pairing or this answer arrived (a phone paired with the app open
             // heard nothing until it came back to the front). `listen` asks whether the app is in front.
             TimelineSync.shared.listen()
+            // Where this server files each kind, from the start (the owner, 2026-12-30: "upon connecting to a new server it
+            // pulls that server's storage layout information"), and again once that was changed there.
+            if let says = saysWhereFilesGo, filed.isEmpty || says.revision != filedRevision {
+                filedRevision = says.revision
+                Task { await readWhereFilesGo() }
+            }
         } catch let error as ServerError where error.unpaired {
             state = .removed
         } catch {
@@ -294,7 +302,7 @@ final class YourServer {
         TimelineSync.shared.stopListening()
         await forget(pairing)
         self.pairing = nil
-        filed = [:]
+        (filed, filedRevision) = ([:], nil)
         save()
         state = .notPaired
     }

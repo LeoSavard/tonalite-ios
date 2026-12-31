@@ -855,6 +855,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     /// Writes what the event log holds so far (the app may be stopped before it closes).
     public func flushLog() { events.flush() }
 
+    /// A camera that failed to open after its session had started: nobody else would stop it.
+    public func abandon() { if session.isRunning { close() } }
+
     /// Ends the session: the camera, the log, and everything held on the GPU.
     public func close() {
         telemetry?.stop()
@@ -1079,7 +1082,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         motion = nil
         _ = people?.end()
         people = nil
+        let began = CACurrentMediaTime()
         session.stopRunning()
+        say(String(format: "camera: the session stopped in %.0f ms", (CACurrentMediaTime() - began) * 1000))
         video.setSampleBufferDelegate(nil, queue: nil)
         audio.setSampleBufferDelegate(nil, queue: nil)
         depthOut.setDelegate(nil, callbackQueue: nil)

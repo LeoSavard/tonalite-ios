@@ -54,6 +54,34 @@ final class LibraryCrawl: XCTestCase {
         XCTAssertEqual(header.value as? String, "\(held - 1)", "“\(before)” was not deleted")
     }
 
+    /// The camera left while its burst merges, and opened again: the shot it remembers is said to be merged once it is, and is
+    /// not offered for a second merge (the owner's phone, 2026-12-30: one shot merged twice).
+    @MainActor
+    func testTheNextCameraKnowsTheLastOnesShotIsMerged() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.series", "burst", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let shutter = app.buttons["camera.shutter"], last = app.buttons["photo.last"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        shutter.tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "no burst came")
+        app.buttons["camera.close"].tap()
+        XCTAssertTrue(camera.waitForExistence(timeout: 10), "no camera button after it closed")
+        camera.tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 15), "the last shot is forgotten")
+        // Seen by the next camera before it is merged, or this shows nothing.
+        XCTAssertNotEqual(last.label, "Open the merged photo", "merged before the camera was open again")
+        let end = Date().addingTimeInterval(120)
+        while Date() < end, last.label != "Open the merged photo" { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertEqual(last.label, "Open the merged photo", "the next camera does not know that it is merged")
+        XCTAssertFalse(app.buttons["photo.merge"].exists, "a merged shot is offered for a merge")
+        app.buttons["camera.close"].tap()
+    }
+
     /// A photo by each lens (the owner, 2026-12-24): the library says which took it; the telephoto keeps Depth,
     /// the ultra wide puts it out, and Depth lit again brings the main lens back.
     @MainActor

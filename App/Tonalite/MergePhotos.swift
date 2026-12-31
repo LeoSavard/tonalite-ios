@@ -213,6 +213,8 @@ final class MergePhotosModel {
 struct MergePhotosView: View {
     /// The merged DNG, to open in the editor.
     let open: (URL) -> Void
+    /// Home's menu: the kind and the photos chosen there (MergeTool.swift).
+    var start: MergeChosen?
     @State private var model = MergePhotosModel()
     @State private var choosing = false
     @State private var picked: [PhotosPickerItem] = []
@@ -226,6 +228,8 @@ struct MergePhotosView: View {
     @State private var partial: (url: URL, leftOut: [String])?
     /// The print's own camera, over this sheet.
     @State private var takingPrint = false
+    /// `start` taken in: once, not again as a cover over the sheet goes.
+    @State private var started = false
 
     var body: some View {
         NavigationStack {
@@ -355,6 +359,13 @@ struct MergePhotosView: View {
             }
         }
         .interactiveDismissDisabled(model.merging != nil)
+        .onAppear {
+            guard let start, !started else { return }
+            started = true
+            model.kind = start.kind
+            if !start.items.isEmpty { model.add(start.items) }
+            if !start.files.isEmpty { model.add(start.files) }
+        }
         .onDisappear { model.discard() }
     }
 

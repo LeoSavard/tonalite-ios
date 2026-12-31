@@ -27,6 +27,13 @@ public enum CameraHandover {
         }
     }
 
+    /// The photo cameras not let go of: on Home there is none (the app's diary says when there is).
+    public static var open: Int {
+        state.lock()
+        defer { state.unlock() }
+        return held
+    }
+
     /// Waits until no camera holds on, `longest` seconds at most. The seconds waited, and whether one still holds.
     public static func waitUntilFree(longest: Double = 3) -> (waited: Double, free: Bool) {
         let began = Date(), until = began.addingTimeInterval(longest)

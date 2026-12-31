@@ -77,6 +77,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var shapeWait = ShapeWait()
     /// Held from the open to the session's stop: the video camera waits for it (CameraHandover.swift).
     private var hold: CameraHandover.Hold?
+    /// Its screen has gone while it was opening. Under `lock`.
+    private var givenUp = false
     private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
     /// How the phone turns, read while a map may follow a frame: by it the map is turned back to the frame's view.
     private let motion = MotionLog()
@@ -198,14 +200,31 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     // MARK: Opening
 
-    /// Opens the cameras and starts them. Blocks: call it off the main thread.
+    /// Opens the cameras and starts them. Blocks: call it off the main thread. What fails is let go of here: nobody closes a
+    /// camera that never opened, and the next one waited three seconds for it, every time (2026-12-30).
     public func open() throws {
+        do { try opened() } catch {
+            abandon()
+            throw error
+        }
+    }
+
+    /// The screen that asked for this camera has gone before it opened: it does not start. One that has started by then is
+    /// closed by whoever opened it.
+    public func giveUp() { lock.withLock { givenUp = true } }
+
+    private func stillWanted() throws {
+        if lock.withLock({ givenUp }) { throw err("its screen has gone") }
+    }
+
+    private func opened() throws {
         // The camera before this one lets go of its session first. Several at once is what the front camera was opened into
         // on 2026-12-30, and what the framework then raised stopped the app.
         let handed = CameraHandover.waitUntilFree()
         if !handed.free || handed.waited > 0.3 {
             say(String(format: "photo: waited %.1f s for the camera before", handed.waited) + (handed.free ? "" : ", which has not let go"))
         }
+        try stillWanted()
         hold = CameraHandover.Hold()
         say("photo: opening, lens \(options.lens.label)" + (options.depth ? ", depth" : "") + (options.threeCameras ? ", three cameras" : "") + (options.series ? ", a series" : ""))
         let asked = DispatchSemaphore(value: 0)
@@ -282,8 +301,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         var lastError: Error?
         for (k, attempt) in tries.enumerated() {
             (cameras, depthWay) = attempt
+            let multi = cameras.count > 1 || depthWay == .beside
             do {
-                try configure(multi: cameras.count > 1 || depthWay == .beside)
+                do { try configure(multi: multi) } catch let e as Refusal {
+                    // Once more, from nothing: what the framework raised against a session has not come back in the next one.
+                    say("photo: a second try, after what the camera raised")
+                    reset()
+                    try configure(multi: multi)
+                }
                 lastError = nil
                 break
             } catch {
@@ -320,6 +345,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let main = devices[.main]!
         rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
         attachButton()
+        try stillWanted()
         say("photo: the session starts")
         try Self.caught("the camera's session did not start", say) { session.startRunning() }
         say("photo: the session runs: \(session.isRunning)")
@@ -398,6 +424,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             out.alwaysDiscardsLateVideoFrames = true
             out.setSampleBufferDelegate(self, queue: frames)
             if let conn = out.connection(with: .video) {
+                asRead(conn)
                 if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = Self.steadying?.mode ?? .off }
                 if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
             }
@@ -462,6 +489,23 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             String(format: "hardware %.2f, pressure %.2f", $0.hardwareCost, $0.systemPressureCost)
         } ?? ""
         return "\(rate) a second, " + sizes.joined(separator: " + ") + ": " + cost
+    }
+
+    /// The frames as the sensor reads them, not turned on their way: RAW takes no other angle. The front camera's connection
+    /// starts with one of its own, and taking its first RAW format with it raised "ProRes Raw format only supports rotation
+    /// angle of 0", the first time it opened after each start of the app (the owner's phone, 2026-12-28 to 30).
+    private func asRead(_ conn: AVCaptureConnection) {
+        guard conn.videoRotationAngle != 0 else { return }
+        let was = conn.videoRotationAngle, takes = conn.isVideoRotationAngleSupported(0)
+        if takes { conn.videoRotationAngle = 0 }
+        say(String(format: "photo: the connection turned its frames by %.0f°: ", was) + (takes ? "not any more" : "and takes no 0"))
+    }
+
+    /// A camera that did not open: its session stopped, its devices free for the next.
+    private func abandon() {
+        if session.isRunning { session.stopRunning() }
+        reset()
+        hold = nil
     }
 
     /// Back to no session, for another try.
@@ -621,7 +665,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         guard let e = TonaliteCaught(body) else { return }
         let why = "\(what): \(e.name.rawValue): \(e.reason ?? "no reason given")"
         say("photo: RAISED, " + why)
-        throw NSError(domain: "StillCamera", code: 2, userInfo: [NSLocalizedDescriptionKey: why])
+        throw Refusal(why: why)
+    }
+
+    /// What the camera's framework raised.
+    private struct Refusal: LocalizedError {
+        let why: String
+        var errorDescription: String? { why }
     }
 
     /// The same, where the camera is being put back as it was or let go of: said, and no more (Raised.swift).
@@ -639,6 +689,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private func setFormats(rate: Int, steps: [Int]) throws -> Bool {
         session.beginConfiguration()
         let set = Result { try formats(rate: rate, steps: steps) }
+        for out in videoOutputs { out.connection(with: .video).map(asRead) }
         try commit("its format")
         return try set.get()
     }

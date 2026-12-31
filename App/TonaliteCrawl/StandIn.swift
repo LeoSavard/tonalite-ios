@@ -95,6 +95,40 @@ struct StandIn {
         app.terminate()
     }
 
+    /// The app paired with the stand-in server at `base`, by the link the editor's QR code holds. A library of its own begins with
+    /// no server (Storage.swift's `StandInLibrary`): this pairing lasts the run, and the settings put back at its end hold none
+    /// of it.
+    func pair(with base: URL) async throws {
+        var request = URLRequest(url: base.appending(path: "api/devices/pairings"))
+        request.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let code = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? String)
+        var link = URLComponents(string: "tonalite://pair")!
+        link.queryItems = [URLQueryItem(name: "server", value: base.absoluteString), URLQueryItem(name: "code", value: code)]
+        guard element("home.photos").waitForExistence(timeout: 40) else { throw NotPaired(why: "Home didn't come") }
+        app.open(link.url!)
+        let confirm = app.buttons["pair.confirm"]
+        guard confirm.waitForExistence(timeout: 15) else { throw NotPaired(why: "the link doesn't offer to pair") }
+        confirm.tap()
+        guard confirm.waitForNonExistence(timeout: 15) else { throw NotPaired(why: "pairing with the stand-in server didn't end") }
+    }
+
+    struct NotPaired: LocalizedError {
+        let why: String
+        var errorDescription: String? { why }
+    }
+
+    /// Unpaired in Settings, where Home can be reached from where the test ended: the token this run's pairing kept goes with it.
+    func unpair() {
+        let back = app.buttons["Back to Tonalité"].firstMatch
+        if back.exists { back.tap() }
+        let settings = app.buttons["Settings"].firstMatch
+        guard settings.waitForExistence(timeout: 10), settings.isHittable else { return }
+        settings.tap()
+        let unpair = app.buttons["server.unpair"]
+        if unpair.waitForExistence(timeout: 10) { unpair.tap() }
+    }
+
     /// Any element by its identifier.
     func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 

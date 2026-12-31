@@ -50,6 +50,23 @@ final class PhotoSession {
     var bias: Float = 0
     @ObservationIgnored fileprivate var last: PhotoModel.LastShot?
     @ObservationIgnored fileprivate var thumbnail: UIImage?
+    /// The camera on the screen.
+    @ObservationIgnored fileprivate weak var model: PhotoModel?
+
+    /// A shot's merge is written: the last shot opens it, in the camera on the screen now, which may not be the one that took
+    /// it. One camera's shot was offered to the next as not merged, and merged twice (2026-12-30).
+    fileprivate func merged(_ folder: URL, _ made: URL) async {
+        let picture = await Task.detached(priority: .utility) { PhotoModel.thumbnail(made) }.value
+        if var kept = last, kept.folder == folder {
+            (kept.edit, kept.merged) = (made, true)
+            last = kept
+            thumbnail = picture
+        }
+        guard let model, model.last?.folder == folder else { return }
+        model.last?.edit = made
+        model.last?.merged = true
+        model.thumbnail = picture
+    }
 }
 
 @MainActor
@@ -101,6 +118,7 @@ final class PhotoModel {
 
     /// The last shot of the time before, if it is still there.
     func remember() {
+        PhotoSession.shared.model = self
         guard last == nil, let kept = PhotoSession.shared.last, FileManager.default.fileExists(atPath: kept.edit.path) else { return }
         let picture = PhotoSession.shared.thumbnail
         last = kept
@@ -134,6 +152,8 @@ final class PhotoModel {
     /// The exposure by hand, applied again when the camera opens.
     private var hand: (seconds: Double?, iso: Float?) = (nil, nil)
     private var camera: StillCamera?
+    /// The one being opened, until it is `camera`: given up when the screen goes meanwhile.
+    @ObservationIgnored private var opening: StillCamera?
     #if !targetEnvironment(simulator)
     /// The picture in colour, over the camera's own preview (Capture's StillMonitor).
     private var monitor: StillMonitor?
@@ -259,9 +279,19 @@ final class PhotoModel {
         cam.onLens = Self.lensHandler(self, cam)
         cam.onFastFlash = Self.fastFlashHandler(self, cam)
         (inPhotoFormat, lightDeclined, lightByItself) = (false, false, false)
+        opening?.giveUp()
+        opening = cam
         Task {
             do {
                 try await CameraCalls.run { try cam.open() }
+                // Its screen went, or asked for another, while it opened: nobody else would close it, and it ran on with the
+                // phone's green light lit (the owner, 2026-12-30: "it stays on anytime I've used the camera").
+                guard opening === cam else {
+                    PhotoModel.log("photo: its screen had gone: closed")
+                    CameraCalls.start { cam.close() }
+                    return
+                }
+                opening = nil
                 camera = cam
                 cam.setFastFlash(UserDefaults.standard.bool(forKey: PhotoOptions.fastFlashKey))
                 cam.setFlash(flash)
@@ -321,6 +351,8 @@ final class PhotoModel {
                 // Why, in the log: what iOS refuses means nothing to a person holding a camera.
                 let why = (error as NSError).localizedDescription
                 PhotoModel.log("photo: the camera did not start: " + why)
+                guard opening === cam else { return }
+                opening = nil
                 state = .failed(why.contains("access") ? "Tonalité isn't allowed to use the camera. Allow it in Settings, under Privacy."
                                 : "The camera didn't start. Leave it and open it again.")
             }
@@ -415,6 +447,8 @@ final class PhotoModel {
         }
         monitor?.end()
         monitor = nil
+        opening?.giveUp()
+        opening = nil
         #endif
         guard let cam = camera else { return }
         camera = nil
@@ -565,7 +599,7 @@ final class PhotoModel {
         Task {
             var taken: LastShot?
             do {
-                let shot = try await Task.detached(priority: .userInitiated, operation: work).value
+                let shot = try await CameraCalls.run(work)
                 PhotoLook.keep(look, in: folder, cost: lookCost)
                 taken = LastShot(folder: folder, shot: shot)
                 last = taken
@@ -585,7 +619,7 @@ final class PhotoModel {
             guard let taken else { return }
             // Merged behind the camera, which can take the next at once (MergeQueue.swift). Before the thumbnail, which the merge
             // has no need of: four shots of 2026-12-30 waited for theirs, and were never merged.
-            if last?.folder == folder { mergeBehind() } else { MergeQueue.shared.add(folder, kind: taken.kind) }
+            Self.mergeBehind(taken)
             thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
         }
     }
@@ -640,13 +674,12 @@ final class PhotoModel {
     /// The last shot's frames merged behind the camera, which goes on meanwhile (MergeQueue.swift).
     func mergeBehind() {
         guard let taken = last, taken.mergeable else { return }
+        Self.mergeBehind(taken)
+    }
+
+    private static func mergeBehind(_ taken: LastShot) {
         let folder = taken.folder
-        MergeQueue.shared.add(folder, kind: taken.kind) { [weak self] made in
-            guard let self, last?.folder == folder else { return }
-            last?.edit = made
-            last?.merged = true
-            thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(made) }.value
-        }
+        MergeQueue.shared.add(folder, kind: taken.kind) { made in await PhotoSession.shared.merged(folder, made) }
     }
 
     /// Merges the last shot's frames (three cameras', a panorama's, a bracket's or a burst's) into one linear DNG
