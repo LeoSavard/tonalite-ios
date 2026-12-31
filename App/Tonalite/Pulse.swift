@@ -24,6 +24,9 @@ final class Pulse: @unchecked Sendable {
         ("Dispatch's workers for what waits", { back in DispatchQueue.global(qos: .utility).async(execute: back) }),
         ("Dispatch's workers for what was asked for", { back in DispatchQueue.global(qos: .userInitiated).async(execute: back) }),
         ("Swift's workers for what waits", { back in Task.detached(priority: .utility) { back() } }),
+        // Each priority apart: Swift's workers held at one are lost to it and to those under it, not to those above (what
+        // is asked with no priority named is between the two others, and was not watched until 2026-12-30).
+        ("Swift's workers for what names no priority", { back in Task.detached { back() } }),
         ("Swift's workers for what was asked for", { back in Task.detached(priority: .userInitiated) { back() } }),
     ]
 

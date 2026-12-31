@@ -1015,7 +1015,7 @@ page in docs/PEER.md P-34:
 - **The meter.** Beside the timeline, as tall as it, on the side away from the hand: left for the right hand (the
   owner, 2026-12-23: "left of the timeline, not the video player"; beside the picture until then). The web reads the mix its page plays; AVPlayer
   mixes inside itself and offers nothing to read, so the phone adds up, at the playhead, each piece heard there: its
-  clip's peaks (left and right, a fiftieth of a second, read once at 8 kHz for the waveform; `Waveforms.swift`) times
+  clip's peaks (left and right, a fiftieth of a second, read once at 8 kHz for the waveform; `Waveforms.swift`, read by `Export/SoundPeaks.swift`) times
   the gain it is heard at through its fades (Cut's `Meter.swift`). For one piece that is its peak; for two at once,
   the most their mix can reach. Bars, hold and fall, the −6 dBFS warning and the clip mark follow `meter.ts`. Read
   thirty times a second from the playhead, nothing kept per frame but the two bars.
@@ -1087,7 +1087,18 @@ person sends as they like.
 - **Whether the workers answer** (`App/Tonalite/Pulse.swift`): while the app is on the screen Dispatch's shared workers and Swift's are asked
   for a sign of life every ten seconds; when one gives none for eight, the diary says STUCK and where every thread stands,
   as places in the images they are in. Dispatch gives an app some sixty such threads: when all of them wait, what is asked next
-  never runs, and nothing crashes.
+  never runs, and nothing crashes. Swift's workers are as many as the phone has cores (six), each priority watched apart: workers held
+  at one priority are lost to it and to those under it, not to those above.
+- **What must not hold one of Swift's workers** (found 2026-12-30, on a Mac of sixteen cores: fifteen readings at once ended, sixteen
+  never did): a call of AVFoundation that waits, such as `AVAssetReaderOutput.copyNextSampleBuffer`. What it waits for is brought by one of
+  Swift's workers, so as many such calls as there are cores, each from `Task.detached`, stand still for good, and with them
+  everything asked of those workers afterwards. A clip's sound is read on a queue of its own (`Export/SoundPeaks.swift`; a timeline
+  of six clips was enough on the phone); the cameras are called from threads of their own (`Capture/CameraCalls.swift`: open, take,
+  close, and what a finger sets, four at once at most), so that a camera is closed whatever else the app is doing; the takes'
+  posters, the develops and the exports already had their queues. A wait for a file's tracks is `await`, never a semaphore.
+- **What the camera's framework raises** (`Capture/Raised.swift`): a commit of a session's changes or a start of a session after
+  the camera is open (a lens swapped in for a photo, the flash's format, the LiDAR camera for the depth, the picture's layer, Camera
+  Control's sliders, the depth pass) goes through it: an error on the screen or a line in the diary (`RAISED`), not the end of the app.
 - **The report** (Settings → Report a problem): the build, the phone's model and iOS, its room, heat and memory; the
   diary's last 400 kB; iOS's last three crash accounts; the camera's last four runs (`log.txt`, the start and the end
   of `events.jsonl`) and what the phone's cameras offer (`cameras.json`). Written as
