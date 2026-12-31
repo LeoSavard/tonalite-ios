@@ -43,7 +43,8 @@ public final class HardwareButton: NSObject, AVCaptureSessionControlsDelegate, @
         exposure.setActionQueue(queue) { onBias($0) }
         focus.setActionQueue(queue) { onLens($0) }
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
+        // What the framework raises against the controls is said, and the camera goes on without them (Raised.swift).
+        defer { Raised.tried("the camera did not take the Camera Control's sliders", say) { session.commitConfiguration() } }
         guard session.controls.count + 2 <= session.maxControlsCount, session.canAddControl(exposure) else {
             say("Camera Control: the session takes no control")
             return nil

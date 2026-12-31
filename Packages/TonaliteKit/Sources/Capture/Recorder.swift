@@ -705,7 +705,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             let c = AVCaptureConnection(inputPort: port, videoPreviewLayer: layer)
             session.beginConfiguration()
             if session.canAddConnection(c) { session.addConnection(c) }
-            session.commitConfiguration()
+            Raised.tried("the camera did not take the picture's layer", say) { session.commitConfiguration() }
         }
         return layer
     }
@@ -1087,7 +1087,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         session.beginConfiguration()
         session.inputs.forEach(session.removeInput)
         session.outputs.forEach(session.removeOutput)
-        session.commitConfiguration()
+        Raised.tried("the camera was not let go of", say) { session.commitConfiguration() }
         frames.sync {
             (developer, packer, writer, sample, latest, preview, standby) = (nil, nil, nil, nil, nil, nil, [])
             (halfDeveloper, halfWriter, monitor) = (nil, nil, nil)

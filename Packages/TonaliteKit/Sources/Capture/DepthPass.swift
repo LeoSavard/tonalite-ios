@@ -98,12 +98,13 @@ public final class DepthPass: NSObject, AVCaptureDepthDataOutputDelegate, AVCapt
         depthOut.isFilteringEnabled = filtered
         depthOut.alwaysDiscardsLateDepthData = true
         depthOut.setDelegate(pass, callbackQueue: pass.queue)
-        session.commitConfiguration()
+        // What the framework raises here is an error, not the app's end (Raised.swift).
+        try Raised.caught("the LiDAR camera was not set up", say) { session.commitConfiguration() }
 
         let v = CMVideoFormatDescriptionGetDimensions(best.format.formatDescription)
         let d = CMVideoFormatDescriptionGetDimensions(best.depth.formatDescription)
         say("LiDAR depth alone: \(d.width)×\(d.height) maps beside a \(v.width)×\(v.height) picture, \(seconds) s" + (filtered ? ", filtered" : ""))
-        session.startRunning()
+        try Raised.caught("the LiDAR camera did not start", say) { session.startRunning() }
         let started = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
         pass.queue.sync { pass.pictureAfter = started + 1 }
         Thread.sleep(forTimeInterval: seconds)

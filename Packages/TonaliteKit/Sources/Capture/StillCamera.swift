@@ -624,6 +624,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         throw NSError(domain: "StillCamera", code: 2, userInfo: [NSLocalizedDescriptionKey: why])
     }
 
+    /// The same, where the camera is being put back as it was or let go of: said, and no more (Raised.swift).
+    private func tried(_ what: String, _ body: () -> Void) {
+        let say = say
+        Raised.tried(what, { say("photo: " + $0) }, body)
+    }
+
     private func withinCost() -> Bool {
         guard let several = session as? AVCaptureMultiCamSession else { return true }
         return several.hardwareCost < 1 && several.systemPressureCost < 1
@@ -706,7 +712,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             let c = AVCaptureConnection(inputPort: port, videoPreviewLayer: layer)
             session.beginConfiguration()
             if session.canAddConnection(c) { session.addConnection(c) }
-            session.commitConfiguration()
+            tried("the camera did not take the picture's layer") { session.commitConfiguration() }
         }
         return layer
     }
@@ -2004,11 +2010,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             session.removeInput(shown)
             guard session.canAddInput(input) else {
                 session.addInput(shown)
-                session.commitConfiguration()
+                tried("the camera did not take its lens back") { session.commitConfiguration() }
                 throw err("the session refuses it")
             }
             session.addInput(input)
-            session.commitConfiguration()
+            try commit("the next lens")
             shown = input
             if let conn = out.connection(with: .video) {
                 if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
@@ -2267,7 +2273,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let fits = session.canAddOutput(flash.output)
         if fits { session.addOutput(flash.output) }
         if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
-        session.commitConfiguration()
+        tried("the camera did not take the flash's photo format") { session.commitConfiguration() }
         // No RAW photo of a zoomed picture, nor any photo in Apple Log. And the focus, which the photo format took away:
         // the lens where a hand holds it; else the place tapped, else the camera's own choice, either found by the
         // flash's first lights, which is when there is light to focus by (the owner, 2026-12-26: "prioritize a manual
@@ -2325,7 +2331,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let writes = session.canAddOutput(f.video)
         if writes { session.addOutput(f.video) }
         f.kept.restore()
-        session.commitConfiguration()
+        tried("the camera did not take its frames back after the flash") { session.commitConfiguration() }
         if let conn = f.video.connection(with: .video) {
             if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
             if conn.isCameraIntrinsicMatrixDeliverySupported { conn.isCameraIntrinsicMatrixDeliveryEnabled = true }
@@ -2558,7 +2564,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private func takeArmed(_ f: FlashIn) -> (taken: Result<FlashPhoto.Taken, Error>, notes: [String]) {
         func clock() -> Double { Self.hostClock() }
         var said = f.flash.found.isEmpty ? [] : [f.flash.found]
-        if !session.isRunning, lock.withLock({ running }) { session.startRunning() }
+        if !session.isRunning, lock.withLock({ running }) { tried("the camera's session did not start for the flash") { session.startRunning() } }
         guard session.isRunning else {
             disarm(f)
             return (.failure(err("The camera had stopped. Take the photo again.")), said)
@@ -2829,7 +2835,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 asked = true
             }
         }
-        session.commitConfiguration()
+        tried("the camera did not take the LiDAR camera") { session.commitConfiguration() }
         var depth: ShotWriter.Depth?
         if asked, catcher.done.wait(timeout: .now() + 3) == .success { depth = catcher.queue.sync { catcher.kept } }
         notes.append(depth != nil ? "depth: the LiDAR camera swapped into the session, just after the frames"
@@ -2844,7 +2850,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let writes = session.canAddOutput(video)
         if writes { session.addOutput(video) }
         kept.restore()
-        session.commitConfiguration()
+        tried("the camera did not take its own camera back after the depth") { session.commitConfiguration() }
         guard fits, writes else { return (depth, false, notes + ["after the depth: the session refuses its camera back"]) }
         if let conn = video.connection(with: .video) {
             if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
@@ -2900,7 +2906,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         alone.sessionPreset = .inputPriority
         let input = try AVCaptureDeviceInput(device: lidar)
         guard alone.canAddInput(input), alone.canAddOutput(out) else {
-            alone.commitConfiguration()
+            tried("the LiDAR camera alone was not let go of") { alone.commitConfiguration() }
             throw err("the LiDAR camera cannot run alone")
         }
         alone.addInput(input)
@@ -2915,8 +2921,6 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         out.isFilteringEnabled = false
         out.alwaysDiscardsLateDepthData = true
         out.setDelegate(catcher, callbackQueue: catcher.queue)
-        alone.commitConfiguration()
-        alone.startRunning()
         defer {
             alone.stopRunning()
             out.setDelegate(nil, callbackQueue: nil)
@@ -2924,8 +2928,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             alone.beginConfiguration()
             alone.removeOutput(out)
             alone.removeInput(input)
-            alone.commitConfiguration()
+            tried("the LiDAR camera alone was not let go of") { alone.commitConfiguration() }
         }
+        try Self.caught("the LiDAR camera alone was not set up", say) { alone.commitConfiguration() }
+        try Self.caught("the LiDAR camera alone did not start", say) { alone.startRunning() }
         // The scanner's first maps are thin: the fourth is kept.
         guard catcher.done.wait(timeout: .now() + 3) == .success, let d = catcher.queue.sync(execute: { catcher.kept }) else {
             throw err("no map came from the LiDAR camera alone")
@@ -2943,7 +2949,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let s = session
         let hooks = SessionRestart.Hooks(
             // Never started again once the camera is closed (photo mode left mid-shot).
-            start: { if self.lock.withLock({ self.running }) { s.startRunning() } }, stop: { s.stopRunning() },
+            start: { if self.lock.withLock({ self.running }) { self.tried("the camera's session did not start again") { s.startRunning() } } }, stop: { s.stopRunning() },
             isRunning: { s.isRunning },
             frames: { self.lock.withLock { self.frameCount } },
             clock: { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) },
