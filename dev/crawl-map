@@ -31,6 +31,7 @@ App/Tonalite/SendPage.swift HomeToolsCrawl
 App/Tonalite/FolderSender.swift HomeToolsCrawl
 App/Tonalite/ProjectionMenu.swift LibraryCrawl
 App/Tonalite/ShotLibrary.swift LibraryCrawl ServerPanoramasCrawl
+App/Tonalite/ShotPreviews.swift LibraryCrawl
 App/Tonalite/PanoramaSender.swift ServerPanoramasCrawl
 App/Tonalite/ServerPanoramas.swift ServerPanoramasCrawl
 App/Tonalite/PhotosPage.swift LibraryCrawl SelectionCrawl ScreensCrawl

@@ -34,6 +34,7 @@
 import AVFoundation
 import ImageIO
 import Cut
+import Library
 import SwiftUI
 
 struct TimelineTracks: View {
@@ -1188,6 +1189,8 @@ struct TimelineTracks: View {
 /// A picture's small image for its overlay on the timeline, read once from its file at the size it is drawn.
 struct PictureThumbnail: View {
     let url: URL
+    /// Those on the screen first (Library's PictureLine.swift).
+    private static let line = PictureLine("overlays")
     @State private var image: UIImage?
 
     var body: some View {
@@ -1197,7 +1200,7 @@ struct PictureThumbnail: View {
         .accessibilityHidden(true)
         .task(id: url) {
             let url = url
-            image = await Task.detached(priority: .utility) { () -> UIImage? in
+            let read = await Self.line.run { () -> UIImage? in
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                       let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                         kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -1205,7 +1208,8 @@ struct PictureThumbnail: View {
                         kCGImageSourceThumbnailMaxPixelSize: 200,
                       ] as CFDictionary) else { return nil }
                 return UIImage(cgImage: cg)
-            }.value
+            }
+            if let read, !Task.isCancelled { image = read }
         }
     }
 }

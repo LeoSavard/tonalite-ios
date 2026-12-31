@@ -804,17 +804,10 @@ final class PhotoModel {
     }
     #endif
 
-    /// The DNG's own preview, turned as the phone was held.
+    /// The shot's small picture, made as it is taken and kept for the library too (ShotPreviews.swift): the DNG's own preview,
+    /// turned as the phone was held.
     /// (Made from the RAW itself until 2026-12-30: two seconds and more of its develop for 240 points, after every shot.)
-    nonisolated static func thumbnail(_ url: URL) -> UIImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 240,
-              ] as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
-    }
+    nonisolated static func thumbnail(_ url: URL) -> UIImage? { ShotPreviews.shared.image(for: url) }
 
     /// True when the camera was asked to focus there.
     func focus(atLayerPoint p: CGPoint) -> Bool {

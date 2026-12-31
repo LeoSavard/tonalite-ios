@@ -109,7 +109,7 @@ final class ShotMerge {
             let out = try await MergeLeave.thread(behind ? .utility : .userInitiated) {
                 if behind { MergeGate.shared.wait() }
                 leave.wait()
-                return switch kind {
+                let out: Merge.Outcome = switch kind {
                 case .panorama:
                     if again, let projection {
                         try Merge.again(folder, as: projection, ingest: PanoramaIngest.make(), progress: progress)
@@ -119,6 +119,9 @@ final class ShotMerge {
                 case .bracket, .burst, .lowLight: try PhotoMerge.series(folder, progress: progress, ingest: PanoramaIngest.make())
                 case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
                 }
+                // Its small picture, made with it.
+                _ = ShotPreviews.shared.image(for: out.url)
+                return out
             }
             made = out.url
             Takes.shared.say("merge: \(folder.lastPathComponent)/\(out.url.lastPathComponent); " + out.notes.joined(separator: "; "))

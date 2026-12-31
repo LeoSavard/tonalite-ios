@@ -2526,7 +2526,9 @@ final class EditorModel {
                 let (received, look) = try await Task.detached(priority: .userInitiated) {
                     defer { SharedInbox.discard(url) }
                     // A shot of this phone's camera: with the look its screen had.
-                    return (try ReceivedFiles.receive(url, into: directory), PhotoLook.kept(beside: url))
+                    let received = try ReceivedFiles.receive(url, into: directory)
+                    ShotPreviews.shared.opened(url, as: received.key)
+                    return (received, PhotoLook.kept(beside: url))
                 }.value
                 try await openFile(received.url, key: received.key, fileName: received.fileName, longEdge: longEdge, look: look)
             } catch is CancellationError {

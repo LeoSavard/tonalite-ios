@@ -340,7 +340,10 @@ final class PrintCameraModel {
         Task {
             do {
                 let out = try await Task.detached(priority: .userInitiated) {
-                    try PrintCapture.merge(folder, to: url, glare: glare, ingest: PanoramaIngest.make(), progress: progress)
+                    let out = try PrintCapture.merge(folder, to: url, glare: glare, ingest: PanoramaIngest.make(), progress: progress)
+                    // Its small picture for the library, made with it.
+                    _ = ShotPreviews.shared.image(for: out.url)
+                    return out
                 }.value
                 Takes.shared.say("print of \(taken) close-ups: \(folder.lastPathComponent); " + out.notes.joined(separator: "; "))
                 leftOut = out.leftOut

@@ -115,6 +115,8 @@ final class RecentStore {
         else { return }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         if CGImageDestinationFinalize(destination) { thumbnailVersion += 1 }
+        // One of the camera's shots: the library shows it as it is now too (ShotPreviews.swift).
+        ShotPreviews.shared.edited(image, key: key)
     }
 
     private func save() {

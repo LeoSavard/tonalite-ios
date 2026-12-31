@@ -215,6 +215,15 @@ merge gives it up at once, stands still at its next step, and goes on from there
 leave, which iOS may answer by ending the app. It has a thread of its own, none of Swift's workers.
 The camera on the screen when a merge ends is told, whichever camera took the shot (`PhotoSession.merged`): one opened meanwhile
 used to offer the shot for a second merge.
+
+**The tiles' pictures** are small files of their own (`ShotPreviews.swift`; the owner, 2026-12-31: "Shouldn't previews be generated
+upon the first image merge (when it's a new image) and at the time of closing the editor (for the edited images) and then
+saved as a small image?"): made as a shot is taken and as it is merged, and again as the editor lets go of it, so that the library
+shows a photo as it is edited. One from before has its own made the first time it is shown, from Recent's where it has one. They
+are read two at a time, the last asked first, and one scrolled past before its turn is not read (`Library/PictureLine.swift`).
+Until then each tile opened the shot's DNG for the small picture inside it (6 to 9 ms each on a Mac), all at once on Swift's
+workers, and showed no edit.
+
 A panorama is sent from its tile (`PanoramaSender.swift`); one the server has made a picture of has a mark until it is opened.
 
 **Send** (the owner, 2026-12-30: "can you add the "send to server" feature that the server's phone build has? All the routes are

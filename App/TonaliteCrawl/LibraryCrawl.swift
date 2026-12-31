@@ -109,6 +109,64 @@ final class LibraryCrawl: XCTestCase {
         app.buttons["camera.close"].tap()
     }
 
+    /// A photo brightened in the editor is brighter in the library, now and after the app is started again (ShotPreviews.swift;
+    /// the owner, 2026-12-31: previews saved "at the time of closing the editor").
+    @MainActor
+    func testTheLibraryShowsThePhotoAsItIsEdited() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.series", "", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        XCTAssertTrue(app.buttons["camera.shutter"].waitForExistence(timeout: 15), "no shutter")
+        app.buttons["camera.shutter"].tap()
+        XCTAssertTrue(app.buttons["photo.last"].waitForExistence(timeout: 60), "no photo came")
+        app.buttons["camera.close"].tap()
+        let photos = app.buttons["home.photos"], shot = app.buttons.matching(identifier: "library.shot").firstMatch
+        /// The newest tile's picture, once it is there: how light it is, 0 to 1.
+        func light(_ name: String) throws -> Double {
+            XCTAssertTrue(shot.waitForExistence(timeout: 15), "the library lists nothing")
+            for _ in 0..<4 where !shot.isHittable { app.swipeUp(velocity: .slow) }
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            let picture = try XCTUnwrap(shot.screenshot().image.cgImage)
+            let kept = XCTAttachment(screenshot: shot.screenshot())
+            (kept.name, kept.lifetime) = (name, .keepAlways)
+            add(kept)
+            // Its middle, over the words: one pixel of all of it.
+            let part = try XCTUnwrap(picture.cropping(to: CGRect(x: picture.width / 5, y: picture.height / 8, width: picture.width * 3 / 5, height: picture.height * 3 / 8)))
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let one = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            one.interpolationQuality = .medium
+            one.draw(part, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return (0.2126 * Double(pixel[0]) + 0.7152 * Double(pixel[1]) + 0.0722 * Double(pixel[2])) / 255
+        }
+        XCTAssertTrue(photos.waitForExistence(timeout: 10), "no Photos on Home")
+        photos.tap()
+        let before = try light("the tile, as taken")
+        shot.tap()
+        let group = app.buttons["group.light"]
+        XCTAssertTrue(group.waitForExistence(timeout: 60), "it did not open in the editor")
+        XCTAssertTrue(app.reachGroup(group))
+        if !group.isSelected { group.tap() }
+        let exposure = app.descendants(matching: .any)["slider.Exposure"]
+        XCTAssertTrue(exposure.waitForExistence(timeout: 10), "no Exposure")
+        let from = exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: exposure.frame.width * 0.25, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        app.buttons["Back to Tonalité"].tap()
+        let after = try light("the tile, brightened")
+        XCTAssertGreaterThan(after, before + 0.05, "the library shows it as it was taken")
+        // Kept: the app started again reads the same.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(photos.waitForExistence(timeout: 20))
+        photos.tap()
+        XCTAssertEqual(try light("the tile, the app started again"), after, accuracy: 0.02, "the edited preview is lost")
+    }
+
     /// A photo by each lens (the owner, 2026-12-24): the library says which took it; the telephoto keeps Depth,
     /// the ultra wide puts it out, and Depth lit again brings the main lens back.
     @MainActor

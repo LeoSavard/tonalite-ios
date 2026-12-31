@@ -177,7 +177,7 @@ final class MergePhotosModel {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let out = try await Task.detached(priority: .userInitiated) {
-                    switch kind {
+                    let out: Merge.Outcome = switch kind {
                     case .panorama:
                         try PhotoMerge.merge(sources, to: url, projection: projection, ignoreRotation: ignoreRotation, smoothTones: smoothTones,
                                              cutSeams: cutSeams, progress: progress)
@@ -185,6 +185,9 @@ final class MergePhotosModel {
                     case .focusStack: try PhotoMerge.focusStack(sources, to: url, progress: progress)
                     case .print: try PhotoMerge.paperPrint(sources, to: url, glare: removeGlare, progress: progress)
                     }
+                    // Its small picture for the library, made with it.
+                    _ = ShotPreviews.shared.image(for: out.url)
+                    return out
                 }.value
                 // Said without the photos' names, the merge's own among them: it is made of theirs.
                 Takes.shared.say("\(kind.title) of \(sources.count) photos: \(folder.lastPathComponent); "

@@ -6,7 +6,7 @@
 // folder (Storage.swift), newest first; under its picture what it is, and whether it still waits to be merged, with
 // Merge there (MergeQueue.swift). No web counterpart: its folders are the server's.
 
-import ImageIO
+import Library
 import Server
 import Still
 import Stitch
@@ -49,7 +49,10 @@ final class ShotLibrary {
         // Only a folder of the library itself.
         guard Storage.shared.folders("Shots").contains(where: { $0.standardizedFileURL == folder.deletingLastPathComponent().standardizedFileURL }) else { return }
         do {
-            try await Task.detached(priority: .userInitiated) { try FileManager.default.removeItem(at: folder) }.value
+            try await Task.detached(priority: .userInitiated) {
+                try FileManager.default.removeItem(at: folder)
+                ShotPreviews.shared.forget(folder)
+            }.value
             problem = nil
         } catch {
             problem = "\(item.title) could not be deleted: \(error.localizedDescription)"
@@ -167,6 +170,10 @@ private struct ShotTile: View {
     let delete: () -> Void
     @State private var deleting = false
     @State private var image: UIImage?
+    /// The picture `image` is of: read once, not again each time the tile comes back on the screen.
+    @State private var shown: URL?
+    /// The tiles' pictures and sizes, those of the tiles on the screen first (Library's PictureLine.swift).
+    private static let line = PictureLine("library")
     @State private var sender = PanoramaSender.shared
     @State private var bytes: Int64 = 0
     @State private var asked: ToSend?
@@ -262,7 +269,12 @@ private struct ShotTile: View {
         .clipShape(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
         .task(id: item.picture) {
             let url = item.picture
-            image = await Task.detached(priority: .utility) { Self.preview(url) }.value
+            guard shown != url else { return }
+            // Edited before the library kept its own: Recent's, under the shot's file name, which holds its second.
+            let recent = RecentStore.shared.entries.first { $0.fileName == url.lastPathComponent }.flatMap { RecentStore.shared.thumbnailURL($0.key) }
+            guard let read = await Self.line.run({ ShotPreviews.shared.image(for: url, recent: recent) }), !Task.isCancelled else { return }
+            // One that could not be read is tried again when the tile comes back.
+            (image, shown) = (read, read == nil ? nil : url)
         }
     }
 
@@ -330,7 +342,7 @@ private struct ShotTile: View {
         .frame(minHeight: 44)
         .task(id: item.picture) {
             let picture = item.picture
-            bytes = await Task.detached { ((try? FileManager.default.attributesOfItem(atPath: picture.path))?[.size] as? NSNumber)?.int64Value ?? 0 }.value
+            bytes = await Self.line.run { ((try? FileManager.default.attributesOfItem(atPath: picture.path))?[.size] as? NSNumber)?.int64Value ?? 0 } ?? bytes
         }
     }
 
@@ -382,18 +394,7 @@ private struct ShotTile: View {
         }
         .task(id: item.picture) {
             let folder = item.folder, finished = YourServer.shared.takesFinishedPanoramas
-            bytes = await Task.detached { ServerPanoramas.local(folder, finished: finished)?.sent?.bytes ?? 0 }.value
+            bytes = await Self.line.run { ServerPanoramas.local(folder, finished: finished)?.sent?.bytes ?? 0 } ?? bytes
         }
-    }
-
-    /// The preview inside the DNG: a panorama's own picture may be half a gigabyte.
-    nonisolated private static func preview(_ url: URL) -> UIImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 480,
-              ] as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
     }
 }
