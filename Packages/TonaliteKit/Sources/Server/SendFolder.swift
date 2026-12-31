@@ -256,8 +256,8 @@ extension ServerClient {
                 case .refused(401, _):
                     throw FolderSendError.lost(error.description)
                 case .refused(422, let why):
-                    // Damaged on its way, by its SHA-256: once more from the start.
-                    guard !again, (standing?.offset ?? 0) > 0 else { return event(.failed(path: path, why: why)) }
+                    // To a piece: damaged on its way, by its SHA-256, and once more from the start. To a file about to go: refused.
+                    guard !again, standing != nil else { return event(.failed(path: path, why: why)) }
                     (again, standing) = (true, nil)
                 case .refused(502...504, _), .unreachable:
                     guard tried < patience.count else { throw FolderSendError.lost(error.description) }

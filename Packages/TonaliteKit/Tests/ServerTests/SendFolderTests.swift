@@ -23,7 +23,7 @@ private func card() throws -> URL {
         try Data((0..<bytes).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ Int(seed)) }).write(to: url)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_796_000_000)], ofItemAtPath: url.path)
     }
-    try put("DCIM/100NIKON/DSC_0001.NEF", 3_000_000, 1)
+    try put("DCIM/100NIKON/DSC_0001.NEF", 1_300_000, 1)
     try put("DCIM/100NIKON/DSC_0001.XMP", 200, 2)
     try put("DCIM/100NIKON/DSC_0002.NEF", 40_000, 3)
     try put("DCIM/100NIKON/._DSC_0001.NEF", 40, 4)
@@ -40,7 +40,7 @@ private func card() throws -> URL {
                                          "NIKON D850/DCIM/100NIKON/DSC_0001.XMP", "NIKON D850/DCIM/100NIKON/DSC_0002.NEF",
                                          "NIKON D850/PRIVATE/M4ROOT/CLIP/C0001.MP4"],
             "a hidden folder is not entered; a hidden file is listed, for the server to leave out")
-    #expect(files[1].listed == PushFile(path: "NIKON D850/DCIM/100NIKON/DSC_0001.NEF", size: 3_000_000, modified: 1_796_000_000_000, day: "2026-11-30"))
+    #expect(files[1].listed == PushFile(path: "NIKON D850/DCIM/100NIKON/DSC_0001.NEF", size: 1_300_000, modified: 1_796_000_000_000, day: "2026-11-30"))
     #expect(throws: (any Error).self) { try SendFolder.files(in: top.appendingPathComponent("nothing"), named: "x") }
 }
 
@@ -243,7 +243,7 @@ private final class Heard: @unchecked Sendable {
         try await client.sendFolder(plan, files: files, done: first.sent, folder: top, server: server, token: "t") { second.hear($0) }
         #expect(second.sent.count + first.sent.count == 4 && FolderServer.filed.count == 4)
         #expect(second.sent.isDisjoint(with: first.sent), "what was sent goes once")
-        #expect(there == 0 || second.furthest("DSC_0001.NEF") == 3_000_000, "what had arrived of it is kept")
+        #expect(there == 0 || second.furthest("DSC_0001.NEF") == 1_300_000, "what had arrived of it is kept")
     }
 
     @Test func aCardPulledOutStopsItAll() async throws {
