@@ -34,7 +34,14 @@ import Testing
         let e = Bracketing.exposure(seconds: 1.0 / 100, iso: 200, stops: stops, limits: limits)
         #expect(abs(log2(e.seconds * e.iso / (200.0 / 100)) - stops) < 1e-9)
     }
-    // A frame's metadata shows the exposure asked: within a sixth of a stop each, an ISO written whole.
+    // Whatever ISO is asked, the nearest usual step, as the phone writes it, shows it; and one more at most does.
+    let steps: [Double] = [25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800]
+    for k in 0..<2000 {
+        let asked = 25 * pow(512, Double(k) / 1999), nearest = steps.min { abs(log2($0 / asked)) < abs(log2($1 / asked)) }!
+        #expect(Bracketing.shows(seconds: 0.25, iso: nearest, asked: (0.25, asked)), "ISO \(asked) is shown by no frame")
+        #expect(steps.count { Bracketing.shows(seconds: 0.25, iso: $0, asked: (0.25, asked)) } <= 2)
+    }
+    // A frame's metadata shows the exposure asked: its time within a sixth of a stop, its ISO within a quarter.
     #expect(Bracketing.shows(seconds: 0.01666, iso: 101, asked: (1.0 / 60, 100)))
     #expect(!Bracketing.shows(seconds: 1.0 / 60, iso: 400, asked: (1.0 / 60, 100)))
     #expect(!Bracketing.shows(seconds: 1.0 / 30, iso: 100, asked: (1.0 / 15, 100)))

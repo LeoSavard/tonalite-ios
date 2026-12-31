@@ -152,6 +152,23 @@ what each shot's notes say. What it found:
   the white held, a white wall's red and blue over green: main (BGGR) 1.15 and 0.88, ultra wide read as RGGB 1.13 and
   0.88, telephoto 1.04 and 0.89; read as BGGR they would be swapped. So 0 is RGGB, in the order of the names.
 
+**Changing lens or mode** (the owner, 2026-12-31: "Can the transition between camera lenses be even faster with a shorter time before
+releasing a camera thread?"). A lens has a session of its own. On the owner's phone that day, from the tap to the new picture in
+colour, 0.5 to 0.75 s: iOS's stop of the old session 0.09 to 0.19 s, its start of the new one 0.16 to 0.26, 0.12 to 0.19 for the
+preview's layer, 0.03 to 0.23 to the first frame on the screen. A lens swapped into the running session is no quicker (above). So:
+
+- **The preview's layer is made before the session starts** (`StillCamera.opened`): added to one that runs, it had the session set up
+  again. What it saves is not measured yet; iOS's own stop and start, about 0.3 s, stay.
+- **The last picture stays, softened, until the next is on the screen** (`PhotoModel.before`), where there was black, then the
+  sensor's flat grey; a second at most. "Starting the camera…" is said from 0.8 s.
+- **Single, HDR, Burst and Low light with the same lens are the same camera, and it goes on** (`StillCamera.adopt`): each change of
+  mode closed it and opened it again. It is still opened again where the depth is lit for one and not the other (low light takes
+  none), for Three cameras and a panorama, and where Fast flash holds the camera ready.
+- **Each camera opened chooses its exposure, white and focus itself** (`byItself`), then has what the photo screen holds by hand. A lens
+  keeps what was last held on it: the video camera's 2800 K and its focus were the photo camera's after it.
+- **The video camera holds its place until its session has stopped** (`CameraHandover`), as the photo camera did: opened from it, the
+  photo camera started into a session still stopping.
+
 The simulator has no camera: its shutter writes a made-up chart (`Still/TestChart.swift`: colour patches and a grey
 ramp, mosaicked as the phone's sensor is, the ultra wide's twice as wide and the telephoto's three times closer, a depth
 slope), so that dev/crawl takes a shot and opens it in the editor. Its bracket and its burst are the chart's too
@@ -428,9 +445,10 @@ on the roll axis"), over the picture's middle in photo (a glyph beside the compe
 switch for both, kept. A compass with a mark each ten degrees, on which the horizon's two ends show the roll; in it the level
 ground ahead, which rises as the camera points down (35° take it to the compass's edge); the camera's own wings stand still in
 the middle. What is level is green, within 0.7°; the words under it say the rest ("Roll 6° · Down 9°"). The roll is from the
-nearest way of holding the phone square, so a screen locked upright is level held sideways too. Within 25° of straight down or
-up there is no horizon to show: a square with the paper's plane, as over a print (docs/PRINT.md, "The plane"), flat when the phone
-is. From the phone's motion at 60 a second, read only while it shows. Not in a panorama, whose own guide has the middle, and
+nearest way of holding the phone square, so a screen locked upright is level held sideways too. Within 20° of straight down or
+up (`Horizon.steep`; 25° until the owner tried it, the same day: "20° rather than 25°, possibly less, but time will tell") there is
+no horizon to show: a square with the paper's plane, as over a print (docs/PRINT.md, "The plane"), flat when the phone is, and
+bluer the further it leans, to four tenths: what is under it is what is being framed ("a bit more see-through"). From the phone's motion at 60 a second, read only while it shows. Not in a panorama, whose own guide has the middle, and
 not in the photo: only over it. The simulator's stands as it is told (`-horizon.roll 7 -horizon.pitch m9`, m for minus). `HorizonCrawl`
 walks both.
 
@@ -449,9 +467,10 @@ its two values is lit. It opens them as Shutter and ISO open theirs: **HDR** and
 each is. The lit one tapped again is a single photo as before. Lit, the chip reads HDR or Burst.
 
 - A series is the main camera's alone: while one is lit, Three cameras is there, unlit, and tapped is a single photo
-  again with it (it was away until 2026-12-24, and the owner could not find it). The camera is opened again for a
-  series, the main one by itself, so that its frames are the full size and rate whichever way this phone gives depth;
-  lighting HDR or Burst therefore costs the picture a moment, and so does putting it out.
+  again with it (it was away until 2026-12-24, and the owner could not find it). A series has the main camera by
+  itself, so that its frames are the full size and rate whichever way this phone gives depth: where a single photo has it
+  otherwise (Three cameras, the depth beside), lighting HDR or Burst opens the camera again, and so does putting it out; else
+  it goes on as it is ("Changing lens or mode", above).
 - Depth goes with a series (the owner, 2026-12-24; it put the series out before), and stays as it was when one is lit:
   "The depth of a series" below.
 - Not with a panorama: the chip is away then, and back as it was after.
@@ -578,8 +597,8 @@ two brighter.**
   stops later, so the highlights are held with nothing lost in the shadows; a shorter shutter holds them by letting
   less in. In daylight, already at the lowest ISO, it is the shutter.
 - Each change is the camera's custom exposure (`setExposureModeCustom`), and **a frame is taken only once its own
-  metadata shows the exposure asked for** (the frame's EXIF time and ISO, each within a sixth of a stop:
-  `Bracketing.shows`). A frame that states no exposure is taken from the moment the camera says the change is in
+  metadata shows the exposure asked for** (the frame's EXIF time within a sixth of a stop, its ISO within a quarter:
+  `Bracketing.shows`; "Low light", "On the phone", for why). A frame that states no exposure is taken from the moment the camera says the change is in
   place (the call's completion time); should no frame show the exposure within 1.5 s, the first after that moment
   is taken, and the notes say what it shows. The merge measures every step on the pictures in any case.
 - The focus and the white balance are locked at the press, and the exposure too until the first change. After the
@@ -698,7 +717,8 @@ Decided in `Still/LowLightPlan.swift`, plain Swift with tests; `StillCamera.seri
   there is; and when the camera gives no frame at all for three frames' time and 2 s (`ExposureByHand.patience`),
   with what there is and the long exposure's words on the screen.
 - **Only frames of the exposure asked for** are taken (`Bracketing.shows`, each frame's own metadata; a frame that
-  states none, from when the camera says it is in place). When none comes, the exposure is asked again, twice.
+  states none, from when the camera says it is in place). When none comes, the exposure is asked again; after two, the shot begins anew by
+  itself, once, with the exposure measured again and asked for three times; then the screen says so, and the diary why.
 - **The frame time is changed as a shutter chosen by hand is, and no other way** (`StillCamera.expose`: the longest frame time
   raised, then the exposure; put back after): each long shutter the owner chose so was taken. A long exposure's press also
   raises the shortest, at once with the exposure; pressed while the camera exposed by itself, that is where iOS's
@@ -771,6 +791,13 @@ Seventeen shots by the owner, sixteen of the main lens and one of the telephoto,
   camera takes for the light of the whole scene and corrects for too much. It fits: for that shot the camera's colour matrix
   lies towards the ones it gave under lamps indoors, and none of the other 24 taken outdoors that day does. A shot that stands
   out from those around it is what to look for; the notes and the diary say the white from now on.
+- **Now and then the first press took nothing, and the next worked** (the owner, 2026-12-31: "It's only refused to grab frames at the
+  start of the app, but after a single failure it starts working"). Every shot since shows how a frame says its ISO: not as asked, but as
+  the nearest of the usual steps (519 as 500, 890 as 800, 2351 as 2500). Held to a sixth of a stop, an ISO midway between two steps (565,
+  say, one in some 45) was shown by no frame, so all were let go; the next press asked for another. It is held to a quarter now, and every
+  ISO from 25 to 12 800 is shown by its step (`SeriesTests`). That this was the failure is likely and **not proven**: it was said on
+  the screen alone, and the diary had nothing. A photo not taken is in the diary now, with what was asked and what came. What the video
+  camera had held on the lens may have had a part too ("Changing lens or mode", above).
 - **Merged again on the Mac with all of that**, from the same frames: by hand at 1/4 s a quarter more of the finest detail at no
   more noise; at 1/9 s 5 %; where much of the scene moved, as before.
 

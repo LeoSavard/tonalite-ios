@@ -52,7 +52,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         case none
     }
 
-    public let options: Options
+    /// What it was opened for, or has taken on since (`adopt`).
+    public var options: Options { askedGate.withLock { asked } }
+    private var asked: Options
+    /// Its own, not `lock`: the options are read under that one too.
+    private let askedGate = NSLock()
     private let say: (String) -> Void
 
     // Set by `open`, then only read.
@@ -77,6 +81,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var shapeWait = ShapeWait()
     /// Held from the open to the session's stop: the video camera waits for it (CameraHandover.swift).
     private var hold: CameraHandover.Hold?
+    /// What shows the session, made before it runs, until the screen takes it (`previewLayer`). Under `lock`.
+    private var shownBy: AVCaptureVideoPreviewLayer?
     /// Its screen has gone while it was opening. Under `lock`.
     private var givenUp = false
     private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
@@ -147,7 +153,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private let refineDepth: ShotWriter.Refine?
 
     public init(options: Options, refineDepth: ShotWriter.Refine? = nil, say: @escaping (String) -> Void = { _ in }) {
-        self.options = options
+        asked = options
         self.refineDepth = refineDepth
         self.say = say
     }
@@ -345,6 +351,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let main = devices[.main]!
         rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
         attachButton()
+        for dev in devices.values { byItself(dev) }
+        // Before the session runs: added to one that does, it has the session set up again, an eighth of a second at each opening
+        // (the owner, 2026-12-31: "Can the transition between camera lenses be even faster"). On the main thread, as layers are.
+        if !(session is AVCaptureMultiCamSession) {
+            let session = session
+            let made = DispatchQueue.main.sync { Shown(AVCaptureVideoPreviewLayer(session: session)) }
+            lock.withLock { shownBy = made.layer }
+        }
         try stillWanted()
         say("photo: the session starts")
         try Self.caught("the camera's session did not start", say) { session.startRunning() }
@@ -355,6 +369,58 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         lock.withLock { running = true }
         watchSession()
         if depthWay == .after { watchTurns() }
+    }
+
+    /// A layer on its way from the main thread.
+    private struct Shown: @unchecked Sendable {
+        let layer: AVCaptureVideoPreviewLayer
+        init(_ layer: AVCaptureVideoPreviewLayer) { self.layer = layer }
+    }
+
+    /// A layer no screen took, let go of where it was made.
+    private func dropLayer() {
+        let left = lock.withLock { () -> Shown? in
+            defer { shownBy = nil }
+            return shownBy.map(Shown.init)
+        }
+        if let left { DispatchQueue.main.async { _ = left } }
+    }
+
+    /// The camera chooses its exposure, white and focus, for the middle of the picture: a lens keeps what the last camera held on it,
+    /// and the video camera holds by hand. Its shutter, its 2800 K and its focus at the nearest were the photo camera's too (the
+    /// owner's report of 2026-12-31: every low light photo with the main lens at 2800 K).
+    private func byItself(_ dev: AVCaptureDevice) {
+        guard (try? dev.lockForConfiguration()) != nil else { return }
+        defer { dev.unlockForConfiguration() }
+        let middle = CGPoint(x: 0.5, y: 0.5)
+        if dev.isExposurePointOfInterestSupported { dev.exposurePointOfInterest = middle }
+        if dev.isFocusPointOfInterestSupported { dev.focusPointOfInterest = middle }
+        if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
+        if dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { dev.whiteBalanceMode = .continuousAutoWhiteBalance }
+        if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
+        dev.setExposureTargetBias(0)
+    }
+
+    /// Another mode with the lens that is open: true where the camera as it runs is what `new` would open, and is `new`'s from now
+    /// on. A single photo, HDR, a burst and low light are, with the depth taken or not for both and the same way, and the flash
+    /// not held ready. False: it is to be opened again. Waits for nothing, so the screen may ask it.
+    public func adopt(_ new: Options) -> Bool {
+        let now = options
+        guard new.lens == now.lens, new.depth == now.depth, !new.threeCameras, !now.threeCameras, triple == nil, cameras == [.main], lensesAfter.isEmpty,
+              depthWay == .none || depthWay == .after, flashGate.try() else { return false }
+        let held = armed != nil
+        flashGate.unlock()
+        guard !held, lock.withLock({ running && !reviving && lostReason == nil && seriesRun == nil && pending == nil }) else { return false }
+        // A single photo with the main lens may have its depth at once, on a phone whose LiDAR camera gives it: as `open` chooses.
+        if depthWay == .after, !new.series, new.lens == .main {
+            guard let lidar, Self.rawFormats(lidar, multi: false, depth: true).isEmpty else { return false }
+            if AVCaptureMultiCamSession.isMultiCamSupported, let main = devices[.main], Self.runTogether([main, lidar]) { return false }
+        }
+        askedGate.withLock { asked = new }
+        // For a series, with what came before its press; it goes on for a single photo, which has no use for it, until the camera closes.
+        if new.series { motion.start() }
+        say("photo: the camera goes on, lens \(new.lens.label)" + (new.depth ? ", depth" : "") + (new.series ? ", a series" : ""))
+        return true
     }
 
     /// The triple camera in 'btp2': one session, the main lens shown; the shutter switches lens by zoom.
@@ -382,6 +448,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         say("photo: the triple camera; depth " + depth.rawValue)
         rotation = AVCaptureDevice.RotationCoordinator(device: t, previewLayer: nil)
         attachButton()
+        byItself(t)
         try Self.caught("the camera's session did not start", say) { session.startRunning() }
         lock.withLock { running = true }
         watchSession()
@@ -504,6 +571,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// A camera that did not open: its session stopped, its devices free for the next.
     private func abandon() {
         if session.isRunning { session.stopRunning() }
+        dropLayer()
         reset()
         hold = nil
     }
@@ -756,6 +824,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// What the screen shows: the main camera.
     public func previewLayer() -> AVCaptureVideoPreviewLayer {
+        let made = lock.withLock { () -> AVCaptureVideoPreviewLayer? in
+            defer { shownBy = nil }
+            return shownBy
+        }
+        if let made { return made }
         guard session is AVCaptureMultiCamSession else { return AVCaptureVideoPreviewLayer(session: session) }
         let layer = AVCaptureVideoPreviewLayer(sessionWithNoConnection: session)
         if let cam = devices[.main], let input = session.inputs.compactMap({ $0 as? AVCaptureDeviceInput }).first(where: { $0.device == cam }),
@@ -966,6 +1039,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         depthOut.setDelegate(nil, callbackQueue: nil)
         say(String(format: "photo: the session stopped in %.0f ms", (CACurrentMediaTime() - began) * 1000))
         hold = nil
+        dropLayer()
         motion.watch(nil)
         motion.stop()
     }
@@ -1268,7 +1342,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                        progress: @escaping @Sendable (_ taken: Int, _ written: Int, _ of: Int) -> Void = { _, _, _ in },
                        stopped: @escaping @Sendable () -> Bool = { false }) throws -> Shot {
         guard triple == nil, let dev = devices[.main] else { throw err("a \(kind.rawValue) needs the main camera running by itself") }
-        if kind == .lowLight { return try lowLight(dev, into: folder, date: date, progress: progress, stopped: stopped) }
+        if kind == .lowLight {
+            do { return try lowLight(dev, asks: 2, into: folder, date: date, progress: progress, stopped: stopped) } catch let none as NoFrame where !none.stopped {
+                // Measured and asked for anew, as a second press does, which worked (the owner, 2026-12-31): without waiting for one.
+                say("photo: low light: \(none.why) Once more by itself.")
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent("motion.csv"))
+                return try lowLight(dev, asks: 3, into: folder, date: date, progress: progress, stopped: stopped)
+            }
+        }
         let live = try ensureLive()
         waitForMeter()
         func clock() -> Double { CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) }
@@ -1435,7 +1516,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Held at most: the frame being written and those that came meanwhile, 19 MB each as the sensor packs them
     /// (4224 × 3024 at 12 bits), and one unpacked for its DNG (25 MB). A frame is written in less time than the
     /// next takes, so two or three; all sixteen (310 MB) only if the files stood still. No depth is taken.
-    private func lowLight(_ dev: AVCaptureDevice, into folder: URL, date: Date,
+    ///
+    /// `asks`: how many times the exposure is asked for before the shot is given up (`NoFrame`).
+    private func lowLight(_ dev: AVCaptureDevice, asks most: Int, into folder: URL, date: Date,
                           progress: @escaping @Sendable (_ taken: Int, _ written: Int, _ of: Int) -> Void,
                           stopped: @escaping @Sendable () -> Bool) throws -> Shot {
         let live = try ensureLive()
@@ -1539,7 +1622,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             why = LowLightPlan.stop(shakes: shakes, choice: choice, ended: ended - first, elapsed: now - first, tapped: stopped(), silent: now - run.lastCame)
             // Frames, and none of the exposure asked for: asked once or twice more, as a long exposure does.
             if why == nil, run.count == 0, now > askAgain {
-                guard asks < 3 else { break }
+                guard asks < most else { break }
                 if (try? dev.lockForConfiguration()) != nil {
                     ask()
                     dev.unlockForConfiguration()
@@ -1554,9 +1637,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         while let got = run.next(seconds: 0, goingOn: true) { try keep(got) }
         let motionSaid = endMotion()
         guard let last = frames.last, let first = frames.first else {
-            throw err(why == .tapped ? "Low light was stopped before its first frame."
-                      : why == .camera ? "The camera stopped before the first frame. Try again in a moment."
-                      : "The camera did not take the exposure asked for (\(run.passedInAll) frames of another)\(run.said). Try again.")
+            throw NoFrame(stopped: why == .tapped, why: why == .tapped ? "Low light was stopped before its first frame."
+                          : why == .camera ? "The camera stopped before the first frame. Try again in a moment."
+                          : "The camera did not take the exposure asked for (\(run.passedInAll) frames of another\(run.lastOther.map { ", the last " + $0 } ?? ""); asked \(asks) times for \(Self.shutterLabel(duration.seconds)) at ISO \(Int(iso)))\(run.said). Try again.")
         }
         for i in shakes.indices where shakes[i] == nil { shakes[i] = shake(frames[i]) }
         let began = Shake.exposed(time: first.time, seconds: duration.seconds).from, ended = Shake.exposed(time: last.time, seconds: duration.seconds).to
@@ -1569,6 +1652,13 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if run.failures.count > 0 { shotNotes += run.failures }
         shotNotes.append("thermal state: \(Phone.thermal)")
         return try writer.finish(reference: LowLightPlan.reference(shakes), notes: shotNotes)
+    }
+
+    /// Low light ended with no frame: why, and whether by a tap.
+    private struct NoFrame: LocalizedError {
+        let stopped: Bool
+        let why: String
+        var errorDescription: String? { why }
     }
 
     /// The depth taken on another thread while a series' files are written.
@@ -1636,6 +1726,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         private var letGo = 0
         var lastCame: Double { lock.withLock { cameAt } }
         var passedInAll: Int { lock.withLock { letGo } }
+        /// The exposure of the last frame let go, as it says it.
+        private var other: (seconds: Double, iso: Double)?
+        var lastOther: String? { lock.withLock { other }.map { String(format: "%.4f s at ISO %.0f", $0.seconds, $0.iso) } }
 
         /// No more frames are taken; those taken already stay to be fetched.
         func stop() { lock.withLock { left = 0 } }
@@ -1688,7 +1781,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 // no frame has shown the one asked for in time, and then on the camera's word too.
                 let onItsWord = want.placed.map { t >= $0 } ?? false
                 guard shown || (onItsWord && (!stated || t >= want.giveUp)) || t >= want.giveUp + 1 else {
-                    lock.withLock { passed += 1; letGo += 1 }
+                    lock.withLock { passed += 1; letGo += 1; other = (seconds ?? 0, iso ?? 0) }
                     return
                 }
             }

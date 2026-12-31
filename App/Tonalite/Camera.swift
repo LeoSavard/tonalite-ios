@@ -23,10 +23,10 @@ enum CameraMode: String, CaseIterable, Identifiable {
 }
 
 extension Diagnostics {
-    /// For the diary's lines of the app coming and going: the photo cameras not let go of, "" where there is none.
+    /// For the diary's lines of the app coming and going: the cameras not let go of, "" where there is none.
     static var openCameras: String {
         let open = CameraHandover.open
-        return open == 0 ? "" : "; \(open == 1 ? "a photo camera is" : "\(open) photo cameras are") open"
+        return open == 0 ? "" : "; \(open == 1 ? "a camera is" : "\(open) cameras are") open"
     }
 }
 

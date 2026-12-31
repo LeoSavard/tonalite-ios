@@ -56,6 +56,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private var say: (String) -> Void = { _ in }
     /// One camera's session; with depth, replaced when the recorder opens by a session of several cameras.
     private var session = AVCaptureSession()
+    /// Held from before the session starts until it has stopped: the photo camera waits for it, as this one does for that.
+    private var hold: CameraHandover.Hold?
     private let video = AVCaptureVideoDataOutput()
     private let audio = AVCaptureAudioDataOutput()
     private let depthOut = AVCaptureDepthDataOutput()
@@ -274,8 +276,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         // The photo camera, just left, may still be letting go of this lens (CameraHandover.swift).
         let handed = CameraHandover.waitUntilFree()
         if handed.waited > 0.05 || !handed.free {
-            say(String(format: "waited %.0f ms for the photo camera to let go", handed.waited * 1000) + (handed.free ? "" : ": it still holds on"))
+            say(String(format: "waited %.0f ms for the camera before to let go", handed.waited * 1000) + (handed.free ? "" : ": it still holds on"))
         }
+        hold = CameraHandover.Hold()
 
         guard let cam = settings.camera.device else {
             throw err("no \(settings.camera.label) camera on this phone")
@@ -858,7 +861,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     public func flushLog() { events.flush() }
 
     /// A camera that failed to open after its session had started: nobody else would stop it.
-    public func abandon() { if session.isRunning { close() } }
+    public func abandon() {
+        if session.isRunning { close() }
+        hold = nil
+    }
 
     /// Ends the session: the camera, the log, and everything held on the GPU.
     public func close() {
@@ -1087,6 +1093,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         let began = CACurrentMediaTime()
         session.stopRunning()
         say(String(format: "camera: the session stopped in %.0f ms", (CACurrentMediaTime() - began) * 1000))
+        hold = nil
         video.setSampleBufferDelegate(nil, queue: nil)
         audio.setSampleBufferDelegate(nil, queue: nil)
         depthOut.setDelegate(nil, callbackQueue: nil)

@@ -19,8 +19,9 @@ public struct Horizon: Sendable, Equatable {
     /// The world's up on the screen, right and up: how the phone leans from flat, where the camera looks nearly straight down or up.
     public let lean: (right: Double, up: Double)?
 
-    /// Beyond this many degrees up or down there is no horizon in reach.
-    public static let steep = 65.0
+    /// Beyond this many degrees up or down there is no horizon in reach: within 20 of straight down or up (the owner, 2026-12-31:
+    /// "the threshold angle should be 20° rather than 25°, possibly less, but time will tell").
+    public static let steep = 70.0
     /// Level to a hand's best: within half a degree or so.
     public static let level = 0.7
 

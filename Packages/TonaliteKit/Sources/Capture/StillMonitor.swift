@@ -27,6 +27,7 @@ public final class StillMonitor: @unchecked Sendable {
     public let layer: CAMetalLayer
     private let live: LiveDevelop
     private let say: @Sendable (String) -> Void
+    private let shown: @Sendable () -> Void
     /// Where a drawn frame waits for the screen: never on the camera's queue, which a full screen would hold up.
     private let screen = DispatchQueue(label: "still.screen", qos: .userInteractive)
     private let lock = NSLock()
@@ -63,15 +64,16 @@ public final class StillMonitor: @unchecked Sendable {
         return Layer(layer: layer)
     }
 
-    /// Nil where there is no GPU. Compiles the kernels: call it off the main thread. `say`: the log, each line once.
-    public init?(on made: Layer, say: @escaping @Sendable (String) -> Void) {
+    /// Nil where there is no GPU. Compiles the kernels: call it off the main thread. `say`: the log, each line once. `shown`: its
+    /// picture is on the screen, said once, on the main thread.
+    public init?(on made: Layer, say: @escaping @Sendable (String) -> Void, shown: @escaping @Sendable () -> Void = {}) {
         do {
             live = try LiveDevelop(gpu: GPU())
         } catch {
             say("photo: the colour preview: no kernels: \(error)")
             return nil
         }
-        (self.say, layer) = (say, made.layer)
+        (self.say, self.shown, layer) = (say, shown, made.layer)
     }
 
     /// The GPU, for what a look brings to it (a LUT's table).
@@ -199,19 +201,24 @@ public final class StillMonitor: @unchecked Sendable {
             return true
         }) else { return }
         once("on the screen")
-        DispatchQueue.main.async { [layer] in
+        DispatchQueue.main.async { [layer, shown] in
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layer.opacity = 1
             CATransaction.commit()
+            shown()
         }
     }
 
-    /// The camera closed: nothing more is drawn. On the main thread.
-    public func end() {
+    /// The camera closed: nothing more is drawn. On the main thread. `leaving`: its layer stays where it is with the last frame on it,
+    /// for the screen to show until the next camera's picture comes, and to take away.
+    public func end(leaving: Bool = false) {
         lock.withLock { ended = true }
-        layer.removeFromSuperlayer()
+        if !leaving { layer.removeFromSuperlayer() }
     }
+
+    /// Whether its picture is on the screen.
+    public var isShown: Bool { lock.withLock { uncovered && !ended } }
 
     private func words(_ pb: CVPixelBuffer, _ f: Btp2Frame) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: f.wordsPerRow, height: f.height, mipmapped: false)

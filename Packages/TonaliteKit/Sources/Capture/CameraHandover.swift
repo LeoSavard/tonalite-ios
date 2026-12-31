@@ -3,7 +3,8 @@
 // One camera at a time. The photo camera lets go of its session a moment after its screen has gone, on a queue of its
 // own, and the video camera, opened from it, was already asking for the same lens: with the front camera the phone
 // then held the video camera's start for nine seconds, each time (the owner's report, 2026-12-28: "simply failed to
-// open"). The video camera waits here until the photo camera has let go, for a moment at most.
+// open"). The video camera waits here until the photo camera has let go, for a moment at most; and since 2026-12-31 the photo
+// camera for the video camera too, whose session was still stopping when it was opened from there.
 
 import Foundation
 
@@ -27,7 +28,7 @@ public enum CameraHandover {
         }
     }
 
-    /// The photo cameras not let go of: on Home there is none (the app's diary says when there is).
+    /// The cameras not let go of: on Home there is none (the app's diary says when there is).
     public static var open: Int {
         state.lock()
         defer { state.unlock() }

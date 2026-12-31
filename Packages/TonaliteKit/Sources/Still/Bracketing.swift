@@ -205,10 +205,13 @@ public enum Bracketing {
         return (s, i)
     }
 
-    /// Whether a frame's own metadata shows the exposure asked for: its time and its ISO each within a sixth of a
-    /// stop (an ISO is written as a whole number, and the sensor's times are whole lines).
+    /// Whether a frame's own metadata shows the exposure asked for: its time within a sixth of a stop (the sensor's times are
+    /// whole lines), its ISO within a quarter. The ISO is written as the nearest of the usual steps (…400, 500, 640…), and
+    /// from 500 to 640 is more than a third of a stop: within a sixth, one asked at 565 was shown by no frame, low light refused
+    /// them all, and the next press, asking a little more or less, worked (the owner's phone, 2026-12-31: "it's only refused to grab
+    /// frames at the start […] after a single failure it starts working").
     public static func shows(seconds: Double?, iso: Double?, asked: (seconds: Double, iso: Double)) -> Bool {
         guard let seconds, let iso, seconds > 0, iso > 0 else { return false }
-        return abs(log2(seconds / asked.seconds)) < 1.0 / 6 && abs(log2(iso / asked.iso)) < 1.0 / 6
+        return abs(log2(seconds / asked.seconds)) < 1.0 / 6 && abs(log2(iso / asked.iso)) < 0.25
     }
 }

@@ -1099,7 +1099,7 @@ person sends as they like.
 - **What the camera's framework raises** (`Capture/Raised.swift`): a commit of a session's changes or a start of a session after
   the camera is open (a lens swapped in for a photo, the flash's format, the LiDAR camera for the depth, the picture's layer, Camera
   Control's sliders, the depth pass) goes through it: an error on the screen or a line in the diary (`RAISED`), not the end of the app.
-- **Whether a camera is still open**: the diary's lines for the app coming and going say how many photo cameras are not let go of. On
+- **Whether a camera is still open**: the diary's lines for the app coming and going say how many cameras are not let go of. On
   Home there is none. One left while it opened used to finish opening with no screen left to close it, and ran on with the phone's green
   light lit (the owner, 2026-12-30: "it stays on anytime I've used the camera"); now the screen that goes gives it up
   (`StillCamera.giveUp`), and one that comes too late is closed. The video camera says when its session has stopped.

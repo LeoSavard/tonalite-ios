@@ -221,6 +221,11 @@ final class PhotoModel {
 
     /// Its layer, once it is there, and how the preview turns the sensor's frames, in degrees.
     private(set) var colour: CALayer?
+    /// The last camera's picture as it stood, softened, until the next one's is there: a change of lens went through half a second
+    /// of black (the owner, 2026-12-31: "Can the transition between camera lenses be even faster"), most of it iOS's.
+    private(set) var before: PictureBefore?
+    /// The picture is as a mirror shows it: the front camera's.
+    private(set) var mirrored = false
     private(set) var turned: CGFloat = 90 {
         didSet {
             #if !targetEnvironment(simulator)
@@ -230,6 +235,19 @@ final class PhotoModel {
     }
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotationWatch: NSKeyValueObservation?
+    /// Opened for a panorama, whose camera is no other mode's.
+    @ObservationIgnored private var forPanorama = false
+
+    /// Another mode with the lens that is open (a single photo, HDR, a burst, low light): the camera goes on as it is, if it can
+    /// (StillCamera's `adopt`). It was closed and opened again for each, half a second of nothing (the owner's report, 2026-12-31).
+    func goesOn(threeCameras: Bool, depth: Bool, lens: CaptureCamera, series: Bool) -> Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        guard state == .ready, !forPanorama, opening == nil, lost == nil, let camera else { return false }
+        return camera.adopt(.init(threeCameras: threeCameras, depth: depth, lens: lens, series: series))
+        #endif
+    }
 
     /// Shots, a folder a shot: on the drive while it is there, else on the phone (Storage.swift).
     static var root: URL { Storage.shared.folder("Shots") }
@@ -257,6 +275,7 @@ final class PhotoModel {
     /// photo's, with `lens`.
     func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Bool = false, panoramaLens: CaptureCamera? = nil) {
         state = .starting
+        forPanorama = panoramaLens != nil
         notes = []
         lost = nil
         lockTask?.cancel()
@@ -318,6 +337,7 @@ final class PhotoModel {
                     }
                 }
                 self.layer = layer
+                mirrored = lens == .front && panoramaLens == nil
                 let names = cam.cameras.map(\.label).joined(separator: ", ")
                 summary = names + (cam.depthWay == .none ? "" : ", depth " + Self.depthLabel(cam.depthWay))
                 notes = cam.notes
@@ -331,15 +351,25 @@ final class PhotoModel {
                 }
                 state = .ready
                 PhotoModel.log("photo: ready")
+                // The last picture goes when this one's is seen; at the latest in a second, whatever keeps it.
+                if before != nil {
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        if camera === cam { before = nil }
+                    }
+                }
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
                 Self.draw(cam, on: nil, stillScope)
                 // The picture in colour, once its kernels are ready; until then the camera's own shows (`-photo.colour NO`:
                 // it alone). Seen on the owner's phone, 2026-12-24: through every change of mode and two depth photos,
                 // 44 to 49 of the frames drawn in two seconds shown.
-                guard UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour") else { return }
+                guard UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour") else {
+                    before = nil
+                    return
+                }
                 let over = StillMonitor.makeLayer()
                 PhotoModel.log("photo: the colour picture is being made ready")
-                let m = await Self.monitor(on: over)
+                let m = await Self.monitor(on: over, shown: Self.shownHandler(self, cam))
                 PhotoModel.log("photo: the colour picture: " + (m == nil ? "none" : "ready"))
                 if let m, camera === cam {
                     monitor = m
@@ -347,6 +377,8 @@ final class PhotoModel {
                     followScreen(m)
                     colour = m.layer
                     Self.draw(cam, on: m, stillScope)
+                } else if camera === cam {
+                    before = nil
                 }
             } catch {
                 // Why, in the log: what iOS refuses means nothing to a person holding a camera.
@@ -354,6 +386,7 @@ final class PhotoModel {
                 PhotoModel.log("photo: the camera did not start: " + why)
                 guard opening === cam else { return }
                 opening = nil
+                before = nil
                 state = .failed(why.contains("access") ? "Tonalité isn't allowed to use the camera. Allow it in Settings, under Privacy."
                                 : "The camera didn't start. Leave it and open it again.")
             }
@@ -408,8 +441,15 @@ final class PhotoModel {
 
     #if !targetEnvironment(simulator)
     /// The monitor for a layer made on the main thread, its kernels compiled off it.
-    nonisolated private static func monitor(on layer: StillMonitor.Layer) async -> StillMonitor? {
-        await Task.detached(priority: .userInitiated) { StillMonitor(on: layer, say: PhotoModel.log) }.value
+    nonisolated private static func monitor(on layer: StillMonitor.Layer, shown: @escaping @Sendable () -> Void) async -> StillMonitor? {
+        await Task.detached(priority: .userInitiated) { StillMonitor(on: layer, say: PhotoModel.log, shown: shown) }.value
+    }
+
+    /// The colour picture is on the screen: the last camera's is done with (made here for the reason `say` is).
+    nonisolated private static func shownHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable () -> Void {
+        { [weak model, weak cam] in
+            Task { @MainActor in if let model, let cam, model.camera === cam { model.before = nil } }
+        }
     }
 
     /// The camera's frames to the monitor, on the frames' queue (made here for the reason `say` is).
@@ -433,8 +473,10 @@ final class PhotoModel {
         }
     }
 
-    func stop() {
+    /// `changing`: for another camera at once, whose picture this one's waits for (`before`).
+    func stop(changing: Bool = false) {
         if !panorama.isEmpty { finishPanorama() }
+        if !changing { before = nil }
         panorama.close()
         rotationWatch = nil
         rotation = nil
@@ -446,7 +488,12 @@ final class PhotoModel {
         if camera != nil || monitor != nil {
             PhotoModel.log("photo: closing" + ((monitor?.cost).map { "; " + $0 } ?? "; no colour picture"))
         }
-        monitor?.end()
+        if changing, let monitor, monitor.isShown {
+            before = PictureBefore(layer: monitor.layer, turned: turned, mirrored: mirrored)
+            monitor.end(leaving: true)
+        } else {
+            monitor?.end()
+        }
         monitor = nil
         opening?.giveUp()
         opening = nil
@@ -500,6 +547,8 @@ final class PhotoModel {
     private func readied(_ on: Bool) {
         inPhotoFormat = on
         if on {
+            // iOS's own preview is the picture then, and no frame of ours comes to say it is there.
+            before = nil
             if !previewLight, !lightDeclined {
                 setPreviewLight(true, byHand: false)
                 lightByItself = true
@@ -554,6 +603,8 @@ final class PhotoModel {
                 thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
             } catch {
                 problem = (error as NSError).localizedDescription
+                // In the diary too: on the screen alone, nobody could say afterwards why a photo was not taken.
+                Takes.shared.say("single photo: not taken: \(problem ?? "")")
                 try? FileManager.default.removeItem(at: folder)
             }
             #if !targetEnvironment(simulator)
@@ -610,6 +661,8 @@ final class PhotoModel {
                 if kind == .lowLight { problem = ExposureByHand.words(ofNotes: shot.notes) }
             } catch {
                 problem = (error as NSError).localizedDescription
+                // In the diary too: on the screen alone, nobody could say afterwards why a photo was not taken.
+                Takes.shared.say("\(kind.rawValue): not taken: \(problem ?? "")")
                 try? FileManager.default.removeItem(at: folder)
             }
             #if !targetEnvironment(simulator)
@@ -733,6 +786,8 @@ final class PhotoModel {
                 thumbnail = await Task.detached(priority: .utility) { Self.thumbnail(taken.edit) }.value
             } catch {
                 problem = (error as NSError).localizedDescription
+                // In the diary too: on the screen alone, nobody could say afterwards why a photo was not taken.
+                Takes.shared.say("long exposure: not taken: \(problem ?? "")")
                 try? FileManager.default.removeItem(at: folder)
             }
             stackPicture = nil
@@ -1027,7 +1082,12 @@ struct PhotoModeView: View {
                 .identified("working.camera")
             }
         }
-        .onChange(of: opened) { restart() }
+        .onChange(of: opened) {
+            // The same lens for another mode: nothing to open again.
+            if !panoramaOn, model.goesOn(threeCameras: series == nil && threeCameras, depth: takesDepth, lens: lens, series: series != nil) { return }
+            model.stop(changing: true)
+            start()
+        }
         .onChange(of: panoramaOn) {
             exposureMenu = nil
             if !panoramaOn { panoramaOptions = false }
@@ -1898,8 +1958,9 @@ struct PhotoModeView: View {
     private var picture: some View {
         ZStack {
             Color.black
-            if let layer = model.layer {
-                PhotoPreview(layer: layer, colour: model.inPhotoFormat ? nil : model.colour, turned: model.turned, mirrored: lens == .front, press: press) { p in
+            if model.layer != nil || model.before != nil {
+                PhotoPreview(layer: model.layer, colour: model.inPhotoFormat ? nil : model.colour, turned: model.turned, mirrored: model.mirrored,
+                             before: model.before, press: press) { p in
                     // With a menu open the tap closes it, and focuses nothing.
                     if closeMenus() { return }
                     if model.focus(atLayerPoint: p) {
@@ -1940,9 +2001,9 @@ struct PhotoModeView: View {
                     .padding(8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: AppSettings.shared.hand == .left ? .trailing : .leading)
             }
-            if horizon, !panoramaOn, model.state == .ready || model.state == .taking { HorizonView(front: lens == .front) }
+            if horizon, !panoramaOn, model.state == .ready || model.state == .taking || model.before != nil { HorizonView(front: lens == .front) }
             switch model.state {
-            case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
+            case .starting: StartingCamera()
             case .failed(let why): Text(why).font(.subheadline).foregroundStyle(Color.danger).multilineTextAlignment(.center).padding(16)
             case .taking:
                 if model.seriesOf > 0 {
@@ -2115,14 +2176,39 @@ private struct FocusMark: View {
     }
 }
 
+/// "Starting the camera…", once that has taken a moment: a lens is changed in half a second, where the words only flashed.
+private struct StartingCamera: View {
+    @State private var late = false
+
+    var body: some View {
+        ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)
+            .opacity(late ? 1 : 0)
+            .accessibilityHidden(!late)
+            .task {
+                try? await Task.sleep(for: .seconds(0.8))
+                if !Task.isCancelled { late = true }
+            }
+    }
+}
+
+/// A closed camera's picture: its colour layer with the last frame on it, and how that lay.
+struct PictureBefore {
+    let layer: CALayer
+    let turned: CGFloat
+    let mirrored: Bool
+}
+
 /// The camera's picture: its preview layer, a tap focusing and exposing there.
 private struct PhotoPreview: UIViewRepresentable {
-    let layer: AVCaptureVideoPreviewLayer
+    /// None while a camera opens and the last one's picture stands in.
+    let layer: AVCaptureVideoPreviewLayer?
     /// The same frames in colour, drawn over it where it shows them, turned as it turns them.
     let colour: CALayer?
     let turned: CGFloat
     /// The front camera's: the colour picture as a mirror shows it, as the preview under it is.
     var mirrored = false
+    /// The last camera's picture, over both and softened until it is gone.
+    var before: PictureBefore?
     /// Camera Control or a volume button pressed: the shutter.
     let press: () -> Void
     let tap: (CGPoint) -> Void
@@ -2132,13 +2218,46 @@ private struct PhotoPreview: UIViewRepresentable {
         var colour: CALayer?
         var turned: CGFloat = 90
         var mirrored = false
+        private(set) var before: PictureBefore?
+        private var veil: UIVisualEffectView?
         var tap: ((CGPoint) -> Void)?
         var press: (() -> Void)?
+
+        /// The last camera's picture, or none: then it fades from what is under it.
+        func cover(with new: PictureBefore?) {
+            guard new?.layer !== before?.layer else { return }
+            let (old, over) = (before?.layer, veil)
+            (before, veil) = (new, nil)
+            if let new {
+                old?.removeFromSuperlayer()
+                over?.removeFromSuperview()
+                // Where it was, if it is this view's still: a layer moved may lose what is on it.
+                if new.layer.superlayer !== layer { layer.addSublayer(new.layer) }
+                let v = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+                v.isUserInteractionEnabled = false
+                v.frame = bounds
+                addSubview(v)
+                veil = v
+                return
+            }
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.15)
+            CATransaction.setCompletionBlock { old?.removeFromSuperlayer() }
+            old?.opacity = 0
+            CATransaction.commit()
+            UIView.animate(withDuration: 0.15) { over?.alpha = 0 } completion: { _ in over?.removeFromSuperview() }
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()
             shown?.frame = bounds
-            guard let colour, colour.superlayer === layer else { return }
+            veil?.frame = bounds
+            if let before { lay(before.layer, turned: before.turned, mirrored: before.mirrored) }
+            if let colour { lay(colour, turned: turned, mirrored: mirrored) }
+        }
+
+        private func lay(_ colour: CALayer, turned: CGFloat, mirrored: Bool) {
+            guard colour.superlayer === layer else { return }
             // The whole frame in the view, as the preview under it fits it: 4224 × 3024, a little longer than 4:3; the
             // front camera's frames stand, 3024 × 4224, and are not turned (the colour layer says its frames' shape once
             // it has one, and asks for this layout then: StillMonitor).
@@ -2172,15 +2291,21 @@ private struct PhotoPreview: UIViewRepresentable {
         (v.tap, v.press) = (tap, press)
         if v.shown !== layer {
             v.shown?.removeFromSuperlayer()
-            v.layer.insertSublayer(layer, at: 0)
             v.shown = layer
-            layer.frame = v.bounds
+            if let layer {
+                v.layer.insertSublayer(layer, at: 0)
+                layer.frame = v.bounds
+            }
         }
         if v.colour !== colour {
-            v.colour?.removeFromSuperlayer()
-            if let colour { v.layer.addSublayer(colour) }
+            // The picture that stands in for the next camera's stays.
+            if v.colour !== before?.layer { v.colour?.removeFromSuperlayer() }
+            if let colour {
+                if let layer { v.layer.insertSublayer(colour, above: layer) } else { v.layer.insertSublayer(colour, at: 0) }
+            }
             v.colour = colour
         }
+        v.cover(with: before)
         (v.turned, v.mirrored) = (turned, mirrored)
         v.setNeedsLayout()
     }

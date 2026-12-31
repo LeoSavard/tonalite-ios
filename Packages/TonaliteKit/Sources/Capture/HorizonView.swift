@@ -194,7 +194,9 @@ public struct HorizonView: View {
         }
         let now = PrintLevel.Lean(x: -lean.right * turned, y: lean.up * turned, z: max(1 - side * side, 0).squareRoot())
         if !h.isFlat {
-            context.fill(square(now), with: .color(Color.pick.opacity(0.15 + 0.7 * now.shows)))
+            // Seen through at its bluest: what is under the phone is what is being framed (the owner, 2026-12-31: "a bit more
+            // see-through whilst looking up or down").
+            context.fill(square(now), with: .color(Color.pick.opacity(0.1 + 0.3 * now.shows)))
             context.stroke(square(now), with: .color(Color.pick), lineWidth: 1.5)
         }
         line(context, square(.init(x: 0, y: 0, z: 1)), h.isFlat ? Self.level : Color.fg, 2)
