@@ -209,6 +209,8 @@ depend on the look. The waveform's left is the picture's as the phone is held.
 `App/Tonalite/ShotLibrary.swift`, on the Photos page under Recent: everything in the Shots folder, newest first, each with
 what it is and whether it waits to be merged. A bracket or a burst merges by itself behind the camera (`MergeQueue.swift`),
 one at a time; while the camera takes something the merge stops at its next step (`MergeGate`), and goes on a second after.
+The camera on the screen when a merge ends is told, whichever camera took the shot (`PhotoSession.merged`): one opened meanwhile
+used to offer the shot for a second merge.
 A panorama is sent from its tile (`PanoramaSender.swift`); one the server has made a picture of has a mark until it is opened.
 
 **Send** (the owner, 2026-12-30: "can you add the "send to server" feature that the server's phone build has? All the routes are

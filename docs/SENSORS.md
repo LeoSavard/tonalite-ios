@@ -115,6 +115,15 @@ black (now shown after a second of such frames); and the video camera, opened fr
 waited 9.0 s each time before its controls were set (now it waits for the photo camera's session to have stopped,
 Capture/CameraHandover.swift, 3 s at most, and says how long). Not yet seen on the phone: any of these fixes.
 
+**Its first opening after each start failed in the photo camera (found 2026-12-30, from the owner's report of 22:12).** iOS
+raised "ProRes Raw format only supports rotation angle of 0" as the session took the 'btp2' format: the connection had an
+angle of its own by then, which only the video camera put at 0. In four starts of the app in the diaries the front lens's first
+photo opening gave nothing (only the last of them names this reason: the app could not say it before); later ones worked, most
+likely because the camera had kept the format from the try that failed. Now
+the angle is put at 0 as the output is added and again before the format is taken (`StillCamera.asRead`, which says in the
+diary what it was), and what the framework raises there gets one second try. A camera that does not open also lets go of its
+`CameraHandover.Hold`: until then each camera opened after it waited the 3 s out. Not yet seen on the phone.
+
 ## Where the people are: `people.csv` (2026-12-28)
 
 The first half of our own framing path. Beside a take, `PeopleLog` (Capture/People.swift) writes what the camera's own

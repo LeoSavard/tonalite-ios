@@ -1088,6 +1088,10 @@ person sends as they like.
   for a sign of life every ten seconds; when one gives none for eight, the diary says STUCK and where every thread stands,
   as places in the images they are in. Dispatch gives an app some sixty such threads: when all of them wait, what is asked next
   never runs, and nothing crashes.
+- **Whether a camera is still open**: the diary's lines for the app coming and going say how many photo cameras are not let go of. On
+  Home there is none. One left while it opened used to finish opening with no screen left to close it, and ran on with the phone's green
+  light lit (the owner, 2026-12-30: "it stays on anytime I've used the camera"); now the screen that goes gives it up
+  (`StillCamera.giveUp`), and one that comes too late is closed. The video camera says when its session has stopped.
 - **The report** (Settings → Report a problem): the build, the phone's model and iOS, its room, heat and memory; the
   diary's last 400 kB; iOS's last three crash accounts; the camera's last four runs (`log.txt`, the start and the end
   of `events.jsonl`) and what the phone's cameras offer (`cameras.json`). Written as

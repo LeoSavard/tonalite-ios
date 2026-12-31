@@ -272,7 +272,10 @@ public final class CameraModel: ObservableObject {
                     }
                 }
                 r.onSilence = { [weak self] silent in DispatchQueue.main.async { self?.externalSilent(silent) } }
-                try r.open()
+                do { try r.open() } catch {
+                    r.abandon()
+                    throw error
+                }
                 let range = r.biasRange
                 DispatchQueue.main.async { [self] in
                     failure = nil

@@ -58,6 +58,8 @@ final class PrintCameraModel {
     private var standInAim: PrintGuide.Place?
     #else
     private var camera: StillCamera?
+    /// Counted up at each opening and closing: a camera that comes for an earlier one is let go of.
+    @ObservationIgnored private var openings = 0
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotationWatch: NSKeyValueObservation?
     #endif
@@ -77,6 +79,8 @@ final class PrintCameraModel {
         stage = .whole
         #else
         guard camera == nil else { return }
+        openings += 1
+        let mine = openings
         Task {
             do {
                 // The ultra wide; a phone without one, its main lens.
@@ -95,7 +99,9 @@ final class PrintCameraModel {
                     }
                     throw failure ?? CocoaError(.featureUnsupported)
                 }.value
-                guard stage == .opening else {
+                // Left while it opened: nobody else would close it (PhotoCamera.swift).
+                guard stage == .opening, openings == mine else {
+                    PhotoModel.log("print: its screen had gone: the camera closed")
                     Task.detached { cam.close() }
                     return
                 }
@@ -120,6 +126,7 @@ final class PrintCameraModel {
                 PhotoModel.log("print: the camera open, \(cam.cameras.map(\.label).joined(separator: ", "))"
                                + (cam.lensNow?.nearest.map { ", focuses from \($0) cm" } ?? ""))
             } catch {
+                guard openings == mine else { return }
                 problem = "The camera did not open: " + (error as NSError).localizedDescription
                 stage = .failed
             }
@@ -136,6 +143,7 @@ final class PrintCameraModel {
         rotationWatch = nil
         rotation = nil
         layer = nil
+        openings += 1
         if let cam = camera {
             camera = nil
             let gate = gate
