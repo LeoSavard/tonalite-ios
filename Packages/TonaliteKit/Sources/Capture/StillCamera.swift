@@ -213,7 +213,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// closed by whoever opened it.
     public func giveUp() { lock.withLock { givenUp = true } }
 
-    private func wanted() throws {
+    private func stillWanted() throws {
         if lock.withLock({ givenUp }) { throw err("its screen has gone") }
     }
 
@@ -224,7 +224,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if !handed.free || handed.waited > 0.3 {
             say(String(format: "photo: waited %.1f s for the camera before", handed.waited) + (handed.free ? "" : ", which has not let go"))
         }
-        try wanted()
+        try stillWanted()
         hold = CameraHandover.Hold()
         say("photo: opening, lens \(options.lens.label)" + (options.depth ? ", depth" : "") + (options.threeCameras ? ", three cameras" : "") + (options.series ? ", a series" : ""))
         let asked = DispatchSemaphore(value: 0)
@@ -345,7 +345,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let main = devices[.main]!
         rotation = AVCaptureDevice.RotationCoordinator(device: main, previewLayer: nil)
         attachButton()
-        try wanted()
+        try stillWanted()
         say("photo: the session starts")
         try Self.caught("the camera's session did not start", say) { session.startRunning() }
         say("photo: the session runs: \(session.isRunning)")
