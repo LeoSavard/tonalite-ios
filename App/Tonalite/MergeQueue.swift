@@ -48,6 +48,7 @@ final class MergeQueue {
         let kind: ShotMerge.Kind
         let projection: Projection?
         let again: Bool
+        let watched: Bool
         let done: @MainActor (URL) async -> Void
         var id: String { folder.lastPathComponent }
     }
@@ -63,12 +64,16 @@ final class MergeQueue {
     func has(_ folder: URL) -> Bool { current?.id == folder.lastPathComponent || waiting.contains { $0.id == folder.lastPathComponent } }
     /// The share done of the one under way, if it is `folder`'s.
     func share(_ folder: URL) -> Double? { current?.id == folder.lastPathComponent ? merge?.share : nil }
+    /// What the merge of `folder` does now ("Aligning"); nil where it waits its turn, or there is none.
+    func step(_ folder: URL) -> String? { current?.id == folder.lastPathComponent ? merge?.step : nil }
+    /// How many of its photos the last merge of `folder` could not place.
+    private(set) var leftOut: [String: Int] = [:]
 
-    /// `projection`, `again`: a panorama's (`ShotMerge.start`).
-    func add(_ folder: URL, kind: ShotMerge.Kind, projection: Projection? = nil, again: Bool = false, done: @escaping @MainActor (URL) async -> Void = { _ in }) {
+    /// `projection`, `again`: a panorama's; `watched`: somebody waits for it (`ShotMerge.start`).
+    func add(_ folder: URL, kind: ShotMerge.Kind, projection: Projection? = nil, again: Bool = false, watched: Bool = false, done: @escaping @MainActor (URL) async -> Void = { _ in }) {
         guard kind != .single, !has(folder) else { return }
         failures[folder.lastPathComponent] = nil
-        waiting.append(Item(folder: folder, kind: kind, projection: projection, again: again, done: done))
+        waiting.append(Item(folder: folder, kind: kind, projection: projection, again: again, watched: watched, done: done))
         next()
     }
 
@@ -77,7 +82,8 @@ final class MergeQueue {
         let item = waiting.removeFirst()
         let m = ShotMerge()
         (current, merge) = (item, m)
-        m.start(folder: item.folder, kind: item.kind, projection: item.projection, again: item.again, behind: true) { [weak self] made in
+        m.start(folder: item.folder, kind: item.kind, projection: item.projection, again: item.again, behind: true, watched: item.watched) { [weak self, weak m] made in
+            self?.leftOut[item.id] = m?.leftOut.count ?? 0
             await item.done(made)
             self?.end()
         } failed: { [weak self] why in

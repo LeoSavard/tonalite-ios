@@ -52,11 +52,13 @@ it is reached from is the owner's to say). The owner's choices (2026-12-30):
   2026-12-30). **The focus is each
   close-up's own**: the autofocus goes on, and the shutter waits (1.5 s at most) until the lens has stopped. A tap
   on the picture focuses there and leaves the exposure.
-- **The points**: the camera's own picture is found on the first photo about five times a second (a frame of the
-  sensor, 420 pixels long), and the grid's points are drawn over the picture where they are on the print: a ring
-  for each still to take, the next one filled (at the picture's edge while it is off it), yellow for one left out
-  between two taken, a dot for each taken, and a ring in the middle to bring the next into. Nothing is drawn while
-  the picture is not found. The shutter is the person's: nothing is taken by itself.
+- **The points**: the grid's points are drawn over the picture where they are on the print, at each refresh of the
+  screen ("The dots follow" below): a ring for each still to take, a dot for each taken, the next one in **yellow**
+  (at the picture's edge while it is off it; the owner, 2026-12-31: "let's reuse the yellow dot to signal the next one
+  to go for"), and a ring in the middle to bring it into. Yellow is the next one's alone: one left out between two
+  taken is the next by itself, the order being along the rows. The merge asks for no order: any point may be taken
+  before it. Nothing is drawn while the camera's place is not known. The shutter is the person's: nothing is taken by itself.
+- **The plane** ("The plane" below): how the phone leans over the paper.
 - **The grid** comes from the first close-up found, and is planned again when a later one is a quarter closer. A
   close-up found nowhere on the first photo is kept and said: the merge places the photos itself.
 
@@ -64,8 +66,43 @@ it is reached from is the owner's to say). The owner's choices (2026-12-30):
 in `Shots/print-…/` with `print.json` (`PrintCapture.Package`: the first photo, the close-ups, what was held).
 **Merge** closes the camera and merges the close-ups (`PrintCapture.merge`: developed as a panorama's frames, each
 turned upright, the first photo not among them), into `merged_print-….dng` beside them, which Shots shows as a
-printed photo. Leaving before the merge deletes what was taken, after asking: nothing else in the app shows a
-print's frames.
+printed photo. It is one of the line's merges (`MergeQueue.swift`, `ShotMerge.Kind.print`), so its screen can be left while it
+works, and once it is done without opening what it made (the owner, 2026-12-31: "I couldn't go back from the merge
+screen in the printed photo without opening the merged take"); it can take another print from there. Leaving the camera
+before the merge asks: the close-ups are deleted, or **kept**, and the library lists them as "Not merged yet" with Merge.
+
+### The dots follow (2026-12-31)
+
+The owner: "Like the panorama's guide originally, the guide for the printed photo scan stutters quite a bit." Each frame
+looked for was asked of the camera whole, developed small and found on the first photo by its details: three or four
+times a second, and as late. The panorama's points were made smooth by the phone's motion, which says nothing here: the
+phone slides over a print. Now (`PrintFollower`, with `PlaneTrack` and Still's `Glimpse`; the app's `PrintEye.swift`):
+
+- **Every frame** is read as it lies in memory into a grey picture 528 across (two 2 × 2 blocks of each 8 × 8 sensels),
+  and laid over the last ones: two pictures of a flat thing are one 3 × 3 map apart, found from their values by least
+  squares (Lucas and Kanade; Baker and Matthews' inverse way) from 66 across to 264, each value against the mean around it, so
+  that a change of light or a reflection is not taken for a move. A new frame becomes the one the next are laid over when
+  under 70 % of the old one is left in the picture.
+- **Beside it, one finding after another** (`PrintGuide.find`, as before, on the grey picture). It is for a frame gone by: what it
+  says of that frame is carried to now by what the following had for the same frame, and the two are brought together by a
+  third each time. One that says another place altogether is believed when a second says it too. With no finding for 120
+  frames, or a picture the last does not lead to, nothing is drawn until the next finding.
+
+Measured on a Mac (the made-up print, a trembling hand, a finding every eighth frame): never further than 0.0019 of the
+first photo's width from where it is, a step between two frames off by 0.0002, 9 ms a frame. On eight real close-ups of
+the owner's, moved as a hand would with noise added (480 frames): never lost, 0.0045 at most, 10 ms a frame; a
+finding took 160 ms. On the phone: not measured yet; the diary has a line for it as the camera closes ("followed … frames").
+
+### The plane (2026-12-31)
+
+The owner: "It's also hard to tell when the orientation is the reason a dot is misaligned, maybe we could add a plane
+within a rectangle and the plane becomes clear if it's well aligned. It becomes an increasingly opaque blue the further
+off axis the phone is." A rectangle in the middle of the picture, and in it the paper's plane, leaning out of it as the phone
+leans (drawn two and a half times as much, or a few degrees would not be seen): clear within 2°, all blue from 15°, and
+the words say to level the phone from 8°. From the phone's motion (Still's `PrintLevel`), so at every moment and whatever
+the picture shows. Which way the paper lies: level, for a camera within 35° of looking straight down (a table); upright
+and facing where the first photo was taken from, within 35° of level (a wall); else as the first photo saw it. It shows
+before the first photo too: that one had better be square, for the grid is laid over it.
 
 **The lens.** A photo the phone develops comes straightened; the sensor's frames do not (docs/PANORAMA.md, "The
 lens"). So for these the merge finds the lens's distortion with the cameras (`PrintMerge.Options.lens`; Brown's two
@@ -77,15 +114,13 @@ lens bent away near the edges, and the fit is made again from there. Off for pho
 
 **In the simulator** there is no camera: the print is the test world seen about one direction
 (`PrintCapture.standIn`), the whole of it at 80°, a close-up at 36° turned to the next point (the stand-in hand goes
-there by itself), and the picture's place is a plain dark screen with the points on it.
+there by itself), and the picture's place is a plain dark screen with the points on it; `-print.lean <degrees>` leans it.
+`PrintCrawl` walks it.
 
-**Not checked on a phone or in Xcode** (2026-12-30): the screen is written on Linux, where the app does not
-compile; it parses, and everything under it is tested (below). Not known: whether the sensor's ultra wide frames,
-bent as they are, are found on the first photo as well as the made-up ones; how long a `find` takes on a phone, and
-so how often the points really move (they jump from place to place between finds: they are not carried by the
-phone's motion as a panorama's are); what the ultra wide's distortion really is and whether two radial terms are
-enough for it close up; how the merge of sixteen 12 MP frames does for memory (they are kept in mapped files past
-120 million pixels in all). The grid takes the print to fill the first photo: the print's own edge is not found.
+**On the phone** (the owner's three prints of 2026-12-31): the sensor's ultra wide frames, bent as they are, are found on
+the first photo (169 to 360 details agree at 1.6 to 2.2 times closer; 32 to 57 at 1.2 to 1.4, where one was not found);
+nine close-ups merged in 68 s. Not known: how the merge of sixteen 12 MP frames does for memory (they are kept in mapped files
+past 120 million pixels in all). The grid takes the print to fill the first photo: the print's own edge is not found.
 
 ## What it does
 

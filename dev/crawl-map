@@ -22,7 +22,8 @@ App/Tonalite/PhotoPanorama.swift LibraryCrawl CameraScreensCrawl ServerPanoramas
 App/Tonalite/PhotoLook.swift LookCrawl
 App/Tonalite/PhotoSettingsView.swift CameraScreensCrawl UsageCrawl
 App/Tonalite/ScopePanel.swift CameraScreensCrawl LookCrawl
-App/Tonalite/PrintCamera.swift LibraryCrawl
+App/Tonalite/PrintCamera.swift PrintCrawl HomeToolsCrawl
+App/Tonalite/PrintEye.swift PrintCrawl
 App/Tonalite/MergeQueue.swift SeriesCrawl LowLightCrawl LibraryCrawl
 App/Tonalite/ShotMerge.swift SeriesCrawl LowLightCrawl LibraryCrawl
 App/Tonalite/MergePhotos.swift Crawl HomeToolsCrawl

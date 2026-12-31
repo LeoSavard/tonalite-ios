@@ -3,11 +3,13 @@
 // A paper print taken with the app's own camera, guided (docs/PRINT.md, "Taking one"; the owner, 2026-12-30: "add a
 // grid like the panorama mode"). It has no web counterpart. The ultra wide lens alone, which focuses from nearest,
 // with no flash and no light: either would be more glare on the paper. The first photo is of the whole print. Every
-// close-up after it is found on that photo by what the two show (Stitch's PrintGuide), a few times a second for the
-// camera's own picture too, and the points still to take are drawn over the picture where they are on the print.
+// close-up after it is found on that photo by what the two show (Stitch's PrintGuide), the camera's own picture is
+// followed over it frame by frame (PrintEye.swift), and the points still to take are drawn over the picture where they are
+// on the print. A plane in a rectangle says how the phone leans over the paper: clear when it is square to it.
 // The exposure and the white are held from the first close-up, so that the close-ups compare; the focus is each
 // close-up's own, taken once the lens has stopped. The frames are the sensor's, as a panorama's are, merged at the
-// end into the print seen square and flat (Stitch's PrintCapture and PrintMerge), in Shots.
+// end into the print seen square and flat (Stitch's PrintCapture and PrintMerge), in Shots, in the line of merges
+// (MergeQueue.swift): the screen can be left while it goes on.
 //
 // Opened from Merge photos, Printed photo (MergePhotos.swift); it asks nothing of that screen but the glare's choice
 // and where to open the merge, so the camera's own screen could open it too.
@@ -33,28 +35,31 @@ final class PrintCameraModel {
     private(set) var count = 0
     private(set) var unplaced = 0
     private(set) var taking = false
-    /// Where the camera's picture is on the first photo now; nil while it is not found there.
-    private(set) var seen: PrintGuide.Found?
+    /// It is known where the camera's picture is on the first photo.
+    private(set) var knows = false
+    /// The phone leans over the paper by more than a little.
+    private(set) var leans = false
     /// The first close-up was taken from too far for more detail than the first photo has.
     private(set) var far = false
-    /// The merge's step and share while it goes on, the DNG it made, and the close-ups it left out.
-    private(set) var step: String?
-    private(set) var share = 0.0
+    /// The DNG the merge made.
     private(set) var made: URL?
-    private(set) var leftOut: [String] = []
+    /// Left without merging, and its close-ups kept for the library.
+    var kept = false
 
     /// The sensor's frames merged into each photo, as a panorama's direction without a survey.
     nonisolated static let burst = 4
 
-    private var folder: URL?
+    private(set) var folder: URL?
     private var package: PrintCapture.Package?
-    private var watch: Task<Void, Never>?
+    @ObservationIgnored private var eye: PrintEye?
     /// How much closer the close-up the points were planned for was.
     private var planned = 0.0
     /// One use of the camera at a time: a photo's frames, or a frame for where the camera is.
     private let gate = Gate()
     #if targetEnvironment(simulator)
-    /// The stand-in hand: over the place it last looked for.
+    /// The stand-in hand: where its picture is on the first photo, over the next point.
+    private var standInSeen: PrintGuide.Found?
+    private var watch: Task<Void, Never>?
     private var standInAim: PrintGuide.Place?
     #else
     private var camera: StillCamera?
@@ -74,7 +79,7 @@ final class PrintCameraModel {
     // MARK: The camera
 
     func open() {
-        guard stage == .opening, watch == nil else { return }
+        guard stage == .opening else { return }
         #if targetEnvironment(simulator)
         stage = .whole
         #else
@@ -122,6 +127,9 @@ final class PrintCameraModel {
                 }
                 camera = cam
                 self.layer = layer
+                let eye = PrintEye(told: Self.telling(self))
+                self.eye = eye
+                cam.show { eye.saw($0) }
                 stage = .whole
                 PhotoModel.log("print: the camera open, \(cam.cameras.map(\.label).joined(separator: ", "))"
                                + (cam.lensNow?.nearest.map { ", focuses from \($0) cm" } ?? ""))
@@ -136,10 +144,14 @@ final class PrintCameraModel {
 
     /// Closes the camera; `keep` false, what was taken and not merged is deleted (nothing else of the app shows it).
     func close(keep: Bool = false) {
+        (knows, leans) = (false, false)
+        #if targetEnvironment(simulator)
         watch?.cancel()
         watch = nil
-        seen = nil
-        #if !targetEnvironment(simulator)
+        standInSeen = nil
+        #else
+        let eye = eye
+        self.eye = nil
         rotationWatch = nil
         rotation = nil
         layer = nil
@@ -147,7 +159,9 @@ final class PrintCameraModel {
         if let cam = camera {
             camera = nil
             let gate = gate
+            cam.show(nil)
             CameraCalls.start {
+                if let did = eye?.close() { PhotoModel.log("print: " + did) }
                 gate.lock.withLock {
                     cam.letGo()
                     cam.close()
@@ -171,10 +185,43 @@ final class PrintCameraModel {
         #endif
     }
 
+    // MARK: Where the camera is
+
+    /// Where the camera's picture is on the first photo at this moment, for the points over it; nil where that is not known.
+    var place: PrintGuide.Found? {
+        #if targetEnvironment(simulator)
+        standInSeen
+        #else
+        eye?.place
+        #endif
+    }
+
+    /// How the phone leans over the paper at this moment. In the simulator, `-print.lean <degrees>`, to one side.
+    var lean: PrintLevel.Lean? {
+        #if targetEnvironment(simulator)
+        let a = UserDefaults.standard.double(forKey: "print.lean") * .pi / 180
+        return PrintLevel.Lean(x: 0.8 * sin(a), y: 0.6 * sin(a), z: cos(a))
+        #else
+        eye?.lean
+        #endif
+    }
+
+    nonisolated private static func telling(_ model: PrintCameraModel) -> @Sendable (Bool, Bool) -> Void {
+        { [weak model] known, leans in
+            Task { @MainActor in
+                guard let model, model.eye != nil else { return }
+                (model.knows, model.leans) = (known, leans)
+            }
+        }
+    }
+
     // MARK: The photos
 
     private struct Taken: Sendable {
         var frame: Panorama.Frame
+        /// The lens's focal length in parts of the picture's width, and when it was taken.
+        var focal = 1.0
+        var time = 0.0
         var guide: PrintGuide?
         var found: PrintGuide.Found?
         var held: Panorama.Held?
@@ -245,7 +292,8 @@ final class PrintCameraModel {
                                                             track: nil, fieldOfView: fieldOfView, folder: folder, date: date, model: device)
                     if first {
                         let whole = PrintCapture.picture(one, name: "whole", fieldOfView: fieldOfView, edge: 1600)
-                        return Taken(frame: written, guide: PrintGuide(overview: whole), found: nil, held: nil)
+                        return Taken(frame: written, focal: whole.camera.focal / Double(whole.picture.width), time: one.camera.time + (one.camera.exposureSeconds ?? 0) / 2,
+                                     guide: PrintGuide(overview: whole), found: nil, held: nil)
                     }
                     return Taken(frame: written, guide: nil, found: guideNow?.find(PrintCapture.picture(one, fieldOfView: fieldOfView)), held: got.held)
                 }
@@ -262,7 +310,11 @@ final class PrintCameraModel {
                     package = p
                     guide = out.guide
                     stage = .closeUps
+                    #if targetEnvironment(simulator)
                     watchThePrint()
+                    #else
+                    if let guide { eye?.took(guide, focal: out.focal, at: out.time) }
+                    #endif
                 } else {
                     count += 1
                     package?.frames.append(out.frame)
@@ -276,7 +328,6 @@ final class PrintCameraModel {
                         }
                         g.took(at: found.middle)
                         guide = g
-                        seen = found
                     } else {
                         unplaced += 1
                     }
@@ -294,7 +345,8 @@ final class PrintCameraModel {
         }
     }
 
-    /// Where the camera's picture is on the first photo, looked for again and again while close-ups are taken.
+    #if targetEnvironment(simulator)
+    /// The stand-in hand goes to the next point, once, and its picture is found on the first photo.
     private func watchThePrint() {
         watch?.cancel()
         watch = Task { [weak self] in
@@ -302,69 +354,35 @@ final class PrintCameraModel {
                 try? await Task.sleep(for: .milliseconds(180))
                 guard let model = self, model.stage == .closeUps else { return }
                 guard !model.taking, let guide = model.guide else { continue }
-                #if targetEnvironment(simulator)
-                // The stand-in hand goes to the next point, once.
                 let aim = guide.next.map { guide.spots[$0].at } ?? PrintGuide.Place(x: 0.3, y: 0.3)
                 guard model.standInAim != aim else { continue }
                 model.standInAim = aim
                 let found = await Task.detached(priority: .utility) {
                     guide.find(PrintCapture.picture(PrintCapture.standIn(at: aim), fieldOfView: PrintCapture.standInFields.near))
                 }.value
-                #else
-                guard let cam = model.camera else { return }
-                let gate = model.gate, fieldOfView = cam.fieldOfView
-                let found = await CameraCalls.get { () -> PrintGuide.Found? in
-                    guard let frame = gate.lock.withLock({ try? cam.grab().frame }) else { return nil }
-                    return guide.find(PrintCapture.picture(frame, fieldOfView: fieldOfView))
-                }
-                #endif
                 guard !Task.isCancelled, !model.taking else { continue }
-                model.seen = found
+                model.standInSeen = found
+                (model.knows, model.leans) = (found != nil, (model.lean?.degrees ?? 0) > 8)
             }
         }
     }
+    #endif
 
     // MARK: The merge
 
-    /// Ends the capture: the camera closed, the close-ups merged into the print. `glare`: each one's own taken off.
+    /// Ends the capture: the camera closed, the close-ups merged into the print in the line of merges, which goes on whether this
+    /// screen is there or not. `glare`: each one's own taken off.
     func merge(glare: Bool) {
         guard stage == .closeUps, count >= 2, !taking, let folder else { return }
+        package?.glare = glare
+        do { try package?.write(folder) } catch {
+            problem = "The close-ups could not be kept: " + (error as NSError).localizedDescription
+            return
+        }
         close(keep: true)
         stage = .merging
-        step = "Developing"
-        share = 0
         problem = nil
-        let url = folder.appendingPathComponent(Shot.mergedName(in: folder))
-        let progress = Self.progress(self)
-        let taken = count
-        Task {
-            do {
-                let out = try await Task.detached(priority: .userInitiated) {
-                    let out = try PrintCapture.merge(folder, to: url, glare: glare, ingest: PanoramaIngest.make(), progress: progress)
-                    // Its small picture for the library, made with it.
-                    _ = ShotPreviews.shared.image(for: out.url)
-                    return out
-                }.value
-                Takes.shared.say("print of \(taken) close-ups: \(folder.lastPathComponent); " + out.notes.joined(separator: "; "))
-                leftOut = out.leftOut
-                made = out.url
-            } catch {
-                // The close-ups stay until the screen is left: nothing else shows them.
-                Takes.shared.say("print of \(taken) close-ups failed: \(Diagnostics.why(error))")
-                problem = "The merge failed: " + (error as NSError).localizedDescription
-                stage = .failed
-            }
-            step = nil
-        }
-    }
-
-    nonisolated private static func progress(_ model: PrintCameraModel) -> @Sendable (String, Double) -> Void {
-        { [weak model] what, share in
-            Task { @MainActor in
-                guard let model, model.step != nil else { return }
-                (model.step, model.share) = (what, share)
-            }
-        }
+        MergeQueue.shared.add(folder, kind: .print, watched: true) { [weak self] made in self?.made = made }
     }
 }
 
@@ -375,6 +393,7 @@ struct PrintCameraView: View {
     /// The merged DNG, to open in the editor.
     let open: (URL) -> Void
     @State private var model = PrintCameraModel()
+    @State private var queue = MergeQueue.shared
     @State private var leaving = false
     @Environment(\.dismiss) private var dismiss
 
@@ -397,8 +416,15 @@ struct PrintCameraView: View {
         .keepsScreenOn("print camera", while: model.stage != .merging)
         .sensoryFeedback(.impact, trigger: model.count)
         .onAppear { model.open() }
-        .onDisappear { model.close(keep: model.made != nil) }
+        .onDisappear { model.close(keep: model.stage == .merging || model.kept) }
         .confirmationDialog("Leave without merging?", isPresented: $leaving, titleVisibility: .visible) {
+            if model.count >= 2 {
+                Button("Keep them, to merge later") {
+                    model.kept = true
+                    dismiss()
+                }
+                .identified("print.keep")
+            }
             Button("Delete the photos taken", role: .destructive) {
                 model.close()
                 dismiss()
@@ -406,20 +432,35 @@ struct PrintCameraView: View {
             .identified("print.leave")
             Button("Stay", role: .cancel) {}
         } message: {
-            Text("The photos of this print are only kept merged.")
+            Text(model.count >= 2 ? "Kept, they wait in the library on the Photos page." : "One close-up is not enough to merge.")
         }
-        .fullScreenCover(isPresented: Binding(get: { model.stage == .merging || model.made != nil }, set: { _ in })) {
-            WorkingScreen(title: "Merging \(model.count) close-ups", step: model.step, fraction: model.share, failed: nil) {
-                if let url = model.made {
-                    if !model.leftOut.isEmpty {
-                        Text(model.leftOut.count == 1 ? "1 close-up shared nothing with the others and was left out."
-                             : "\(model.leftOut.count) close-ups shared nothing with the others and were left out.")
-                            .font(.footnote)
-                    }
-                    WorkingButton("Open the printed photo") { open(url) }
-                        .identified("print.open")
+        .fullScreenCover(isPresented: Binding(get: { model.stage == .merging }, set: { _ in })) { merging }
+    }
+
+    /// The merge under way, then what it made: left at any time, it goes on in the library.
+    @ViewBuilder private var merging: some View {
+        let folder = model.folder, name = folder?.lastPathComponent ?? ""
+        let failed = queue.failures[name], over = model.made != nil || failed != nil
+        WorkingScreen(title: over ? "Printed photo" : "Merging \(model.count) close-ups", step: over ? nil : folder.flatMap(queue.step) ?? "Waiting for another merge",
+                      fraction: folder.flatMap(queue.share), failed: failed,
+                      note: "The camera is off. Go back if you like: it goes on, and the library on the Photos page has it.",
+                      back: { dismiss() }) {
+            if let url = model.made {
+                if let out = queue.leftOut[name], out > 0 {
+                    Text(out == 1 ? "1 close-up shared nothing with the others and was left out."
+                         : "\(out) close-ups shared nothing with the others and were left out.")
+                        .font(.footnote)
                 }
+                WorkingButton("Open the printed photo") { open(url) }
+                    .identified("print.open")
             }
+            WorkingButton("Take another print") {
+                model = PrintCameraModel()
+                model.open()
+            }
+            .identified("print.another")
+            WorkingButton("Back") { dismiss() }
+                .identified("print.back")
         }
     }
 
@@ -435,7 +476,7 @@ struct PrintCameraView: View {
                     PrintPreview(layer: layer) { model.focus(at: $0) }
                 }
                 #endif
-                PrintPoints(guide: model.guide, seen: model.seen) { point in
+                PrintPoints(guide: model.guide, shows: model.stage == .whole || model.stage == .closeUps, place: { model.place }, lean: { model.lean }) { point in
                     #if targetEnvironment(simulator)
                     // The stand-in's frame, four by three, in the middle.
                     let wide = min(geo.size.width, geo.size.height * 4 / 3), high = wide * 3 / 4
@@ -482,7 +523,7 @@ struct PrintCameraView: View {
         case .opening: return "Opening the camera"
         case .failed: return "The camera is closed"
         case .merging: return "Merging"
-        case .whole: return "Lay the print flat, away from a lamp's reflection. Take the whole print first."
+        case .whole: return "Lay the print flat, away from reflections. Hold the phone level and take the whole print."
         case .closeUps:
             guard let guide = model.guide, !guide.spots.isEmpty else {
                 return model.count == 0 ? "Now come close: about a third of the print across the picture, held level over it. Take the first close-up."
@@ -492,10 +533,12 @@ struct PrintCameraView: View {
             var out = "\(taken) of \(guide.spots.count)"
             if guide.next == nil {
                 out += " · all taken: merge"
-            } else if model.seen == nil {
+            } else if !model.knows {
                 out += " · looking for the print"
+            } else if model.leans {
+                out += " · level the phone until the blue plane clears"
             } else {
-                out += " · bring the blue point into the ring"
+                out += " · bring the yellow dot into the ring"
             }
             if model.far { out += "\nCloser would keep more of the print's detail." }
             if model.unplaced > 0 { out += "\n\(model.unplaced) not found on the first photo, kept" }
@@ -531,47 +574,78 @@ struct PrintCameraView: View {
     private var ready: Bool { (model.stage == .whole || model.stage == .closeUps) && !model.taking }
 }
 
-/// Over the camera's picture, the print's points where they are on the print: a ring for each still to take (the next
-/// one filled, to bring into the ring in the middle; in yellow, one left out between points taken) and a small dot for
-/// each taken. They are where the camera's picture was last found on the first photo, a few times a second: nothing
-/// is drawn while it is not found. `place` turns a point of the frame as the sensor reads it (0 to 1 across and down)
-/// into the view's own.
+/// Over the camera's picture, at each refresh of the screen: the print's points where they are on the print, a ring for each
+/// still to take, a small dot for each taken, and the next one in yellow, to bring into the ring in the middle (the owner,
+/// 2026-12-31: "let's reuse the yellow dot to signal the next one to go for"; any other may be taken before it). Nothing
+/// is drawn of them while the camera's place is not known. And a plane in a rectangle, lying as the paper does: it leans out of
+/// the rectangle as the phone leans over the paper, bluer the more it does, and is clear when the phone is square to it.
+/// `turned` turns a point of the frame as the sensor reads it (0 to 1 across and down) into the view's own.
 private struct PrintPoints: View {
     let guide: PrintGuide?
-    let seen: PrintGuide.Found?
-    let place: (CGPoint) -> CGPoint?
+    /// The camera is open.
+    let shows: Bool
+    let place: () -> PrintGuide.Found?
+    let lean: () -> PrintLevel.Lean?
+    let turned: (CGPoint) -> CGPoint?
 
     var body: some View {
-        Canvas { context, size in
-            guard let guide, let seen, !guide.spots.isEmpty else { return }
-            let next = guide.next, holes = Set(guide.holes)
-            let all = CGRect(origin: .zero, size: size)
-            func point(_ k: Int) -> CGPoint? {
-                guard let p = seen.inPicture(guide.spots[k].at) else { return nil }
-                return place(CGPoint(x: p.x, y: p.y))
-            }
-            for k in guide.spots.indices where k != next {
-                guard let p = point(k), all.contains(p) else { continue }
-                if guide.spots[k].taken {
-                    context.fill(Path(ellipseIn: around(p, 8)), with: .color(Color.fg.opacity(0.7)))
-                } else {
-                    ring(context, around(p, 18), holes.contains(k) ? Color.warning : Color.fg.opacity(0.85), width: 1.5)
-                }
-            }
-            if let middle = place(CGPoint(x: 0.5, y: 0.5)) {
-                ring(context, around(middle, 44), Color.pick, width: 3.5)
-            }
-            if let next, let p = point(next) {
-                // Off the picture: at its edge, on the way there.
-                let inside = all.insetBy(dx: 20, dy: 20)
-                let shown = CGPoint(x: min(max(p.x, inside.minX), inside.maxX), y: min(max(p.y, inside.minY), inside.maxY))
-                let colour = holes.contains(next) ? Color.warning : Color.pick
-                context.fill(Path(ellipseIn: around(shown, 22)), with: .color(.black.opacity(0.35)))
-                context.fill(Path(ellipseIn: around(shown, all.contains(p) ? 18 : 12)), with: .color(colour))
+        TimelineView(.animation(paused: !shows)) { _ in
+            let (seen, leaning) = (place(), lean())
+            Canvas { context, size in
+                guard shows else { return }
+                if let leaning { plane(context, leaning) }
+                points(context, size, seen)
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func points(_ context: GraphicsContext, _ size: CGSize, _ seen: PrintGuide.Found?) {
+        guard let guide, let seen, !guide.spots.isEmpty else { return }
+        let next = guide.next, all = CGRect(origin: .zero, size: size)
+        func point(_ k: Int) -> CGPoint? {
+            guard let p = seen.inPicture(guide.spots[k].at) else { return nil }
+            return turned(CGPoint(x: p.x, y: p.y))
+        }
+        for k in guide.spots.indices where k != next {
+            guard let p = point(k), all.contains(p) else { continue }
+            if guide.spots[k].taken {
+                context.fill(Path(ellipseIn: around(p, 8)), with: .color(Color.fg.opacity(0.7)))
+            } else {
+                ring(context, around(p, 18), Color.fg.opacity(0.85), width: 1.5)
+            }
+        }
+        if let middle = turned(CGPoint(x: 0.5, y: 0.5)) {
+            ring(context, around(middle, 44), Color.fg, width: 3.5)
+        }
+        if let next, let p = point(next) {
+            // Off the picture: at its edge, on the way there.
+            let inside = all.insetBy(dx: 20, dy: 20)
+            let shown = CGPoint(x: min(max(p.x, inside.minX), inside.maxX), y: min(max(p.y, inside.minY), inside.maxY))
+            context.fill(Path(ellipseIn: around(shown, 24)), with: .color(.black.opacity(0.35)))
+            context.fill(Path(ellipseIn: around(shown, all.contains(p) ? 20 : 12)), with: .color(Color.warning))
+        }
+    }
+
+    /// The rectangle, and the paper's plane in it.
+    private func plane(_ context: GraphicsContext, _ leaning: PrintLevel.Lean) {
+        func path(_ l: PrintLevel.Lean) -> Path? {
+            let corners = l.rectangle(across: 0.36, down: 0.42).compactMap { turned(CGPoint(x: $0.x, y: $0.y)) }
+            guard corners.count == 4 else { return nil }
+            var p = Path()
+            p.addLines(corners)
+            p.closeSubpath()
+            return p
+        }
+        guard let level = path(.init(x: 0, y: 0, z: 1)), let now = path(leaning) else { return }
+        let much = leaning.shows
+        if much > 0 {
+            context.fill(now, with: .color(Color.pick.opacity(0.1 + 0.75 * much)))
+            context.stroke(now, with: .color(Color.pick), lineWidth: 1.5)
+        }
+        context.stroke(level, with: .color(.black.opacity(0.35)), lineWidth: 3.5)
+        context.stroke(level, with: .color(Color.fg.opacity(much > 0 ? 0.7 : 0.95)), lineWidth: 1.5)
     }
 
     private func around(_ middle: CGPoint, _ size: CGFloat) -> CGRect {

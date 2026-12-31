@@ -75,7 +75,8 @@ final class PhotoModel {
     enum State: Equatable { case starting, ready, taking, exposing, failed(String) }
 
     struct LastShot {
-        enum Kind { case single, cameras, panorama, bracket, burst, lowLight }
+        /// `print`: close-ups of a paper print, whose camera is another screen's (PrintCamera.swift); here for its merge.
+        enum Kind { case single, cameras, panorama, bracket, burst, lowLight, print }
         let folder: URL
         /// What the thumbnail opens in the editor: the main camera's DNG, a panorama's first frame, a bracket's
         /// frame at the shot's own exposure, a burst's first, or the merge.
@@ -1812,6 +1813,7 @@ struct PhotoModeView: View {
         case .bracket: "Merge the bracket"
         case .burst: "Merge the burst"
         case .lowLight: "Merge the low light photo"
+        case .print: "Merge the printed photo"
         case .cameras, .single: "Merge the three cameras"
         }
     }

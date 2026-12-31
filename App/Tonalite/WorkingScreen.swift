@@ -106,7 +106,8 @@ struct WorkingScreen<Done: View>: View {
     var note: String = "The camera is off. The screen stays on until this ends; keep Tonalité open."
     /// The way back while it works, where the work goes on without this screen (a develop); nil, none: the work is
     /// this screen's, and leaving would lose it (the owner, 2026-12-27: "there is no way back from the dark rendering
-    /// screens").
+    /// screens"). It stays once the work has ended: the result can wait to be opened (the owner, 2026-12-31: "I couldn't go
+    /// back from the merge screen in the printed photo without opening the merged take").
     var back: (() -> Void)?
     /// What to do once it has ended: open the result, go back.
     @ViewBuilder let done: () -> Done
@@ -165,14 +166,14 @@ struct WorkingScreen<Done: View>: View {
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .overlay(alignment: .topLeading) {
-            if let back, working {
+            if let back {
                 Button(action: back) {
                     Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly)
                         .font(.system(size: 20, weight: .semibold)).foregroundStyle(Working.text)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("The work goes on")
+                .accessibilityHint(working ? "The work goes on" : "")
                 .identified("working.leave")
                 .padding(.leading, 12).padding(.top, 8)
             }

@@ -23,15 +23,17 @@ final class ShotMerge {
     private(set) var problem: String?
     /// The DNG the last one made, once it has.
     private(set) var made: URL?
+    /// The files it could not place, and made the picture without.
+    private(set) var leftOut: [String] = []
 
     /// Merges the frames in `folder`; `done` is told of the DNG made, `failed` why there is none, before the merge is
     /// said to have ended. In a continued processing task where the system gives one, so that it goes on when the app leaves the screen: with
     /// the GPU in the background on the devices that have it there, else without (the develop then runs on the
     /// processor while the app is away). Taken back by iOS, or never lent, the merge waits for the app to be on the screen and
     /// goes on from there (Stitch's MergeLeave.swift).
-    /// `behind`: it gives way to the camera (MergeQueue.swift). `projection`: a panorama's, where one is asked for; one
+    /// `behind`: it gives way to the camera (MergeQueue.swift). `watched`: somebody waits for it, and it is not to go slowly. `projection`: a panorama's, where one is asked for; one
     /// merged already is merged `again` as that, beside its first merge.
-    func start(folder: URL, kind: Kind, projection: Projection? = nil, again: Bool = false, behind: Bool = false, done: @escaping @MainActor (URL) async -> Void,
+    func start(folder: URL, kind: Kind, projection: Projection? = nil, again: Bool = false, behind: Bool = false, watched: Bool = false, done: @escaping @MainActor (URL) async -> Void,
                failed: @escaping @MainActor (String) -> Void = { _ in }) {
         guard step == nil else { return }
         step = "Merging"
@@ -55,7 +57,7 @@ final class ShotMerge {
                 let box = MergeTask(continued)
                 Task { @MainActor in
                     let leave = MergeLeave(say: { Takes.shared.say($0) }) { box.task.setTaskCompleted(success: $0) }
-                    let ok = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: box, leave: leave, done: done, failed: failed) ?? false
+                    let ok = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, watched: watched, task: box, leave: leave, done: done, failed: failed) ?? false
                     leave.end(well: ok)
                 }
             }
@@ -75,21 +77,21 @@ final class ShotMerge {
                     try? await Task.sleep(for: .seconds(4))
                     guard turn.take() else { return }
                     Takes.shared.say("merge: the system did not begin its task in 4 s; merging while the app is open")
-                    _ = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: nil, leave: Self.none(), done: done, failed: failed)
+                    _ = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, watched: watched, task: nil, leave: Self.none(), done: done, failed: failed)
                 }
                 return
             } catch {
                 Takes.shared.say("merge: no continued processing task\(gpu ? " with the GPU" : "") (\(error))")
             }
         }
-        Task { _ = await run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: nil, leave: Self.none(), done: done, failed: failed) }
+        Task { _ = await run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, watched: watched, task: nil, leave: Self.none(), done: done, failed: failed) }
     }
 
     /// No task of the system's: the merge works while the app is on the screen.
     nonisolated private static func none() -> MergeLeave { MergeLeave(say: { Takes.shared.say($0) }, giveBack: nil) }
 
     /// The merge itself; true when it made its DNG. `leave`: to work while the app is away, until iOS takes its task back.
-    private func run(folder: URL, kind: Kind, projection: Projection?, again: Bool, behind: Bool, task: MergeTask?, leave: MergeLeave, done: @MainActor (URL) async -> Void,
+    private func run(folder: URL, kind: Kind, projection: Projection?, again: Bool, behind: Bool, watched: Bool, task: MergeTask?, leave: MergeLeave, done: @MainActor (URL) async -> Void,
                      failed: @MainActor (String) -> Void) async -> Bool {
         let shown = Self.showing(self)
         task?.task.progress.totalUnitCount = 1000
@@ -106,7 +108,7 @@ final class ShotMerge {
         }
         defer { step = nil }
         do {
-            let out = try await MergeLeave.thread(behind ? .utility : .userInitiated) {
+            let out = try await MergeLeave.thread(behind && !watched ? .utility : .userInitiated) {
                 if behind { MergeGate.shared.wait() }
                 leave.wait()
                 let out: Merge.Outcome = switch kind {
@@ -118,12 +120,16 @@ final class ShotMerge {
                     }
                 case .bracket, .burst, .lowLight: try PhotoMerge.series(folder, progress: progress, ingest: PanoramaIngest.make())
                 case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
+                case .print:
+                    try PrintCapture.merge(folder, to: folder.appendingPathComponent(Shot.mergedName(in: folder)), glare: try PrintCapture.Package.read(folder).glare ?? true,
+                                           ingest: PanoramaIngest.make(), progress: progress)
                 }
                 // Its small picture, made with it.
                 _ = ShotPreviews.shared.image(for: out.url)
                 return out
             }
             made = out.url
+            leftOut = out.leftOut
             Takes.shared.say("merge: \(folder.lastPathComponent)/\(out.url.lastPathComponent); " + out.notes.joined(separator: "; "))
             await done(out.url)
             return true
@@ -143,6 +149,7 @@ final class ShotMerge {
         case .bracket?: "Merging the bracket"
         case .burst?: "Merging the burst"
         case .lowLight?: "Merging the low light photo"
+        case .print?: "Merging the printed photo"
         case .cameras?, .single?, nil: "Merging the three cameras"
         }
     }

@@ -97,10 +97,17 @@ final class ShotLibrary {
             case .burst: ("Burst", "\(s.frames?.count ?? s.cameras.count) frames")
             case .lowLight: ("Low light", "\(s.frames?.count ?? s.cameras.count) frames")
             case .cameras: ("Three cameras", "\(s.cameras.count) frames")
-            case .panorama, .single: ("Photo", lens(main.name))
+            case .panorama, .single, .print: ("Photo", lens(main.name))
             }
             return Item(folder: folder, kind: last.kind, picture: picture, merged: made != nil, title: title,
                         details: what + (s.depth == nil ? "" : ", depth") + " · " + when, taken: taken)
+        }
+        // A paper print's close-ups (PrintCamera.swift): merged, or waiting to be.
+        if let p = try? PrintCapture.Package.read(folder), !p.frames.isEmpty {
+            let n = p.frames.count
+            guard let picture = whole ?? there(p.overview?.file ?? p.frames[0].file) ?? there(p.frames[0].file) else { return nil }
+            return Item(folder: folder, kind: n > 1 ? .print : .single, picture: picture, merged: whole != nil, title: MergeKind.print.title,
+                        details: "\(n) close-up\(n == 1 ? "" : "s") · \(when)", taken: taken)
         }
         // Photos taken before, merged into one (MergePhotos.swift): the merge alone.
         if let merge = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])

@@ -25,6 +25,8 @@ public enum PrintCapture {
         public var frames: [Panorama.Frame] = []
         /// The exposure and the white every close-up was held at (the first one's); each has its own focus.
         public var held: Panorama.Held?
+        /// Each close-up's own glare is taken off in the merge; nil, as where it is not said: yes.
+        public var glare: Bool?
         public var notes: [String] = []
 
         public init(taken: String, lens: String) { (self.taken, self.lens) = (taken, lens) }
