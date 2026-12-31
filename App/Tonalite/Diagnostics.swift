@@ -10,7 +10,6 @@
 // camera's last runs (their log, their events, what the phone's cameras offer). What is never in it: a photo, a
 // video, a sound, a place, the phone's name, your server's address or its token.
 
-import Capture
 import Foundation
 import Library
 import MachO
@@ -124,8 +123,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
     /// The scene's phase: in the background the app may be ended without a word, which is not a crash.
     func scene(active: Bool, background: Bool) {
         Pulse.shared.watches(active && !background)
-        let open = CameraHandover.open
-        let cameras = open == 0 ? "" : "; \(open == 1 ? "a photo camera is" : "\(open) photo cameras are") open"
+        let cameras = Self.openCameras
         if background {
             UserDefaults.standard.set(false, forKey: Self.runningKey)
             diary.note("in the background" + cameras)
