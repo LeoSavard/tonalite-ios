@@ -27,7 +27,7 @@ public enum SendFolder {
     /// Every file under `folder`, its path beginning with `name` (`NIKON D850/DCIM/100NIKON/DSC_0001.NEF`), by path. As the
     /// web's tool lists a folder: a hidden folder is not entered (`.Spotlight-V100`, `.Trashes`), a hidden file is listed, for
     /// the server to say that it leaves it out (but a Mac's `._…`, which Apple's own listing passes over). A link is followed nowhere. Throws where the folder itself can't be read.
-    public static func files(in folder: URL, named name: String, timeZone: TimeZone = .current) throws -> [FolderFile] {
+    public static func files(in folder: URL, named name: String, timeZone: TimeZone = .current, stopped: () -> Bool = { false }) throws -> [FolderFile] {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
         var out: [FolderFile] = []
         func read(_ dir: URL, _ path: String, top: Bool) throws {
@@ -40,7 +40,7 @@ public enum SendFolder {
                 return
             }
             for url in inside {
-                try Task.checkCancellation()
+                if stopped() { throw CancellationError() }
                 let own = url.lastPathComponent
                 guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { continue }
                 if v.isDirectory == true {
@@ -220,7 +220,9 @@ extension ServerClient {
         let url = file.url
         let sha: String
         do {
-            sha = try await Task.detached(priority: .utility) { try SHA256Hasher.hex(file: url) }.value
+            sha = try await SlowRead.run { stopped in try SHA256Hasher.hex(file: url, stopped: stopped) }
+        } catch let stop as CancellationError {
+            throw stop
         } catch {
             return try missing()
         }
@@ -245,7 +247,8 @@ extension ServerClient {
                 if at.done || at.id == nil { return event(.sent(path: path, filed: at.path)) }
                 let data: Data
                 do {
-                    data = try Self.read(url, at: at.offset, count: Int(max(1 << 20, piece)))
+                    let from = at.offset, count = Int(max(1 << 20, piece))
+                    data = try await SlowRead.run { _ in try Self.read(url, at: from, count: count) }
                 } catch {
                     return try missing()
                 }
@@ -272,6 +275,30 @@ extension ServerClient {
                 }
             }
         }
+    }
+}
+
+/// Reading a card or a drive: minutes for a large film, three at once, on threads of their own. Swift's workers, as many as
+/// the phone has cores, are everything else's behind the screen too: a few held so and thumbnails, merges and the rest wait
+/// (docs/DESIGN.md, what must not hold a Swift worker).
+public enum SlowRead {
+    /// Runs `body` on a thread of its own; `stopped` says, whenever it asks, that nobody waits for it any more.
+    public static func run<T: Sendable>(_ body: @escaping @Sendable (_ stopped: () -> Bool) throws -> T) async throws -> T {
+        let asked = Asked()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { done in
+                DispatchQueue(label: "send.read", qos: .utility).async { done.resume(with: Result { try body { asked.toStop } }) }
+            }
+        } onCancel: {
+            asked.stop()
+        }
+    }
+
+    private final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        var toStop: Bool { lock.withLock { stopped } }
+        func stop() { lock.withLock { stopped = true } }
     }
 }
 

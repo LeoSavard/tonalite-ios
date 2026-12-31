@@ -41,13 +41,15 @@ public struct SHA256Hasher: Sendable {
         return h.hex()
     }
 
-    /// A file's digest, read 8 MB at a time; `progress` is told the bytes read so far.
-    public static func hex(file url: URL, progress: (@Sendable (Int64) -> Void)? = nil) throws -> String {
+    /// A file's digest, read 8 MB at a time; `progress` is told the bytes read so far. `stopped`, asked between two reads,
+    /// ends it with a `CancellationError`.
+    public static func hex(file url: URL, progress: (@Sendable (Int64) -> Void)? = nil, stopped: () -> Bool = { false }) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var h = SHA256Hasher()
         var read: Int64 = 0
         while true {
+            if stopped() { throw CancellationError() }
             let chunk = try autoreleasing { try handle.read(upToCount: 8 << 20) ?? Data() }
             if chunk.isEmpty { break }
             h.update(chunk)

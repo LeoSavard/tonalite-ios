@@ -257,3 +257,18 @@ private final class Heard: @unchecked Sendable {
         #expect(FolderServer.filed.isEmpty)
     }
 }
+
+@Test func aReadNobodyWaitsForStops() async throws {
+    let began = DispatchSemaphore(value: 0)
+    let reading = Task {
+        try await SlowRead.run { stopped -> Int in
+            began.signal()
+            var asked = 0
+            while !stopped() { asked += 1; Thread.sleep(forTimeInterval: 0.002); if asked > 5000 { return asked } }
+            throw CancellationError()
+        }
+    }
+    await withCheckedContinuation { go in DispatchQueue(label: "wait").async { began.wait(); go.resume() } }
+    reading.cancel()
+    await #expect(throws: CancellationError.self) { try await reading.value }
+}

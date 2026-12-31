@@ -92,7 +92,7 @@ final class FolderSender {
             guard let name = entry["name"] as? String, let data = entry["bookmark"] as? Data else { return nil }
             return (name, data)
         }
-        known = await Task.detached(priority: .userInitiated) {
+        let there = try? await SlowRead.run { _ in
             kept.compactMap { name, data -> Known? in
                 var stale = false
                 guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return nil }
@@ -100,11 +100,11 @@ final class FolderSender {
                 defer { if lent { url.stopAccessingSecurityScopedResource() } }
                 return (try? url.checkResourceIsReachable()) == true ? Known(url: url, name: name) : nil
             }
-        }.value
+        }
+        if known != there { known = there ?? [] }
     }
 
-    private func keep(_ url: URL, named name: String) {
-        guard let data = try? url.bookmarkData() else { return }
+    private func keep(_ data: Data, named name: String) {
         var kept = (UserDefaults.standard.array(forKey: Self.keptKey) as? [[String: Any]] ?? []).filter { $0["name"] as? String != name }
         kept.insert(["name": name, "bookmark": data], at: 0)
         UserDefaults.standard.set(Array(kept.prefix(4)), forKey: Self.keptKey)
@@ -119,8 +119,7 @@ final class FolderSender {
             return
         }
         folder = url
-        name = FolderName.shown(path: url.path, volume: (try? url.resourceValues(forKeys: [.volumeNameKey]))?.volumeName)
-        keep(url, named: name)
+        name = url.lastPathComponent
         phase = .reading
         work = Task { try await read() }
     }
@@ -128,9 +127,15 @@ final class FolderSender {
     /// The folder listed, then planned. `phase` ends at `.planned`, or at `.idle` with why not.
     private func read() async throws {
         guard let folder else { return }
-        let name = name
         do {
-            files = try await Task.detached(priority: .userInitiated) { try SendFolder.files(in: folder, named: name) }.value
+            // The drive is asked for its name off the main thread: one just plugged in may take a while to answer.
+            let (called, bookmark) = try await SlowRead.run { _ in
+                (FolderName.shown(path: folder.path, volume: (try? folder.resourceValues(forKeys: [.volumeNameKey]))?.volumeName), try? folder.bookmarkData())
+            }
+            guard self.folder == folder else { return }
+            name = called
+            if let bookmark { keep(bookmark, named: called) }
+            files = try await SlowRead.run { stopped in try SendFolder.files(in: folder, named: called, stopped: stopped) }
             guard self.folder == folder else { return }
             guard !files.isEmpty else { return fail("That folder has no files.") }
             phase = .planning
