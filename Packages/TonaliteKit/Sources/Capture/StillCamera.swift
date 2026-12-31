@@ -382,7 +382,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         say("photo: the triple camera; depth " + depth.rawValue)
         rotation = AVCaptureDevice.RotationCoordinator(device: t, previewLayer: nil)
         attachButton()
-        session.startRunning()
+        try Self.caught("the camera's session did not start", say) { session.startRunning() }
         lock.withLock { running = true }
         watchSession()
         if depthWay == .after { watchTurns() }

@@ -433,7 +433,9 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                 events.write("depth", ["asked": "lidar", "recording": false, "why": depthNote ?? ""])
             }
         }
-        session.commitConfiguration()
+        // What the framework raises against the session here is an error the screen says (Raised.swift): the photo camera's
+        // did so on 2026-12-30, and the app stopped.
+        try Raised.caught("the camera did not take its inputs and outputs", say) { session.commitConfiguration() }
         if let several = session as? AVCaptureMultiCamSession {
             // Each must stay under 1 for the session to run, and to go on running as the phone warms.
             events.write("multicam", ["hardwareCost": several.hardwareCost, "systemPressureCost": several.systemPressureCost])
@@ -448,7 +450,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             }, onLens: { [weak self] v in self?.onLens?(v) }, say: say)
         }
         watchInterruptions()
-        session.startRunning()
+        try Raised.caught("the camera's session did not start", say) { session.startRunning() }
         if settings.motion {
             let m = MotionLog()
             m.start()
