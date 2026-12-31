@@ -27,7 +27,8 @@ final class ShotMerge {
     /// Merges the frames in `folder`; `done` is told of the DNG made, `failed` why there is none, before the merge is
     /// said to have ended. In a continued processing task where the system gives one, so that it goes on when the app leaves the screen: with
     /// the GPU in the background on the devices that have it there, else without (the develop then runs on the
-    /// processor while the app is away).
+    /// processor while the app is away). Taken back by iOS, or never lent, the merge waits for the app to be on the screen and
+    /// goes on from there (Stitch's MergeLeave.swift).
     /// `behind`: it gives way to the camera (MergeQueue.swift). `projection`: a panorama's, where one is asked for; one
     /// merged already is merged `again` as that, beside its first merge.
     func start(folder: URL, kind: Kind, projection: Projection? = nil, again: Bool = false, behind: Bool = false, done: @escaping @MainActor (URL) async -> Void,
@@ -53,8 +54,9 @@ final class ShotMerge {
                 guard turn.take() else { return continued.setTaskCompleted(success: true) }
                 let box = MergeTask(continued)
                 Task { @MainActor in
-                    let ok = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: box, done: done, failed: failed) ?? false
-                    box.task.setTaskCompleted(success: ok)
+                    let leave = MergeLeave(say: { Takes.shared.say($0) }) { box.task.setTaskCompleted(success: $0) }
+                    let ok = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: box, leave: leave, done: done, failed: failed) ?? false
+                    leave.end(well: ok)
                 }
             }
             guard registered else {
@@ -73,34 +75,40 @@ final class ShotMerge {
                     try? await Task.sleep(for: .seconds(4))
                     guard turn.take() else { return }
                     Takes.shared.say("merge: the system did not begin its task in 4 s; merging while the app is open")
-                    _ = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: nil, done: done, failed: failed)
+                    _ = await self?.run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: nil, leave: Self.none(), done: done, failed: failed)
                 }
                 return
             } catch {
                 Takes.shared.say("merge: no continued processing task\(gpu ? " with the GPU" : "") (\(error))")
             }
         }
-        Task { _ = await run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: nil, done: done, failed: failed) }
+        Task { _ = await run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, task: nil, leave: Self.none(), done: done, failed: failed) }
     }
 
-    /// The merge itself; true when it made its DNG.
-    private func run(folder: URL, kind: Kind, projection: Projection?, again: Bool, behind: Bool, task: MergeTask?, done: @MainActor (URL) async -> Void,
+    /// No task of the system's: the merge works while the app is on the screen.
+    nonisolated private static func none() -> MergeLeave { MergeLeave(say: { Takes.shared.say($0) }, giveBack: nil) }
+
+    /// The merge itself; true when it made its DNG. `leave`: to work while the app is away, until iOS takes its task back.
+    private func run(folder: URL, kind: Kind, projection: Projection?, again: Bool, behind: Bool, task: MergeTask?, leave: MergeLeave, done: @MainActor (URL) async -> Void,
                      failed: @MainActor (String) -> Void) async -> Bool {
         let shown = Self.showing(self)
         task?.task.progress.totalUnitCount = 1000
-        task?.task.expirationHandler = { Takes.shared.say("merge: the system stopped the background task") }
+        task?.task.expirationHandler = { leave.withdrawn() }
         let progress: @Sendable (String, Double) -> Void = { what, share in
-            // On the merge's own thread, which waits here while the camera takes something.
+            // On the merge's own thread, which waits here while the camera takes something, and while the app is away with no
+            // task of the system's.
             if behind { MergeGate.shared.wait() }
+            leave.wait()
             shown(what, share)
-            guard let task else { return }
+            guard let task, leave.lent else { return }
             task.task.progress.completedUnitCount = Int64(share * 1000)
             task.task.updateTitle(task.task.title, subtitle: what)
         }
         defer { step = nil }
         do {
-            let out = try await Task.detached(priority: behind ? .utility : .userInitiated) {
+            let out = try await MergeLeave.thread(behind ? .utility : .userInitiated) {
                 if behind { MergeGate.shared.wait() }
+                leave.wait()
                 return switch kind {
                 case .panorama:
                     if again, let projection {
@@ -111,7 +119,7 @@ final class ShotMerge {
                 case .bracket, .burst, .lowLight: try PhotoMerge.series(folder, progress: progress, ingest: PanoramaIngest.make())
                 case .cameras, .single: try Merge.shot(folder, ingest: PanoramaIngest.make(), progress: progress)
                 }
-            }.value
+            }
             made = out.url
             Takes.shared.say("merge: \(folder.lastPathComponent)/\(out.url.lastPathComponent); " + out.notes.joined(separator: "; "))
             await done(out.url)

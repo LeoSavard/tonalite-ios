@@ -5,6 +5,7 @@ import AVFAudio
 import Capture
 import Decode
 import Develop
+import Stitch
 import SwiftUI
 
 /// iOS hands over a background download's end here, when it ended while the app was away (ServerJobs.swift).
@@ -93,6 +94,7 @@ struct TonaliteApp: App {
                 }
                 .onChange(of: phase) { _, now in
                     Diagnostics.shared.scene(active: now == .active, background: now == .background)
+                    MergeLeave.app(away: now == .background)
                     if now == .active {
                         PanoramaSender.shared.resume()
                         FolderSender.shared.resumeIfInterrupted()

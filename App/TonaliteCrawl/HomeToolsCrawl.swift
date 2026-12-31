@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
-// Home's own tools (the owner, 2026-12-30): Merge photos asks what to make in a menu over the page, with "Take the photos" for
+// Home's own tools (the owner, 2026-12-30 and 31): Merge photos unfolds what to make under itself, with "Take the photos" for
 // the three kinds the camera can take (MergeTool.swift); Send to server plans a card as the server answers, sends it, and finds
 // nothing left to send the second time (SendPage.swift). The card is a folder of made-up files, `-TonaliteCard`; the server, the
 // stand-in.
@@ -9,40 +9,45 @@ import XCTest
 
 final class HomeToolsCrawl: XCTestCase {
     @MainActor
-    func testMergeIsChosenOverHome() throws {
+    func testMergeUnfoldsOnHome() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
         let merge = app.buttons["home.merge"]
         XCTAssertTrue(merge.waitForExistence(timeout: 30), "no Merge photos on Home")
         XCTAssertTrue(app.staticTexts["Standalone tools"].exists, "no heading over the tools")
-        XCTAssertTrue(app.buttons["home.send"].exists, "no Send to server on Home")
-        XCTAssertLessThan(app.buttons["home.photos"].frame.maxY, merge.frame.minY, "Merge photos isn't under Photos")
-        XCTAssertLessThan(merge.frame.maxY, app.buttons["home.videos"].frame.minY, "Merge photos isn't over Videos")
+        XCTAssertLessThan(app.buttons["home.photos"].frame.maxY, app.buttons["home.videos"].frame.minY, "Videos isn't under Photos")
         XCTAssertLessThan(app.buttons["home.videos"].frame.maxY, app.buttons["home.send"].frame.minY, "Send to server isn't under Videos")
+        XCTAssertLessThan(app.buttons["home.send"].frame.maxY, app.staticTexts["Standalone tools"].frame.minY, "the tools aren't under Send to server")
+        XCTAssertLessThan(app.staticTexts["Standalone tools"].frame.maxY, merge.frame.minY, "Merge photos isn't under its heading")
         keep(app, "Home")
-        let take = app.buttons["Take the photos"], files = app.buttons["From Files"]
+        func part(_ id: String) -> XCUIElement { app.buttons["home.merge." + id] }
+        XCTAssertFalse(part("hdr").exists, "unfolded before it is asked")
+        merge.tap()
+        for kind in ["panorama", "hdr", "focusStack", "print"] { XCTAssertTrue(part(kind).waitForExistence(timeout: 5), "no \(kind) under Merge photos") }
+        XCTAssertTrue(app.navigationBars["Tonalité"].exists, "it left Home")
+        let button = app.buttons["camera.open"], slid = Date().addingTimeInterval(3)
+        while Date() < slid, part("print").frame.maxY > button.frame.minY { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertLessThanOrEqual(part("print").frame.maxY, button.frame.minY + 1, "the camera button is over the last kind")
+        keep(app, "Merge photos, unfolded")
+        /// One kind unfolded; the one before folds.
         func choose(_ kind: String) {
-            merge.tap()
-            let one = app.buttons[kind]
-            XCTAssertTrue(one.waitForExistence(timeout: 5), "the menu has no \(kind)")
-            if kind == "Focus stack" {
-                for all in ["Panorama", "HDR", "Printed photo"] { XCTAssertTrue(app.buttons[all].exists, "the menu has no \(all)") }
-                keep(app, "Merge photos: the four kinds")
-            }
-            one.tap()
-            XCTAssertTrue(files.waitForExistence(timeout: 5), "\(kind) offers no Files")
+            if !part(kind).exists { merge.tap() }
+            if !part(kind + ".files").exists { part(kind).tap() }
+            XCTAssertTrue(part(kind + ".files").waitForExistence(timeout: 5) && part(kind + ".photos").exists, "\(kind) doesn't say where its photos come from")
+            // Slid so that all of it is over the camera button's place.
+            let end = Date().addingTimeInterval(3)
+            while Date() < end, !part(kind + ".files").isHittable { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+            XCTAssertTrue(part(kind + ".files").isHittable, "\(kind)'s last choice is out of reach")
             keep(app, "Merge photos: \(kind)")
         }
         // No camera takes a focus stack.
-        choose("Focus stack")
-        XCTAssertFalse(take.exists, "a focus stack offers the camera")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
-        if files.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap() }
-        XCTAssertTrue(files.waitForNonExistence(timeout: 5), "the menu stays")
+        choose("focusStack")
+        XCTAssertFalse(part("focusStack.take").exists, "a focus stack offers the camera")
         // An HDR photo: the photo camera, HDR lit.
-        choose("HDR")
-        take.tap()
+        choose("hdr")
+        XCTAssertTrue(part("focusStack.files").waitForNonExistence(timeout: 3), "two kinds unfolded at once")
+        part("hdr.take").tap()
         let series = app.buttons["photo.series"]
         XCTAssertTrue(series.waitForExistence(timeout: 20), "the photo camera didn't come")
         XCTAssertTrue(series.label.contains("HDR"), "HDR isn't lit: \(series.label)")
@@ -52,17 +57,21 @@ final class HomeToolsCrawl: XCTestCase {
         app.buttons["camera.close"].tap()
         XCTAssertTrue(merge.waitForExistence(timeout: 10), "not back on Home")
         // A panorama: the same camera, its guide.
-        choose("Panorama")
-        take.tap()
+        choose("panorama")
+        part("panorama.take").tap()
         XCTAssertTrue(app.staticTexts["panorama.status"].waitForExistence(timeout: 20), "the panorama's camera didn't come")
-        keep(app, "Panorama, from Merge photos")
         app.buttons["camera.close"].tap()
         XCTAssertTrue(merge.waitForExistence(timeout: 10), "not back on Home")
         // A printed photo: its own camera.
-        choose("Printed photo")
-        take.tap()
-        XCTAssertTrue(app.buttons["print.shutter"].waitForExistence(timeout: 20), "the print's camera didn't come")
-        keep(app, "Printed photo, from Merge photos")
+        choose("print")
+        part("print.take").tap()
+        let shutter = app.buttons["print.shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 20), "the print's camera didn't come")
+        app.buttons["print.close"].tap()
+        XCTAssertTrue(merge.waitForExistence(timeout: 10), "not back on Home")
+        // Folded again by the row itself.
+        merge.tap()
+        XCTAssertTrue(part("hdr").waitForNonExistence(timeout: 5), "it stays unfolded")
     }
 
     @MainActor

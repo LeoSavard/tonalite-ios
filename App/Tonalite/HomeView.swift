@@ -51,21 +51,15 @@ struct HomeView: View {
     @State private var library = VideoLibrary.shared
     @State private var glossary = false
     @AppStorage(CameraMode.key) private var cameraMode = CameraMode.video
-    /// What Merge photos was asked for, in its own menu, and where that leads.
+    /// What Merge photos was asked for, and where that leads.
     @State private var merge = MergeAsked()
 
     var body: some View {
         NavigationStack(path: $navigation.path) {
-            ScrollView {
+            ScrollViewReader { slide in ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     zone(.photos, title: "Photos", systemImage: "photo",
                          text: "Edit RAWs and photos, or merge several into one. The original is never lost.")
-                    // What needs no photo open first (the owner, 2026-12-30: "add a "standalone tools" sub header and add the merge").
-                    Text("Standalone tools").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.top, 8)
-                    MergeTool(asked: $merge)
-                        .padding(.bottom, 12)
                     zone(.videos, title: "Videos", systemImage: "film",
                          text: "Develop the camera's takes into films, grade and cut them, and export the timeline.")
                     NavigationLink(value: HomePage.send) {
@@ -73,10 +67,17 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                     .identified("home.send")
+                    // What needs no photo open first (the owner, 2026-12-30: "add a "standalone tools" sub header and add the merge";
+                    // 2026-12-31: under Send to server).
+                    Text("Standalone tools").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 8)
+                    MergeTool(asked: $merge) { withAnimation { slide.scrollTo("end", anchor: .bottom) } }
+                    // Room under the last row for the camera button.
+                    Color.clear.frame(height: 64).id("end")
                 }
                 .padding(16)
-                .padding(.bottom, 76)
-            }
+            } }
             .overlay(alignment: .bottomTrailing) {
                 CameraButton(mode: $cameraMode) { navigation.camera = true }
                     .padding(16)

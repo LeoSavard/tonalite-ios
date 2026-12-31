@@ -82,6 +82,33 @@ final class LibraryCrawl: XCTestCase {
         app.buttons["camera.close"].tap()
     }
 
+    /// The app left while a burst merges, and opened again a while later: the merge is not lost, nor said to have failed
+    /// (Stitch's MergeLeave.swift; the owner, 2026-12-31: "fix the merges").
+    @MainActor
+    func testAMergeGoesOnAfterTheAppWasAway() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-camera.mode", "photo", "-photo.series", "burst", "-photo.panorama", "NO"]
+        app.launch()
+        let camera = app.buttons["camera.open"]
+        XCTAssertTrue(camera.waitForExistence(timeout: 20), "no camera button")
+        camera.tap()
+        let shutter = app.buttons["camera.shutter"], last = app.buttons["photo.last"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        shutter.tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "no burst came")
+        XCTAssertNotEqual(last.label, "Open the merged photo", "merged before the app was left: this shows nothing")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended, "the app is still there")
+        RunLoop.current.run(until: Date().addingTimeInterval(12))
+        app.activate()
+        XCTAssertTrue(last.waitForExistence(timeout: 20), "the last shot is forgotten")
+        let end = Date().addingTimeInterval(120)
+        while Date() < end, last.label != "Open the merged photo" { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertEqual(last.label, "Open the merged photo", "the merge did not go on once the app was back")
+        app.buttons["camera.close"].tap()
+    }
+
     /// A photo by each lens (the owner, 2026-12-24): the library says which took it; the telephoto keeps Depth,
     /// the ultra wide puts it out, and Depth lit again brings the main lens back.
     @MainActor

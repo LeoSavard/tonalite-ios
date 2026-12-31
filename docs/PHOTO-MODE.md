@@ -209,6 +209,10 @@ depend on the look. The waveform's left is the picture's as the phone is held.
 `App/Tonalite/ShotLibrary.swift`, on the Photos page under Recent: everything in the Shots folder, newest first, each with
 what it is and whether it waits to be merged. A bracket or a burst merges by itself behind the camera (`MergeQueue.swift`),
 one at a time; while the camera takes something the merge stops at its next step (`MergeGate`), and goes on a second after.
+Off the screen it works in a task iOS lends it. When iOS takes that back (the phone hot, Stop pressed on the system's own screen), the
+merge gives it up at once, stands still at its next step, and goes on from there when the app is on the screen again
+(`Stitch/MergeLeave.swift`; the owner, 2026-12-31: "fix the merges"); one lent no task does the same. Until then it went on without
+leave, which iOS may answer by ending the app. It has a thread of its own, none of Swift's workers.
 The camera on the screen when a merge ends is told, whichever camera took the shot (`PhotoSession.merged`): one opened meanwhile
 used to offer the shot for a second merge.
 A panorama is sent from its tile (`PanoramaSender.swift`); one the server has made a picture of has a mark until it is opened.
