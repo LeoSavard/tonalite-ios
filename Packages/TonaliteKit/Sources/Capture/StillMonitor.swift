@@ -42,6 +42,7 @@ public final class StillMonitor: @unchecked Sendable {
     private var size = (width: 0, height: 0)
     /// What the look has cost since it was chosen: the frames drawn with it, their time on the GPU, those let go meanwhile.
     private var spent = (frames: 0, seconds: 0.0, skipped: 0)
+    private var frames = 0
     // On the frames' queue.
     private var slot = 0
 
@@ -151,7 +152,7 @@ public final class StillMonitor: @unchecked Sendable {
         cmd.addCompletedHandler { [self] c in
             // The camera's buffer held until the frame has been read.
             _ = (pb, words)
-            lock.withLock { (spent.frames, spent.seconds) = (spent.frames + 1, spent.seconds + c.gpuEndTime - c.gpuStartTime) }
+            lock.withLock { (spent.frames, spent.seconds, frames) = (spent.frames + 1, spent.seconds + c.gpuEndTime - c.gpuStartTime, frames + 1) }
             let go = lock.withLock { () -> Bool in
                 inFlight -= 1
                 guard c.status == .completed, !ended, sized, !showing else { return false }
@@ -216,6 +217,9 @@ public final class StillMonitor: @unchecked Sendable {
         lock.withLock { ended = true }
         if !leaving { layer.removeFromSuperlayer() }
     }
+
+    /// How many frames it has drawn: it goes up while the camera gives any.
+    public var drawn: Int { lock.withLock { frames } }
 
     /// Whether its picture is on the screen.
     public var isShown: Bool { lock.withLock { uncovered && !ended } }

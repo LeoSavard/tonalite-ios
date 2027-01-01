@@ -122,6 +122,11 @@ struct CameraCover: View {
     let edit: (URL) -> Void
 
     var body: some View {
+        // In one place whichever the camera is: the phone's own test stands over both (PhoneTestView.swift).
+        ZStack { camera }.phoneTestHost("camera")
+    }
+
+    @ViewBuilder private var camera: some View {
         switch mode {
         case .video:
             #if targetEnvironment(simulator)

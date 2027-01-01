@@ -162,7 +162,9 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
     func report(secrets: [String]) throws -> URL {
         let fm = FileManager.default
         func read(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
-        var parts = [Report.Part("The diary: what the app said, the latest last", diary.text(last: 400_000))]
+        // What the person was asked to try, in their words, before all the rest (PhoneTest.swift).
+        var parts = [Report.Part("Test this phone: what was tried and answered", PhoneTest.text()),
+                     Report.Part("The diary: what the app said, the latest last", diary.text(last: 400_000))]
         for crash in Self.files(in: folder, prefix: "crash-").suffix(3).reversed() {
             parts.append(Report.Part("iOS's report, \(crash.lastPathComponent)", Report.tail(read(crash), bytes: 250_000)))
         }
@@ -191,7 +193,7 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
         try fm.createDirectory(at: Self.reports, withIntermediateDirectories: true)
         let url = Self.reports.appendingPathComponent("Tonalite-report-\(Self.stamp.string(from: Date())).txt")
         try text.write(to: url, atomically: true, encoding: .utf8)
-        Self.marks = ["SIGNAL (", "EXCEPTION ", "stopped on purpose, for the test", "did not close by itself", "—— start", "STUCK"].filter(text.contains).joined(separator: "|")
+        Self.marks = ["Test this phone: ", "The camera by itself, ", "SIGNAL (", "EXCEPTION ", "stopped on purpose, for the test", "did not close by itself", "—— start", "STUCK"].filter(text.contains).joined(separator: "|")
         Self.files(in: Self.reports, prefix: "Tonalite-report-").dropLast(3).forEach { try? fm.removeItem(at: $0) }
         diary.note("a report was made: \(url.lastPathComponent), \(text.utf8.count / 1000) kB")
         return url
@@ -238,8 +240,20 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
     }()
 }
 
-/// Settings → Report a problem: makes the report and opens the share sheet with it.
+/// Settings → Report a problem.
 struct ReportSection: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Report a problem").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
+            Text("Makes one text file of what the app did lately. You choose where it goes. No photo, video or place is in it.")
+                .font(.subheadline).foregroundStyle(Color.fg2)
+            ReportButton()
+        }
+    }
+}
+
+/// Makes the report and opens the share sheet with it: here, and at the foot of Test this phone.
+struct ReportButton: View {
     @State private var making = false
     @State private var made: URL?
     @State private var sharing = false
@@ -247,9 +261,6 @@ struct ReportSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Report a problem").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg)
-            Text("Makes one text file of what the app did lately. You choose where it goes. No photo, video or place is in it.")
-                .font(.subheadline).foregroundStyle(Color.fg2)
             Button {
                 making = true
                 problem = nil

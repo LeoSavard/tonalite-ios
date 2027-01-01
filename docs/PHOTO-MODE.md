@@ -781,7 +781,8 @@ Seventeen shots by the owner, sixteen of the main lens and one of the telephoto,
 - **The stabiliser takes away a fifth at most** of the hand's turn, where three fifths had been assumed: each frame's loss of
   detail against its own turn (correlation −0.9; none at all with the time as the start) says 0.65 to 1.1 is left, the
   middle one of six shots 0.82. The app asks iOS for no stabilising of these frames. `-photo.steady standard` (or
-  `lowLatency`, `previewOptimized`, `auto`) at launch asks for it, to be tried: a shot's notes say what was in force.
+  `lowLatency`, `previewOptimized`, `auto`) at launch asks for it, to be tried: a shot's notes say what was in force. Settings,
+  Test this phone, Steadying takes three photos each way (docs/PHONE-TEST.md).
 - **On a rest the finger was taken for a hand** (0.010 to 0.013 rad/s with it, 0.001 to 0.002 up to it).
 - **By hand 1/2 s was too long**: the main lens's picture moved 2.4 sensels in the middle frame and 3 to 7 in the worst; at
   1/4 s 1.4 and 2.5. Sixteen frames of 1/15 s at ISO 4000 beside eight of 1/2 s at ISO 400, the same view: a plain part's

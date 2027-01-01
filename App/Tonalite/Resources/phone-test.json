@@ -1,0 +1,868 @@
+{
+ "steps": [
+  {
+   "id": "lens-change",
+   "kind": "try",
+   "title": "Changing lens",
+   "since": "2026-12-31",
+   "lines": [
+    "Go through 0.5×, 1×, 4× and the front lens, a few times.",
+    "Then change Mode: Single, HDR, Burst, Low light."
+   ],
+   "asks": [
+    {
+     "id": "speed",
+     "text": "Is changing lens quick enough?",
+     "choices": [
+      "Yes",
+      "Almost",
+      "Too slow"
+     ]
+    },
+    {
+     "id": "cover",
+     "text": "Does the last picture stay until the new one shows?",
+     "choices": [
+      "Yes",
+      "It goes black",
+      "It looks odd"
+     ]
+    },
+    {
+     "id": "mode",
+     "text": "Does changing mode keep the picture going?",
+     "choices": [
+      "Yes",
+      "It stops"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "single"
+   }
+  },
+  {
+   "id": "horizon",
+   "kind": "try",
+   "title": "The virtual horizon",
+   "since": "2026-12-31",
+   "lines": [
+    "Tilt slowly from level until the phone points straight down.",
+    "Then the same, pointing straight up."
+   ],
+   "asks": [
+    {
+     "id": "angle",
+     "text": "20° from straight down: when should it turn flat?",
+     "choices": [
+      "Closer to straight down",
+      "20° is right",
+      "Sooner"
+     ]
+    },
+    {
+     "id": "plane",
+     "text": "Can you see through the blue plane well enough?",
+     "choices": [
+      "Yes",
+      "Lighter still",
+      "Too light now"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "single",
+    "horizon": true
+   }
+  },
+  {
+   "id": "low-light-hand",
+   "kind": "try",
+   "title": "Low light, by hand",
+   "since": "2026-12-30",
+   "lines": [
+    "Somewhere dim, hold still and press the shutter. Three photos.",
+    "Change to 4× and take three more.",
+    "Wait for the merges, then open one."
+   ],
+   "asks": [
+    {
+     "id": "starts",
+     "text": "Did every press take a photo?",
+     "choices": [
+      "Yes",
+      "Not the first",
+      "Not several"
+     ]
+    },
+    {
+     "id": "sharp",
+     "text": "Are they sharp?",
+     "choices": [
+      "Yes",
+      "1× only",
+      "No"
+     ]
+    },
+    {
+     "id": "grain",
+     "text": "And the grain?",
+     "choices": [
+      "Right",
+      "Too much",
+      "Too smooth"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "low-light"
+   }
+  },
+  {
+   "id": "low-light-rest",
+   "kind": "try",
+   "title": "Low light, at rest, beside a long exposure",
+   "since": "2026-12-30",
+   "lines": [
+    "Set the phone on something and wait a second. Press, at 4×.",
+    "Without moving it: Single, a shutter of 2 to 4 s, press.",
+    "Compare the two in the editor."
+   ],
+   "asks": [
+    {
+     "id": "freeze",
+     "text": "Did the camera stop at any time?",
+     "choices": [
+      "No",
+      "Yes, and came back",
+      "Yes, for good"
+     ]
+    },
+    {
+     "id": "better",
+     "text": "Which do you prefer?",
+     "choices": [
+      "Low light",
+      "The long exposure",
+      "About the same"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "telephoto",
+    "mode": "low-light"
+   }
+  },
+  {
+   "id": "low-light-dark",
+   "kind": "try",
+   "title": "Low light, in a really dark place",
+   "since": "2026-12-30",
+   "lines": [
+    "Almost no light, the phone on something.",
+    "Press, and leave it for five seconds."
+   ],
+   "asks": [
+    {
+     "id": "worked",
+     "text": "Did it take the photo?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "look",
+     "text": "How does it look?",
+     "choices": [
+      "Good",
+      "Too dark",
+      "Too noisy",
+      "Odd colours"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "low-light"
+   }
+  },
+  {
+   "id": "steadying",
+   "kind": "try",
+   "title": "Steadying, by hand",
+   "since": "2026-12-30",
+   "lines": [
+    "Hold the phone as still as you can, on something detailed.",
+    "The app takes twelve low light photos, in four ways.",
+    "They stay in the library: they are what is measured."
+   ],
+   "asks": [
+    {
+     "id": "held",
+     "text": "Did you hold it as you would for a real photo?",
+     "choices": [
+      "Yes",
+      "Not all along"
+     ]
+    }
+   ],
+   "takes": {
+    "each": 3,
+    "steady": [
+     "off",
+     "standard",
+     "lowLatency",
+     "previewOptimized"
+    ]
+   }
+  },
+  {
+   "id": "long-exposure-sideways",
+   "kind": "try",
+   "title": "A long exposure, held sideways",
+   "since": "2026-12-30",
+   "lines": [
+    "Hold the phone on its side.",
+    "Choose a shutter of 2 s or more, then press."
+   ],
+   "asks": [
+    {
+     "id": "lines",
+     "text": "Does the picture building up lie on the live one?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "result",
+     "text": "Is the photo right?",
+     "choices": [
+      "Yes",
+      "Turned",
+      "Another problem"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "single"
+   }
+  },
+  {
+   "id": "print",
+   "kind": "try",
+   "title": "A printed photo, guided",
+   "since": "2026-12-31",
+   "lines": [
+    "On Home: Merge photos, Printed photo, Take the photos.",
+    "The whole print first, then close, following the yellow dot.",
+    "Move and lean the phone: watch the dots and the blue plane."
+   ],
+   "asks": [
+    {
+     "id": "dots",
+     "text": "Do the dots stay on the print?",
+     "choices": [
+      "Yes",
+      "They lag",
+      "They jump"
+     ]
+    },
+    {
+     "id": "plane",
+     "text": "Does the plane lean as the phone does?",
+     "choices": [
+      "Yes",
+      "The wrong way",
+      "Hard to read"
+     ]
+    },
+    {
+     "id": "merge",
+     "text": "Is the merged photo good?",
+     "choices": [
+      "Yes",
+      "Glare",
+      "Seams",
+      "Not merged"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "depth",
+   "kind": "try",
+   "title": "Depth, three in a row",
+   "since": "2026-12-24",
+   "lines": [
+    "Three photos one after the other, then three at 4×.",
+    "Open one: Depth is among the tools."
+   ],
+   "asks": [
+    {
+     "id": "recovers",
+     "text": "Does the picture come back after each?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "wait",
+     "text": "Is the wait after each one fine?",
+     "choices": [
+      "Yes",
+      "Too long"
+     ]
+    },
+    {
+     "id": "map",
+     "text": "Does the depth lie on the subject?",
+     "choices": [
+      "Yes",
+      "Off its edges",
+      "No depth"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "single",
+    "depth": true
+   }
+  },
+  {
+   "id": "looks",
+   "kind": "try",
+   "title": "A preset on the camera",
+   "since": "2026-12-28",
+   "lines": [
+    "Look, beside ISO: choose a black and white preset.",
+    "Take a photo and a burst, then open both."
+   ],
+   "asks": [
+    {
+     "id": "same",
+     "text": "Do they open as the screen showed them?",
+     "choices": [
+      "Yes",
+      "A little different",
+      "No"
+     ]
+    },
+    {
+     "id": "undo",
+     "text": "Does one Undo bring the colour back?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "single"
+   }
+  },
+  {
+   "id": "heat",
+   "kind": "try",
+   "title": "Five minutes with a preset",
+   "since": "2026-12-28",
+   "lines": [
+    "Look: a preset with Clarity and Dehaze.",
+    "Leave the camera open five minutes, then take a photo."
+   ],
+   "asks": [
+    {
+     "id": "smooth",
+     "text": "Is the picture still smooth?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "warm",
+     "text": "How warm is the phone?",
+     "choices": [
+      "As usual",
+      "Warm",
+      "Hot"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "single"
+   }
+  },
+  {
+   "id": "panorama-vary",
+   "kind": "try",
+   "title": "One exposure, or one each",
+   "since": "2026-12-24",
+   "lines": [
+    "A panorama of a bright window and a dark corner: Options, Hold.",
+    "The same again with Vary.",
+    "Merge both and compare."
+   ],
+   "asks": [
+    {
+     "id": "better",
+     "text": "Which is better?",
+     "choices": [
+      "Hold",
+      "Vary",
+      "The same"
+     ]
+    },
+    {
+     "id": "points",
+     "text": "Do the points stay on the scene?",
+     "choices": [
+      "Yes",
+      "They lag after a photo",
+      "They drift"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "mode": "panorama"
+   }
+  },
+  {
+   "id": "video-front",
+   "kind": "try",
+   "title": "The front lens in video",
+   "since": "2026-12-29",
+   "lines": [
+    "Choose the front lens and tap your face.",
+    "Record two short clips: upright, then sideways. Develop both."
+   ],
+   "asks": [
+    {
+     "id": "focus",
+     "text": "Does it focus where you tap?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "clips",
+     "text": "Are both clips upright, with words the right way round?",
+     "choices": [
+      "Yes",
+      "One is not",
+      "Neither"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
+   "id": "video-turn",
+   "kind": "try",
+   "title": "Turning the phone over, in video",
+   "since": "2026-12-29",
+   "lines": [
+    "Hold it on one side, then turn it straight to the other.",
+    "With the front lens, then a back lens."
+   ],
+   "asks": [
+    {
+     "id": "upright",
+     "text": "Is the picture upright both ways?",
+     "choices": [
+      "Yes",
+      "Not the front",
+      "Not the back",
+      "Neither"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
+   "id": "video-hold",
+   "kind": "try",
+   "title": "Holding exposure and focus, in video",
+   "since": "2026-12-29",
+   "lines": [
+    "Press and hold on the picture: “AE held” shows.",
+    "Tap Lock for the focus, then put it back on Auto.",
+    "Tap Lock on something near, then tap somewhere brighter."
+   ],
+   "asks": [
+    {
+     "id": "exposure",
+     "text": "Does the exposure stay held through it all?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "focus",
+     "text": "With Lock, does only the brightness change?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
+   "id": "video-slow",
+   "kind": "try",
+   "title": "One frame a second",
+   "since": "2026-12-29",
+   "lines": [
+    "Records: 1 fps. Shutter: a fixed speed. 1×, then 4×.",
+    "Record ten seconds."
+   ],
+   "asks": [
+    {
+     "id": "settles",
+     "text": "Does the brightness settle in a second or two?",
+     "choices": [
+      "Yes",
+      "1× only",
+      "No"
+     ]
+    },
+    {
+     "id": "frames",
+     "text": "About ten frames in the clip?",
+     "choices": [
+      "Yes",
+      "More",
+      "Fewer"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
+   "id": "video-screenshots",
+   "kind": "try",
+   "title": "Screenshots of the video camera",
+   "since": "2026-12-24",
+   "lines": [
+    "Take five or six screenshots, one after the other."
+   ],
+   "asks": [
+    {
+     "id": "stays",
+     "text": "Does the camera go on each time?",
+     "choices": [
+      "Yes",
+      "It stopped",
+      "The app closed"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
+   "id": "microphone",
+   "kind": "try",
+   "title": "A microphone in the port",
+   "since": "2026-12-24",
+   "lines": [
+    "Plug the receiver in: it is under Tools, Sound.",
+    "Turn Listen on, and record thirty seconds.",
+    "Halfway, switch the transmitter off. Play the take."
+   ],
+   "asks": [
+    {
+     "id": "goes-on",
+     "text": "Does the sound go on, in time with the picture?",
+     "choices": [
+      "Yes",
+      "It stops",
+      "Out of time",
+      "No such microphone here"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
+   "id": "graded-clip",
+   "kind": "try",
+   "title": "A graded clip, played",
+   "since": "2026-12-29",
+   "lines": [
+    "Grade a clip: noise reduction on. Play ten seconds of it.",
+    "Add Clarity and Dehaze, and play it again."
+   ],
+   "asks": [
+    {
+     "id": "smooth",
+     "text": "Does it play smoothly?",
+     "choices": [
+      "Yes",
+      "Only the first",
+      "No"
+     ]
+    },
+    {
+     "id": "flicker",
+     "text": "Does the Dehaze flicker as the picture changes?",
+     "choices": [
+      "No",
+      "Yes"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "clip-tools",
+   "kind": "try",
+   "title": "Crop and masks on a clip",
+   "since": "2026-12-29",
+   "lines": [
+    "In a clip’s grade: a crop, a gradient mask, a retouched spot.",
+    "Put the clip on a timeline, move it and scale it."
+   ],
+   "asks": [
+    {
+     "id": "same",
+     "text": "Is it the same on its page and on the timeline?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "outline",
+     "text": "Does the outline fit the cropped picture?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "follow-people",
+   "kind": "try",
+   "title": "Follow the people",
+   "since": "2026-12-28",
+   "lines": [
+    "Record someone walking across, and develop the take.",
+    "On the clip’s page, turn on Follow the people."
+   ],
+   "asks": [
+    {
+     "id": "follows",
+     "text": "Does the picture follow them?",
+     "choices": [
+      "Yes",
+      "It lags",
+      "It loses them",
+      "Not offered"
+     ]
+    },
+    {
+     "id": "feel",
+     "text": "Does it move as a camera operator would?",
+     "choices": [
+      "Yes",
+      "Too quick",
+      "Too slow"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
+   "id": "film-to-photos",
+   "kind": "try",
+   "title": "A film saved to Photos",
+   "since": "2026-12-31",
+   "lines": [
+    "Open a take with a developed film, and tap Save to Photos."
+   ],
+   "asks": [
+    {
+     "id": "saved",
+     "text": "Does it say “Saved to Photos.”, and is it there?",
+     "choices": [
+      "Yes",
+      "An error",
+      "The app closed"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "merge-away",
+   "kind": "try",
+   "title": "Leaving the app while it merges",
+   "since": "2026-12-31",
+   "lines": [
+    "Take a low light photo, and leave the app at once.",
+    "Use another app for a minute, then come back."
+   ],
+   "asks": [
+    {
+     "id": "finishes",
+     "text": "Does the merge finish?",
+     "choices": [
+      "Yes, it was done",
+      "Yes, once back",
+      "No"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "low-light"
+   }
+  },
+  {
+   "id": "send-card",
+   "kind": "try",
+   "title": "A card sent to your server",
+   "since": "2026-12-30",
+   "lines": [
+    "Plug in a card. On Home: Send to server, choose the card.",
+    "Send a small folder, and leave the app meanwhile."
+   ],
+   "asks": [
+    {
+     "id": "arrives",
+     "text": "Did it all arrive, in the right folders?",
+     "choices": [
+      "Yes",
+      "Some of it",
+      "No"
+     ]
+    },
+    {
+     "id": "away",
+     "text": "Did it go on while you were away?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "grade-both-ways",
+   "kind": "try",
+   "title": "A grade, on the phone and on the web",
+   "since": "2026-12-27",
+   "lines": [
+    "Grade a clip that is on both, and open it on the web.",
+    "Change it there, then open it on the phone.",
+    "With a timeline open on both, trim a clip on the web."
+   ],
+   "asks": [
+    {
+     "id": "grade",
+     "text": "Does the grade go both ways?",
+     "choices": [
+      "Yes",
+      "Phone to web only",
+      "Web to phone only",
+      "No"
+     ]
+    },
+    {
+     "id": "live",
+     "text": "Does the trim show on the phone within seconds?",
+     "choices": [
+      "Yes",
+      "After a while",
+      "No"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "drive",
+   "kind": "try",
+   "title": "The drive, unplugged",
+   "since": "2026-12-28",
+   "lines": [
+    "Settings, Library: the drive’s name and the room left.",
+    "Unplug it, look again, and open the library."
+   ],
+   "asks": [
+    {
+     "id": "says",
+     "text": "Does the app say what is true each time?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "white-point",
+   "kind": "try",
+   "title": "A white point on a dark photo",
+   "since": "2026-12-26",
+   "lines": [
+    "In a dark RAW: Colour, White balance, then the eyedropper.",
+    "Tap something white."
+   ],
+   "asks": [
+    {
+     "id": "right",
+     "text": "Is the colour right?",
+     "choices": [
+      "Yes",
+      "Not quite",
+      "No"
+     ]
+    },
+    {
+     "id": "heavy",
+     "text": "With many adjustments, does the editor keep up?",
+     "choices": [
+      "Yes",
+      "It drags"
+     ]
+    }
+   ]
+  }
+ ]
+}

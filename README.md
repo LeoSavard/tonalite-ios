@@ -20,6 +20,7 @@ they show up in Apple's Photos app and can be reverted at any time.
 | `App/` | The iPhone app (`Tonalite.xcodeproj`): SwiftUI screens and wiring only. Its files are picked up from `App/Tonalite/` automatically. |
 | `docs/CI.md` | Where tests run, and the signed evidence from Mac-only tests. |
 | `docs/DESIGN.md` | Architecture and the decisions behind it. |
+| `docs/PHONE-TEST.md` | The tests done on the phone itself: the camera by the app, and by whoever holds it. |
 
 Run the engine's tests: `dev/test` (through Xcode on a Mac, `swift test` on Linux).
 

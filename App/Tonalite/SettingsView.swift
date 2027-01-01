@@ -59,6 +59,12 @@ struct SettingsView: View {
                 LibrarySection()
                 YourServerSection()
                 UsageSection()
+                section("Test this phone") {
+                    Text("The camera tries itself, then you say what you see. Answers go in the report.")
+                    NavigationLink { PhoneTestView() } label: { Text("Test this phone").padding(.horizontal, 12) }
+                        .controlButton()
+                        .identified("settings.test")
+                }
                 ReportSection()
                 #if DEBUG
                 // Debug builds alone: docs/SHADER-COMPARISON.md step 3, the generated develop against the hand-written one.

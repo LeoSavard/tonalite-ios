@@ -163,6 +163,9 @@ public final class ScreenDriver: NSObject {
 public final class CameraModel: ObservableObject {
     public enum State: Equatable { case starting, standby, recording, busy, failed(String) }
 
+    /// The camera last opened on a screen, while it is there, for the app's own test of it (docs/PHONE-TEST.md). On the main thread.
+    nonisolated(unsafe) public private(set) static weak var onScreen: CameraModel?
+
     @Published public var state = State.starting
     @Published public var status = Recorder.Status()
     @Published public var bias: Float = 0
@@ -238,6 +241,7 @@ public final class CameraModel: ObservableObject {
 
     public func start(lab: CameraHost, settings: RecordSettings) {
         guard record == nil, !closing else { return }
+        Self.onScreen = self
         #if targetEnvironment(simulator)
         // No microphone is read there: a level that stands still, so that the meter has its place on the screen.
         levels = [(-24, -11), (-27, -13)]

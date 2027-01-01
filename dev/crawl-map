@@ -102,6 +102,7 @@ App/Tonalite/ImportedFootage.swift ServerVideosCrawl WhereFilesGoCrawl
 App/Tonalite/WhereFilesGoView.swift WhereFilesGoCrawl ServerPanoramasCrawl
 
 App/Tonalite/Diagnostics.swift ReportCrawl
+App/Tonalite/PhoneTest*.swift PhoneTestCrawl
 App/Tonalite/Pulse.swift ReportCrawl
 App/Tonalite/UsageLog.swift UsageCrawl
 App/Tonalite/CreditsView.swift CreditsCrawl
@@ -133,6 +134,7 @@ Packages/TonaliteKit/Sources/Server/* @server TimelineSyncCrawl
 Packages/TonaliteKit/Sources/Cut/* @timeline
 Packages/TonaliteKit/Sources/Export/* OnThePhoto TimelineCrawl GradeCrawl
 Packages/TonaliteKit/Sources/Video/* CameraCrawl VideoLibraryCrawl
+Packages/TonaliteKit/Sources/Library/PhoneTest.swift PhoneTestCrawl
 Packages/TonaliteKit/Sources/Library/* ReportCrawl VideoLibraryCrawl
 Packages/TonaliteKit/Sources/History/* LookToolsCrawl GradeCrawl
 Packages/TonaliteKit/Sources/Match/* ServerPhotoCrawl
@@ -167,6 +169,7 @@ Packages/TonaliteKit/Sources/Decode/* OnThePhoto RawDecodeCrawl
 ~135 LibraryCrawl
 ~131 VideoLibraryCrawl
 ~140 ReportCrawl
+~140 PhoneTestCrawl
 ~127 CameraCrawl
 ~115 LevelCrawl
 ~109 LookCrawl

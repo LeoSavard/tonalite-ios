@@ -34,6 +34,8 @@ struct TonaliteApp: App {
     init() {
         // First: the diary, and what writes into it if the app stops (Diagnostics.swift).
         Diagnostics.shared.begin()
+        // The camera's choices, where the app was stopped in its own test of it (PhoneTestRun.swift); before what follows.
+        PhoneTestRun.putBack()
         // The camera opens on a photo, not on the panorama it was left in, after the app starts again (the owner,
         // 2026-12-24). Turned on, Panorama stays on until then.
         UserDefaults.standard.removeObject(forKey: PanoramaOptions.onKey)

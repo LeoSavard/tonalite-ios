@@ -435,6 +435,7 @@ struct PrintCameraView: View {
             Text(model.count >= 2 ? "Kept, they wait in the library on the Photos page." : "One close-up is not enough to merge.")
         }
         .fullScreenCover(isPresented: Binding(get: { model.stage == .merging }, set: { _ in })) { merging }
+        .phoneTestHost("print")
     }
 
     /// The merge under way, then what it made: left at any time, it goes on in the library.

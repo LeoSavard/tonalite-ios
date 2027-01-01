@@ -52,6 +52,18 @@ final class PhotoSession {
     @ObservationIgnored fileprivate var thumbnail: UIImage?
     /// The camera on the screen.
     @ObservationIgnored fileprivate weak var model: PhotoModel?
+    /// The camera last on the screen, for the app's own test of it (PhoneTestRun.swift).
+    var onScreen: PhotoModel? { model }
+
+    /// All of it as it is now, put back by what is returned: the app's own test sets the camera as it needs it, and takes shots
+    /// that are deleted.
+    func setAside() -> @MainActor () -> Void {
+        let (seconds, iso, scope, bias, last, thumbnail) = (seconds, iso, scope, bias, last, thumbnail)
+        return { [self] in
+            (self.seconds, self.iso, self.scope, self.bias) = (seconds, iso, scope, bias)
+            (self.last, self.thumbnail) = (last, thumbnail)
+        }
+    }
 
     /// A shot's merge is written: the last shot opens it, in the camera on the screen now, which may not be the one that took
     /// it. One camera's shot was offered to the next as not merged, and merged twice (2026-12-30).
@@ -235,6 +247,26 @@ final class PhotoModel {
     }
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotationWatch: NSKeyValueObservation?
+    /// For the app's own test (PhoneTestRun.swift): how many times a camera was opened, how many times a new one's picture was seen
+    /// and when that was last (`CACurrentMediaTime`), and the lens that is open.
+    @ObservationIgnored private(set) var openings = 0
+    @ObservationIgnored private(set) var pictures = 0
+    @ObservationIgnored private(set) var pictureAt = 0.0
+    @ObservationIgnored private(set) var openLens = CaptureCamera.main
+    /// The frames drawn so far, going up while the picture moves; nil where none are drawn in colour (the simulator).
+    var framesDrawn: Int? {
+        #if targetEnvironment(simulator)
+        nil
+        #else
+        monitor?.drawn
+        #endif
+    }
+
+    private func seen() {
+        pictures += 1
+        pictureAt = CACurrentMediaTime()
+    }
+
     /// Opened for a panorama, whose camera is no other mode's.
     @ObservationIgnored private var forPanorama = false
 
@@ -276,6 +308,8 @@ final class PhotoModel {
     func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Bool = false, panoramaLens: CaptureCamera? = nil) {
         state = .starting
         forPanorama = panoramaLens != nil
+        openings += 1
+        openLens = panoramaLens ?? lens
         notes = []
         lost = nil
         lockTask?.cancel()
@@ -289,6 +323,7 @@ final class PhotoModel {
                 + (lens == .main ? "" : ", the \(lens.label) lens")
         }
         state = .ready
+        seen()
         #else
         // Not a closure made here: it would be the main actor's, and the camera calls it from its own queue.
         let options = panoramaLens.map { StillCamera.Options(threeCameras: false, depth: false, lens: $0) }
@@ -365,6 +400,7 @@ final class PhotoModel {
                 // 44 to 49 of the frames drawn in two seconds shown.
                 guard UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour") else {
                     before = nil
+                    seen()
                     return
                 }
                 let over = StillMonitor.makeLayer()
@@ -379,6 +415,7 @@ final class PhotoModel {
                     Self.draw(cam, on: m, stillScope)
                 } else if camera === cam {
                     before = nil
+                    seen()
                 }
             } catch {
                 // Why, in the log: what iOS refuses means nothing to a person holding a camera.
@@ -448,7 +485,11 @@ final class PhotoModel {
     /// The colour picture is on the screen: the last camera's is done with (made here for the reason `say` is).
     nonisolated private static func shownHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable () -> Void {
         { [weak model, weak cam] in
-            Task { @MainActor in if let model, let cam, model.camera === cam { model.before = nil } }
+            Task { @MainActor in
+                guard let model, let cam, model.camera === cam else { return }
+                model.before = nil
+                model.seen()
+            }
         }
     }
 

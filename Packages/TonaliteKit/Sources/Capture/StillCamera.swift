@@ -671,15 +671,16 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 
     /// The stabilising a series' frames are asked with, for a trial: `-photo.steady standard` (or `lowLatency`,
-    /// `previewOptimized`, `auto`) given as the app is launched; else none, the frames as the sensor reads them. Whether iOS
+    /// `previewOptimized`, `auto`) given as the app is launched, or set by the app's own test before the camera opens
+    /// (docs/PHONE-TEST.md); else none, the frames as the sensor reads them. Whether iOS
     /// then steadies the lens or cuts and bends the frames themselves is what the trial is to show: a low light shot's notes
     /// say which was in force, and its motion file with its frames how much of the hand's turn was left.
-    static let steadying: (name: String, mode: AVCaptureVideoStabilizationMode)? = {
+    static var steadying: (name: String, mode: AVCaptureVideoStabilizationMode)? {
         let modes: [(String, AVCaptureVideoStabilizationMode)] = [("standard", .standard), ("lowLatency", .lowLatency),
                                                                   ("previewOptimized", .previewOptimized), ("auto", .auto)]
         guard let asked = UserDefaults.standard.string(forKey: "photo.steady") else { return nil }
         return modes.first { $0.0 == asked }.map { (name: $0.0, mode: $0.1) }
-    }()
+    }
 
     private func steadyNote() -> [String] {
         guard let asked = Self.steadying else { return [] }

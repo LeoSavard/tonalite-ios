@@ -107,6 +107,8 @@ struct ContentView: View {
                 if phase == .inactive { model.keepThumbnail() }
             }
         }
+        // The step of the phone's own test under way, over every page (PhoneTestView.swift).
+        .phoneTestHost("app")
         // Every touch, seen and let through: fine mode ends when the person moves on (Touches.swift).
         .background(TouchWatcher())
         .preferredColorScheme(.dark)
