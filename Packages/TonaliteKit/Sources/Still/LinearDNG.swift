@@ -10,7 +10,9 @@
 // after it; the directories first, then the preview, then the tiles as each band of 256 rows is complete; the tile
 // tables filled in at the end. A merge that leaves part of its picture unseen says where the picture is whole
 // (DNG 1.4's DefaultUserCrop: the crop an editor starts with, which a person can undo), known only once the last
-// row is drawn and so filled in at the end too. Plain Swift, tested on Linux.
+// row is drawn and so filled in at the end too. It is written under a name of its own and has the picture's once it is whole: a
+// merge stopped halfway, the app closed or the drive pulled out, left half a picture that the library took for the merge (found on
+// 2027-01-02). Plain Swift, tested on Linux.
 
 import Foundation
 
@@ -19,6 +21,9 @@ public final class LinearDNGWriter {
     public let height: Int
     private let handle: FileHandle
     private let url: URL
+    /// Where it is written until it is whole.
+    private let part: URL
+    private var finished = false
     private var rowsWritten = 0
     private let previewStep: Int
     private let previewWidth: Int
@@ -65,6 +70,7 @@ public final class LinearDNGWriter {
         }
         let depth = depth.flatMap { DepthDNG($0) }
         (self.width, self.height, self.url) = (width, height, url)
+        part = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".part")
         previewStep = max(1, Int((Double(max(width, height)) / Double(previewEdge)).rounded(.up)))
         previewWidth = max(1, width / previewStep)
         previewHeight = max(1, height / previewStep)
@@ -149,8 +155,8 @@ public final class LinearDNGWriter {
         // The tiles after the preview, or after the depth map that follows it.
         at = depth.map { strips[2] + $0.samples.count } ?? previewStart + preview.count
         at += at % 2
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        handle = try FileHandle(forWritingTo: url)
+        FileManager.default.createFile(atPath: part.path, contents: nil)
+        handle = try FileHandle(forWritingTo: part)
         var start = head
         start.count = at                           // the preview's place, written at the end
         if let depth { start.replaceSubrange(strips[2]..<(strips[2] + depth.samples.count), with: depth.samples) }
@@ -259,6 +265,15 @@ public final class LinearDNGWriter {
             try handle.write(contentsOf: le([UInt32(c.y0), h, UInt32(c.x0), w, UInt32(c.y1), h, UInt32(c.x1), w]))
         }
         try handle.close()
+        // In one step, over what was there.
+        guard rename(part.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        finished = true
+    }
+
+    deinit {
+        guard !finished else { return }
+        try? handle.close()
+        try? FileManager.default.removeItem(at: part)
     }
 }
 
@@ -373,7 +388,7 @@ extension LinearDNGWriter {
     /// A pixel of a linear DNG this writer made, read back (1.0 its white, before BaselineExposure): for tests and
     /// checks, not for decoding a whole picture.
     public static func pixel(_ url: URL, x: Int, y: Int) throws -> [Float] {
-        let r = try TIFF.Reader(Data(contentsOf: url, options: .alwaysMapped))
+        let r = try TIFF.Reader(FileBytes.of(url))
         let ifd0 = try r.directory(r.first)
         let w = Int(r.numbers(ifd0[256]).first ?? 0), edge = Int(r.numbers(ifd0[322]).first ?? 0)
         let offsets = r.numbers(ifd0[324]).map(Int.init), counts = r.numbers(ifd0[325]).map(Int.init)
@@ -392,7 +407,7 @@ extension MosaicDNG {
     /// A mosaic DNG as Still writes it, read back: IFD0's colour tags and orientation, the first SubIFD's mosaic. The
     /// depth, if any, is left.
     public static func read(_ url: URL) throws -> MosaicDNG {
-        let r = try TIFF.Reader(Data(contentsOf: url, options: .alwaysMapped))
+        let r = try TIFF.Reader(FileBytes.of(url))
         let ifd0 = try r.directory(r.first)
         guard let sub = r.numbers(ifd0[330]).first else { throw Failure.shape("no SubIFD: not one of Still's DNGs") }
         let m = try r.directory(Int(sub))

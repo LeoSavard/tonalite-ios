@@ -13,11 +13,13 @@ struct PhoneTestView: View {
     @State private var test = PhoneTest.shared
     @State private var run = PhoneTestRun.shared
     @State private var long = false
+    @State private var plugged = Storage.shared.driveFolder != nil
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 camera
+                drive
                 if !test.tries.isEmpty { list("To try", "Each says what to do, then asks what you saw.", test.tries) }
                 if !test.questions.isEmpty { list("Questions", "Nothing to try: only your answer.", test.questions) }
                 if !test.unread.isEmpty { Text("Could not be read: \(test.unread.joined(separator: ", "))").font(.caption).foregroundStyle(Color.warning) }
@@ -47,7 +49,31 @@ struct PhoneTestView: View {
             WideButton("Start", systemImage: "play.fill") { run.begin(rounds: long ? 24 : 2) }
                 .disabled(run.active || test.step != nil)
                 .identified("test.start")
-            if let last = test.said.runs.last, !run.active { RunSummary(run: last) }
+            if let last = test.said.runs.last(where: { $0.subject == nil }), !run.active { RunSummary(run: last) }
+        }
+    }
+
+    /// The external drive, which only a hand can pull out (PhoneTestDrive.swift).
+    private var drive: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading("The drive, with you")
+            let there = plugged
+            Text(there ? "You pull it out and back in, three times. Your photos stay untouched."
+                 : "Choose a folder on a drive in Settings, Library, and plug it in.").font(.subheadline).foregroundStyle(Color.fg2)
+                .fixedSize(horizontal: false, vertical: true)
+            WideButton("Start", systemImage: "play.fill") { run.beginDrive() }
+                .disabled(run.active || test.step != nil || !there || MergeQueue.shared.isBusy)
+                .identified("test.drive.start")
+            if there, MergeQueue.shared.isBusy { Text("Photos are being merged: once they are.").font(.footnote).foregroundStyle(Color.fg2) }
+            if let last = test.said.runs.last(where: { $0.subject == "drive" }), !run.active { RunSummary(run: last) }
+        }
+        // Plugged in, or out, while the page is open.
+        .task {
+            while !Task.isCancelled {
+                if !run.active { _ = await Storage.shared.changed() }
+                plugged = Storage.shared.driveFolder != nil
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
     }
 
@@ -88,7 +114,7 @@ struct PhoneTestView: View {
     }
 }
 
-/// How the camera's own run went: a line for each kind of thing, its times, and what went wrong.
+/// How a run of the app's own went: a line for each kind of thing, its times, and what went wrong.
 private struct RunSummary: View {
     let run: PhoneTestAnswers.Run
 
@@ -96,7 +122,7 @@ private struct RunSummary: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(run.at.formatted(date: .abbreviated, time: .shortened) + " · " + (run.ended ?? "the app stopped in “\(run.doing ?? "it")”"))
                 .font(.footnote).foregroundStyle(run.ended == "done" ? Color.fg2 : Color.warning)
-                .identified("test.ended")
+                .identified(run.subject == "drive" ? "test.drive.ended" : "test.ended")
             ForEach(run.summary, id: \.name) { s in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -287,9 +313,12 @@ private struct PhoneTestHost: ViewModifier {
             Color.black.opacity(0.01).contentShape(Rectangle()).onTapGesture {}.ignoresSafeArea().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Testing the camera").font(.subheadline.weight(.medium))
+                    Text(run.ofTheDrive ? "Testing the drive" : "Testing the camera").font(.subheadline.weight(.medium))
                     Spacer()
                     Text("\(run.done) of \(run.of)").monospacedDigit().foregroundStyle(Color.fg2)
+                }
+                if let prompt = run.prompt {
+                    Text(prompt).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true).identified("test.prompt")
                 }
                 Text(run.doing).foregroundStyle(Color.fg2).lineLimit(1).identified("test.doing")
                 ProgressView(value: Double(run.done), total: Double(max(run.of, 1))).tint(Color.fg)

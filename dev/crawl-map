@@ -31,7 +31,8 @@ App/Tonalite/MergeTool.swift HomeToolsCrawl
 App/Tonalite/SendPage.swift HomeToolsCrawl
 App/Tonalite/FolderSender.swift HomeToolsCrawl
 App/Tonalite/ProjectionMenu.swift LibraryCrawl
-App/Tonalite/ShotLibrary.swift LibraryCrawl ServerPanoramasCrawl
+App/Tonalite/ShotLibrary*.swift LibraryCrawl ServerPanoramasCrawl
+App/Tonalite/MergingScreen.swift LibraryCrawl
 App/Tonalite/ShotPreviews.swift LibraryCrawl
 App/Tonalite/PanoramaSender.swift ServerPanoramasCrawl
 App/Tonalite/ServerPanoramas.swift ServerPanoramasCrawl
@@ -135,6 +136,7 @@ Packages/TonaliteKit/Sources/Cut/* @timeline
 Packages/TonaliteKit/Sources/Export/* OnThePhoto TimelineCrawl GradeCrawl
 Packages/TonaliteKit/Sources/Video/* CameraCrawl VideoLibraryCrawl
 Packages/TonaliteKit/Sources/Library/PhoneTest.swift PhoneTestCrawl
+Packages/TonaliteKit/Sources/Library/ShotIndex.swift LibraryCrawl
 Packages/TonaliteKit/Sources/Library/* ReportCrawl VideoLibraryCrawl
 Packages/TonaliteKit/Sources/History/* LookToolsCrawl GradeCrawl
 Packages/TonaliteKit/Sources/Match/* ServerPhotoCrawl
@@ -166,10 +168,10 @@ Packages/TonaliteKit/Sources/Decode/* OnThePhoto RawDecodeCrawl
 ~170 GradeCrawl
 ~144 SeriesCrawl
 ~137 LookToolsCrawl
-~135 LibraryCrawl
+~260 LibraryCrawl
 ~131 VideoLibraryCrawl
 ~140 ReportCrawl
-~140 PhoneTestCrawl
+~200 PhoneTestCrawl
 ~127 CameraCrawl
 ~115 LevelCrawl
 ~109 LookCrawl

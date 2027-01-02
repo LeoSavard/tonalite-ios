@@ -88,6 +88,10 @@ final class MergeQueue {
     private(set) var failures: [String: String] = [:]
     /// How many since the queue was last empty, and how many of them are done.
     private(set) var total = 0
+    /// Since when, and how many of them failed; and how the last run ended, for the dark screen (MergingScreen.swift).
+    private(set) var began = Date()
+    private(set) var failed = 0
+    private(set) var lastRun: (merged: Int, failed: Int)?
     private(set) var finished = 0
     /// Nothing is begun, and what was begun stands still: a camera is open, and merges are to wait for it to be left.
     private(set) var holds = false
@@ -100,6 +104,8 @@ final class MergeQueue {
         if holds { return "Waiting for the camera to be closed" }
         return "\(min(finished + 1, max(total, 1))) of \(max(total, 1)) · " + (merge?.step ?? "Merging")
     }
+    /// Something is being merged, not only waiting for the camera.
+    var isBusy: Bool { !holds && (current != nil || !waiting.isEmpty) }
     /// The folders it has in hand or waits with.
     var paths: Set<String> { Set((waiting + [current].compactMap { $0 }).map(\.folder.standardizedFileURL.path)) }
 
@@ -116,6 +122,7 @@ final class MergeQueue {
         guard kind != .single, !has(folder) else { return }
         failures[folder.lastPathComponent] = nil
         waiting.append(Item(folder: folder, kind: kind, projection: projection, again: again, watched: watched, done: done))
+        if total == 0 { (began, failed, lastRun) = (Date(), 0, nil) }
         total += 1
         settle()
     }
@@ -131,6 +138,7 @@ final class MergeQueue {
         guard !waiting.isEmpty else {
             // All done: the system has its task back.
             leave.end(well: true)
+            if finished > 0 { lastRun = (finished - failed, failed) }
             (total, finished) = (0, 0)
             return
         }
@@ -143,6 +151,7 @@ final class MergeQueue {
             self?.end()
         } failed: { [weak self] why in
             self?.failures[item.id] = why
+            self?.failed += 1
             self?.end()
         }
     }
@@ -229,15 +238,28 @@ final class MergeQueue {
         self.task = task
         let leave = leave
         task.expirationHandler = { leave.withdrawn() }
-        task.progress.totalUnitCount = 1000
+        task.progress.totalUnitCount = 10_000
         Takes.shared.say("merge: the system's task has begun")
-        tell()
+        // A step of a merge may take a minute, and iOS ends first the tasks that seem to stand still: on the owner's phone it took back four
+        // of four, 1 to 38 s after the app was left (2027-01-02).
+        Task { [weak self] in
+            while let self, self.task === task, self.leave.lent {
+                tell()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
+    /// The share last reached, and when.
+    @ObservationIgnored private var reached = (share: 0.0, at: Date())
 
     /// How far it is, on the system's own view of it.
     private func tell() {
         guard let task, leave.lent else { return }
-        task.progress.completedUnitCount = Int64(progress * 1000)
+        if progress != reached.share { reached = (progress, Date()) }
+        // Within a step, by the time it has taken: half of what is left of this merge at most.
+        let left = Double(min(finished + 1, max(total, 1))) / Double(max(total, 1)) - progress
+        let shown = progress + max(0, left) / 2 * (1 - exp(-Date().timeIntervalSince(reached.at) / 40))
+        task.progress.completedUnitCount = max(task.progress.completedUnitCount, Int64(shown * 10_000))
         task.updateTitle(total == 1 ? "Merging a photo" : "Merging \(total) photos", subtitle: standing ?? "")
     }
 

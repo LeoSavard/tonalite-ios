@@ -132,6 +132,7 @@ struct ContentView: View {
                 }
             }
             .background(Color.ground.ignoresSafeArea())
+            .onChange(of: model.phase == .empty) { _, home in ShotPreviews.Maker.shared.editing = !home }
             // The tool last chosen in each group, which the strip opens it on (the web's 5980102).
             .onChange(of: tool) { _, t in t.group.lastTool = t }
             // A film's frame opened on a tool a film has not: on the first of its group.

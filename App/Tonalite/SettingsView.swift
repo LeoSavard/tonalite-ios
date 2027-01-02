@@ -6,6 +6,7 @@
 
 import Export
 import UniformTypeIdentifiers
+import Library
 import SwiftUI
 
 struct SettingsView: View {
@@ -255,6 +256,9 @@ struct LibrarySection: View {
     private func move() {
         moving = 0
         Task {
+            // Each photo's picture is kept here first, to be shown without the drive (ShotPreviews.swift).
+            await ShotLibrary.shared.refresh()
+            await ShotPreviews.makeLarge(of: ShotLibrary.shared.items.filter { $0.standing == .phone }.map(\.picture))
             let result = await Storage.shared.moveToDrive(busy: MergeQueue.shared.paths.union(Takes.developing)) { bytes in Task { @MainActor in moving = bytes } }
             moving = nil
             problem = result.problem

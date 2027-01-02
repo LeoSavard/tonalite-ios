@@ -104,8 +104,10 @@ public struct PhoneTestAnswers: Codable, Equatable, Sendable {
         }
     }
 
-    /// The camera tried by the app itself.
+    /// The camera, or the drive, tried by the app itself.
     public struct Run: Codable, Equatable, Sendable {
+        /// `drive`; nil, the camera.
+        public var subject: String?
         public var at: Date
         public var build: String
         public var checks: [Check] = []
@@ -116,7 +118,7 @@ public struct PhoneTestAnswers: Codable, Equatable, Sendable {
         /// The names of the shots it took, until they are deleted.
         public var shots: [String] = []
 
-        public init(at: Date, build: String) { (self.at, self.build) = (at, build) }
+        public init(at: Date, build: String, subject: String? = nil) { (self.at, self.build, self.subject) = (at, build, subject) }
 
         /// The checks of one kind, as one: how many passed, their times, what went wrong.
         public var summary: [Summary] {
@@ -209,7 +211,7 @@ public struct PhoneTestAnswers: Codable, Equatable, Sendable {
         let day = ISO8601DateFormatter()
         var out = ""
         for run in runs {
-            out += "The camera by itself, \(day.string(from: run.at)), \(run.build): "
+            out += (run.subject == "drive" ? "The drive" : "The camera by itself") + ", \(day.string(from: run.at)), \(run.build): "
                 + (run.ended ?? "never ended: the app stopped" + (run.doing.map { " in \"\($0)\"" } ?? "")) + "\n"
             for s in run.summary {
                 out += "  \(s.passed == s.of ? "ok  " : "FAIL") \(s.name): \(s.passed) of \(s.of)" + ((s.times ?? s.found).map { ", " + $0 } ?? "") + "\n"

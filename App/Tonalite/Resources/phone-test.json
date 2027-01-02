@@ -938,6 +938,40 @@
    ]
   },
   {
+   "id": "drive-recording",
+   "kind": "try",
+   "title": "The drive pulled out of a take",
+   "since": "2027-01-02",
+   "lines": [
+    "With the drive chosen, record a short take to it.",
+    "While it records, pull the drive out. Then plug it back in."
+   ],
+   "asks": [
+    {
+     "id": "said",
+     "text": "Did the camera say the drive was gone?",
+     "choices": [
+      "Yes, at once",
+      "Yes, late",
+      "No",
+      "It crashed"
+     ]
+    },
+    {
+     "id": "kept",
+     "text": "What is left of the take?",
+     "choices": [
+      "All until then",
+      "A part",
+      "Nothing"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
    "id": "white-point",
    "kind": "try",
    "title": "A white point on a dark photo",

@@ -29,17 +29,20 @@ final class PhoneTestRun {
     private(set) var of = 0
     /// What went wrong so far.
     private(set) var wrong = 0
-    private var stopping: String?
-    @ObservationIgnored private var run = PhoneTestAnswers.Run(at: .now, build: "")
+    /// The drive is tried, not the camera (PhoneTestDrive.swift); and what the person is to do with it now.
+    private(set) var ofTheDrive = false
+    var prompt: String?
+    private(set) var stopping: String?
+    @ObservationIgnored var run = PhoneTestAnswers.Run(at: .now, build: "")
 
     /// One thing tried: its time, if it is timed, and what it found; or it throws what went wrong.
-    private struct Job {
+    struct Job {
         let name: String
         let what: String
         let body: @MainActor () async throws -> (seconds: Double?, said: String)
     }
 
-    private struct Wrong: LocalizedError {
+    struct Wrong: LocalizedError {
         let why: String
         init(_ why: String) { self.why = why }
         var errorDescription: String? { why }
@@ -68,20 +71,30 @@ final class PhoneTestRun {
     /// `rounds`: how many times the lenses, the modes and the two cameras are gone through.
     func begin(rounds: Int) {
         guard !active else { return }
-        (active, stopping, doing, done, wrong) = (true, nil, "Getting ready", 0, 0)
-        run = .init(at: Date(), build: SettingsView.build)
         Self.setAside()
+        begin(nil, said: "the camera by itself begins, \(rounds) round(s)") { [self] in
+            await close()
+            try? await Task.sleep(for: .seconds(1))
+            return jobs(rounds: rounds) + [merges, memory(from: Telemetry.footprint())]
+        } after: { [self] in
+            await close()
+            Self.putBack()
+        }
+    }
+
+    /// Tries `jobs` one after another, writing each down before it. `after`: to leave everything as it was.
+    func begin(_ subject: String?, said: String, jobs: @escaping @MainActor () async -> [Job], after: @escaping @MainActor () async -> Void) {
+        (active, stopping, doing, done, of, wrong, prompt, ofTheDrive) = (true, nil, "Getting ready", 0, 0, 0, nil, subject == "drive")
+        run = .init(at: Date(), build: SettingsView.build, subject: subject)
+        let what = subject == "drive" ? "the drive" : "the camera by itself"
         let watch = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { PhoneTestRun.shared.stop("the app was left") }
         }
         let new = run
         PhoneTest.shared.keep { $0.began(new) }
-        Diagnostics.note("test: the camera by itself begins, \(rounds) round(s); \(Diagnostics.state)")
+        Diagnostics.note("test: \(said); \(Diagnostics.state)")
         Task {
-            await close()
-            try? await Task.sleep(for: .seconds(1))
-            let before = Telemetry.footprint()
-            let jobs = self.jobs(rounds: rounds) + [merges, memory(from: before)]
+            let jobs = await jobs()
             of = jobs.count
             for job in jobs {
                 if let why = stopping ?? Self.tooMuch {
@@ -103,19 +116,18 @@ final class PhoneTestRun {
                 Diagnostics.note("test: \(job.name), \(job.what): " + (check.passed ? "ok" : "FAILED") + (check.seconds.map { String(format: ", %.3f s", $0) } ?? "")
                                  + (check.said.isEmpty ? "" : ": " + check.said))
             }
-            doing = "Tidying up"
-            await close()
+            (doing, prompt) = ("Tidying up", nil)
+            await after()
             NotificationCenter.default.removeObserver(watch)
-            Self.putBack()
             (run.ended, run.doing) = (run.ended ?? stopping ?? "done", nil)
             write()
-            Diagnostics.note("test: the camera by itself ended: \(run.ended ?? ""); \(run.checks.count) tried, \(wrong) wrong; \(Diagnostics.state)")
+            Diagnostics.note("test: \(what) ended: \(run.ended ?? ""); \(run.checks.count) tried, \(wrong) wrong; \(Diagnostics.state)")
             active = false
             cleanUp()
         }
     }
 
-    private func write() {
+    func write() {
         let run = run
         PhoneTest.shared.keep { said in if said.runs.isEmpty { said.runs = [run] } else { said.runs[said.runs.count - 1] = run } }
     }
@@ -200,8 +212,32 @@ final class PhoneTestRun {
                 return (try await change(to: lens), MergeQueue.shared.current == nil ? "no merge was under way" : "")
             }
         }
+        add("The print’s camera", "the whole, then one close-up") { [self] in (try await print(), "") }
         if !short { add("Low light", "4×") { [self] in try await ready(lens: .telephoto, mode: Shot.Series.lowLight.rawValue); return (try await shoot(.lowLight), "") } }
         return all
+    }
+
+    /// The camera for a printed photo (PrintCamera.swift), without its screen: opened, its two kinds of photo taken with what follows the
+    /// print at work on every frame, and left, which deletes them. The seconds until it is open.
+    private func print() async throws -> Double {
+        await close()
+        let m = PrintCameraModel(), began = CACurrentMediaTime()
+        m.open()
+        defer { m.close() }
+        func ready(_ seconds: Double, _ otherwise: String, _ ok: @MainActor () -> Bool) async throws {
+            try await until(seconds, otherwise) { ok() || m.stage == .failed || m.problem != nil }
+            if let why = m.problem { throw Wrong(why) }
+        }
+        try await ready(10, "the camera did not open") { m.stage == .whole }
+        let took = CACurrentMediaTime() - began
+        for close in 0...1 {
+            try? await Task.sleep(for: .seconds(1.5))
+            m.take()
+            if let name = m.folder?.lastPathComponent, !run.shots.contains(name) { run.shots.append(name) }
+            try await ready(30, "the photo did not end in 30 seconds") { !m.taking && m.stage == .closeUps && m.count == close }
+        }
+        try? await Task.sleep(for: .seconds(1.5))
+        return took
     }
 
     private static func name(_ s: Shot.Series) -> String {
@@ -245,7 +281,7 @@ final class PhoneTestRun {
     }
 
     /// Waits until `ok`, looking a hundred times a second; after `seconds`, or where the camera says it failed, it throws.
-    private func until(_ seconds: Double, _ otherwise: String, each pause: Duration = .milliseconds(10), _ ok: @MainActor () -> Bool) async throws {
+    func until(_ seconds: Double, _ otherwise: String, each pause: Duration = .milliseconds(10), _ ok: @MainActor () -> Bool) async throws {
         let end = CACurrentMediaTime() + seconds
         while !ok() {
             if stopping != nil { throw Wrong("stopped") }
@@ -357,7 +393,7 @@ final class PhoneTestRun {
     /// Low light photos with each way iOS may steady the frames, which are kept: they are what is measured.
     func take(_ takes: PhoneTestPlan.Takes) {
         guard !active else { return }
-        (active, stopping, done, wrong, of) = (true, nil, 0, 0, takes.each * takes.steady.count)
+        (active, stopping, done, wrong, of, prompt, ofTheDrive) = (true, nil, 0, 0, takes.each * takes.steady.count, nil, false)
         run = .init(at: Date(), build: SettingsView.build)
         Self.setAside()
         Task {
@@ -453,11 +489,14 @@ final class PhoneTestRun {
         Task {
             while MergeQueue.shared.current != nil || !MergeQueue.shared.waiting.isEmpty { try? await Task.sleep(for: .seconds(1)) }
             guard !active else { return }
-            let folders = Storage.shared.folders("Shots")
+            // Some may be on a drive that is not plugged in: kept in mind until it is.
+            let folders = Storage.shared.folders("Shots"), away = Storage.shared.hasDrive && Storage.shared.driveFolder == nil
+            let onDrive = Set(ShotLibrary.shared.items.filter { $0.standing == .away }.map(\.id))
             let left = await Task.detached(priority: .utility) { () -> [String] in
                 names.filter { name in
                     // A folder's name and nothing else, in the library's own folders.
                     guard !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else { return false }
+                    if away, onDrive.contains(name) { return true }
                     for folder in folders.map({ $0.appendingPathComponent(name, isDirectory: true) }) where FileManager.default.fileExists(atPath: folder.path) {
                         guard (try? FileManager.default.removeItem(at: folder)) != nil else { return true }
                         ShotPreviews.shared.forget(folder)
@@ -465,6 +504,7 @@ final class PhoneTestRun {
                     return false
                 }
             }.value
+            ShotLibrary.shared.forget(names.filter { !left.contains($0) })
             PhoneTest.shared.keep { said in for k in said.runs.indices { said.runs[k].shots = said.runs[k].shots.filter(left.contains) } }
             Diagnostics.note("test: \(names.count - left.count) of its photos deleted" + (left.isEmpty ? "" : ", \(left.count) could not be"))
         }

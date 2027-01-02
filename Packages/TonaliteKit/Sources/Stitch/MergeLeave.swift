@@ -23,18 +23,18 @@ public final class MergeLeave: @unchecked Sendable {
     }
 
     /// Gives the system's task back, with whether the merge went well; nil once it has been, or where none was lent.
-    private var giveBack: ((Bool) -> Void)?
+    private var giveBack: (@Sendable (Bool) -> Void)?
     private let say: @Sendable (String) -> Void
     /// Under the condition: the merge stands still now.
     private var stands = false
 
     /// `giveBack`: the system's task, ended; nil without one.
-    public init(say: @escaping @Sendable (String) -> Void = { _ in }, giveBack: ((Bool) -> Void)?) {
+    public init(say: @escaping @Sendable (String) -> Void = { _ in }, giveBack: (@Sendable (Bool) -> Void)?) {
         (self.say, self.giveBack) = (say, giveBack)
     }
 
     /// A task lent after the merge began, or again after one was taken back. False, and it is not taken, where the merge has one.
-    @discardableResult public func lend(_ back: @escaping (Bool) -> Void) -> Bool {
+    @discardableResult public func lend(_ back: @escaping @Sendable (Bool) -> Void) -> Bool {
         Self.screen.withLock {
             guard giveBack == nil else { return false }
             giveBack = back
@@ -59,7 +59,7 @@ public final class MergeLeave: @unchecked Sendable {
         say("merge: iOS took its task back; the merge goes on when the app is on the screen")
     }
 
-    private func take() -> ((Bool) -> Void)? {
+    private func take() -> (@Sendable (Bool) -> Void)? {
         Self.screen.withLock {
             defer {
                 giveBack = nil

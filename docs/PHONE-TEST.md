@@ -4,7 +4,7 @@ Settings, Test this phone. The owner, 2026-12-31: "Is it possible to run a stres
 of in a simulator?", and then "sifting through those memories and including all the unanswered questions and tests in that test".
 The simulator has no camera, and what it cannot show is asked of whoever holds the phone. No web counterpart.
 
-Three parts, in `App/Tonalite/PhoneTest.swift` (the steps), `PhoneTestRun.swift` (the camera's own run) and `PhoneTestView.swift`
+Four parts, in `App/Tonalite/PhoneTest.swift` (the steps), `PhoneTestRun.swift` (the camera's own run), `PhoneTestDrive.swift` (the drive's) and `PhoneTestView.swift`
 (the screen); the plan and the answers are `Library/PhoneTest.swift`, plain Swift with tests.
 
 ## The camera, by itself
@@ -22,6 +22,7 @@ Stop, and lets no touch through. About three minutes, or ten, with the lenses an
 | Photo to video and back | both ready in 10 s; both times |
 | Single photos with each lens, depth three in a row, HDR, a burst, low light at 4× | a photo written, and the picture moving after |
 | Each lens while the burst merges | as above (what hung the app on 2026-12-30) |
+| The print's camera: the whole, then a close-up | open in 10 s, both taken, every frame followed meanwhile (what stopped the app on 2027-01-02) |
 | The merges | all ended in five minutes, none failed |
 | The memory, cameras closed | under 300 MB more than before |
 
@@ -32,6 +33,28 @@ Stop, and lets no touch through. About three minutes, or ten, with the lenses an
   next start.
 - **It stops** for a phone at `serious` heat, a battery under 10 % and not charging, under 3 GB free, or the app left.
 - No video is recorded: a take may be sent to the person's server by itself.
+
+## The drive, with you
+
+The owner, 2027-01-02: "Add a test to the on-device suite that tests the external drive discovery, failure recovery after disconnecting the
+drive whilst its working, and any other relevant tests". With a folder on a drive chosen in Settings, Library. The card asks for the drive
+to be pulled out, and back in, and goes on by itself once the app has seen it. About five minutes. It makes up its own photos (four of 200 MB,
+three bursts), writes down each file's sum, and deletes them after, on both sides; nobody's own are touched.
+
+| What is tried | What is right |
+|---|---|
+| Finding the drive | there, its format and room said |
+| Writing and reading 1 GB | read back from the drive itself, the same; how fast |
+| Photos moved to it, and back | every file the same, its dates kept, gone from the other side, and the library says where it is |
+| A burst merged on it | merged, and the library knows |
+| Pulled out at rest | noticed; the photos still listed, as away, each with its picture; new ones go to the phone |
+| Pulled out while photos move | the move ends within 20 s and says so; every photo is whole on one side at least |
+| Pulled out while photos merge | the merges end within 90 s and say so; no frame harmed, no half merge left |
+| Plugged back in, after each | found with nothing chosen again; what failed is done again |
+| A photo deleted on the drive | the library says it is gone from it, and lets go of it |
+
+It does not record: a take with the drive pulled out of it is a step to try by hand ("The drive pulled out of a take"). In the simulator a folder stands in
+for the drive and pulls itself out, which a file already open there does not notice: what iOS does to one, only the phone shows.
 
 ## To try, and questions
 
@@ -69,7 +92,7 @@ xcrun devicectl device copy to --device <id> --domain-type appDataContainer --do
 
 ## The answers
 
-`answers.json`, in the same folder: each step's choices, note, build and time, and the last five runs with every thing tried and its
+`answers.json`, in the same folder: each step's choices, note, build and time, and the last five runs (the camera's and the drive's) with every thing tried and its
 time. The report (Settings, Report a problem) begins with them in words. Nothing is sent by itself.
 
 `PhoneTestCrawl` walks it all in the simulator, with the made-up camera (`-phoneTest.short YES`: fewer things; `-phoneTest.fresh YES`:

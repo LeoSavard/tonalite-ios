@@ -47,7 +47,7 @@ extension Bracket {
     /// frames say of it. Without what places the lens, the LiDAR's as it is.
     private static func depth(_ d: Shot.Depth, in folder: URL, _ frames: [Shot.Camera], reference: Int,
                               progress: (String, Double) -> Void) -> (map: DepthMap, note: String)? {
-        guard let file = try? Data(contentsOf: folder.appendingPathComponent(d.file), options: .mappedIfSafe),
+        guard let file = try? FileBytes.of(folder.appendingPathComponent(d.file)),
               let stored = DNGDepth(file, asStored: true), let first = try? MosaicDNG.read(folder.appendingPathComponent(d.file)) else { return nil }
         // The map is of the first frame's view. The reference, where it is another, is a tenth of a second on at most, and
         // what is written begins a sensel or two in: both well under one of the LiDAR's own samples, 13 pixels wide.

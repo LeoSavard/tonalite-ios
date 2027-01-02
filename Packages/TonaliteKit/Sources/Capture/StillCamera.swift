@@ -142,10 +142,11 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// Called, from any queue, when the cameras could not be brought back (with why, in plain words) and when they
     /// are back (nil).
     public var onLost: (@Sendable (String?) -> Void)?
-    private var shownFrame: ((CVPixelBuffer) -> Void)?
+    private var shownFrame: (@Sendable (CVPixelBuffer) -> Void)?
     /// Given every frame the camera hands over, on the frames' queue, for the picture on the screen (StillMonitor);
-    /// nil: none.
-    public func show(_ frame: ((CVPixelBuffer) -> Void)?) { lock.withLock { shownFrame = frame } }
+    /// nil: none. Sendable, so that one made on the main thread is not the main thread's own: the print's was, and iOS stopped the app at
+    /// its first frame (the owner's phone, 2027-01-02: "The app crashed on two separate attempts to use the printed photos scan").
+    public func show(_ frame: (@Sendable (CVPixelBuffer) -> Void)?) { lock.withLock { shownFrame = frame } }
     /// Why the cameras are not running, while they are not.
     public var lost: String? { lock.withLock { lostReason } }
 
@@ -162,7 +163,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     /// What makes a single photo's depth better by the photo, as it is written (`ShotWriter.Refine`); nil, nothing.
     private let refineDepth: ShotWriter.Refine?
 
-    public init(options: Options, refineDepth: ShotWriter.Refine? = nil, say: @escaping (String) -> Void = { _ in }) {
+    public init(options: Options, refineDepth: ShotWriter.Refine? = nil, say: @escaping @Sendable (String) -> Void = { _ in }) {
         asked = options
         self.refineDepth = refineDepth
         self.say = say

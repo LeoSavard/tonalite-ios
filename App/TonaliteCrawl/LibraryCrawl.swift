@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // The library of the camera's shots on the Photos page (ShotLibrary.swift): a burst taken on the stand-in camera merges
-// behind it, the shutter offered again before the merge has ended; the library then lists it, and opens it.
+// behind it, the shutter offered again before the merge has ended; the library then lists it, and opens it. On a library and a drive of its
+// own: looked for, filtered, several chosen and moved to the drive, which is pulled out and put back with one of them gone
+// (ShotLibraryView.swift); and the dark screen of the merges that waited for the camera (MergingScreen.swift).
 //   TONALITE_CRAWL_ONLY=LibraryCrawl dev/crawl
 
 import XCTest
@@ -52,6 +54,154 @@ final class LibraryCrawl: XCTestCase {
         let gone = Date().addingTimeInterval(15)
         while Date() < gone, header.value as? String != "\(held - 1)" { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
         XCTAssertEqual(header.value as? String, "\(held - 1)", "“\(before)” was not deleted")
+    }
+
+    /// The app on a library of its own, and on a drive where one is given, with photo mode set.
+    @MainActor private func launch(_ library: URL, drive: URL? = nil, _ more: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-TonaliteLibrary", library.path, "-camera.mode", "photo", "-photo.panorama", "NO"] + (drive.map { ["-TonaliteDrive", $0.path] } ?? []) + more
+        app.launch()
+        return app
+    }
+
+    @MainActor private func wait(_ seconds: Double, _ what: String, _ app: XCUIApplication, _ ok: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end, !ok() { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        XCTAssertTrue(ok(), "\(what)\n\(app.debugDescription)")
+    }
+
+    @MainActor private func reach(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+        for _ in 0..<12 where !(element.exists && element.isHittable) { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(element.exists && element.isHittable, "\(element) out of reach\n\(app.debugDescription)")
+    }
+
+    /// The owner, 2027-01-02: "it's getting difficult to find a specific image […] the drive icon turning yellow when the disk is absent and
+    /// red if the disk is present but the file is not on it".
+    @MainActor
+    func testItIsSearchedChosenFromAndKeptWithoutItsDrive() throws {
+        continueAfterFailure = false
+        let top = FileManager.default.temporaryDirectory.appendingPathComponent("library-\(UUID().uuidString)")
+        let library = top.appendingPathComponent("phone"), drive = top.appendingPathComponent("drive"), pulled = top.appendingPathComponent("drive-pulled")
+        defer { try? FileManager.default.removeItem(at: top) }
+        let app = launch(library, drive: nil, ["-photo.series", "", "-photo.lens", "main"])
+        app.buttons["camera.open"].firstMatch.tap()
+        let shutter = app.buttons["camera.shutter"], last = app.buttons["photo.last"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        shutter.tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "no photo came")
+        app.terminate()
+        app.launchArguments = app.launchArguments.map { $0 == "" ? "burst" : $0 } + ["-TonaliteDrive", drive.path]
+        app.launch()
+        app.buttons["camera.open"].firstMatch.tap()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        shutter.tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "no burst came")
+        app.buttons["camera.close"].tap()
+        XCTAssertTrue(app.buttons["home.photos"].waitForExistence(timeout: 10))
+        app.buttons["home.photos"].tap()
+        // The drive there, the burst went to it: one on each.
+        let header = app.staticTexts["library.header"], shots = app.buttons.matching(identifier: "library.shot")
+        func held() -> String { header.value as? String ?? "" }
+        wait(20, "the library doesn't hold both", app) { held() == "2" }
+        wait(60, "the burst isn't merged", app) { !app.staticTexts["Merging"].exists && !app.staticTexts["Waiting"].exists && !app.staticTexts["Not merged yet"].exists }
+        func places(_ s: String) -> Int { shots.allElementsBoundByIndex.count { $0.label.contains(s) } }
+        XCTAssertEqual(places("On this iPhone"), 1)
+        XCTAssertEqual(places("On drive"), 1, "\(shots.allElementsBoundByIndex.map(\.label))")
+        XCTAssertTrue(app.staticTexts["library.month"].exists, "no month over the photos")
+        // Words, then a filter.
+        let search = app.textFields["library.search"]
+        reach(search, in: app)
+        search.tap()
+        search.typeText("burst")
+        wait(5, "the search finds more than the burst", app) { held() == "1" }
+        XCTAssertTrue(shots.firstMatch.label.contains("Burst"), shots.firstMatch.label)
+        keep(app, "the library, searched")
+        app.buttons["library.search.clear"].tap()
+        wait(5, "the search isn't cleared", app) { held() == "2" }
+        app.swipeUp(velocity: .slow)
+        let filter = app.buttons["library.filter"]
+        reach(filter, in: app)
+        filter.tap()
+        let single = app.buttons["library.kind.photo"]
+        reach(single, in: app)
+        keep(app, "the library's filters")
+        single.tap()
+        wait(5, "the filter leaves more than the one", app) { held() == "1" }
+        reach(app.buttons["library.clear"], in: app)
+        app.buttons["library.clear"].tap()
+        wait(5, "the filter isn't cleared", app) { held() == "2" }
+        filter.tap()
+        // All chosen, and the phone's one moved to the drive.
+        let select = app.buttons["library.select"]
+        reach(select, in: app)
+        select.tap()
+        XCTAssertTrue(app.buttons["library.selected.all"].waitForExistence(timeout: 5), "nothing to do with those chosen")
+        app.buttons["library.selected.all"].tap()
+        wait(5, "not all are chosen", app) { app.staticTexts["library.selected"].label == "2 selected" }
+        keep(app, "the library, two chosen")
+        app.buttons["library.selected.toDrive"].tap()
+        wait(60, "the photo isn't moved to the drive", app) { places("On drive") == 2 }
+        // Pulled out: still there, in yellow, with its picture; put back without one of them: that one in red.
+        try FileManager.default.moveItem(at: drive, to: pulled)
+        wait(20, "the library doesn't see the drive is gone", app) { places("isn’t plugged in") == 2 }
+        keep(app, "the library, its drive pulled out")
+        shots.firstMatch.tap()
+        XCTAssertTrue(app.images["library.kept"].waitForExistence(timeout: 10), "no picture without the drive\n\(app.debugDescription)")
+        keep(app, "a photo whose drive is out")
+        app.buttons["library.kept.back"].tap()
+        let gone = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: pulled.appendingPathComponent("Shots").path).first { $0.hasPrefix("burst") }
+            ?? FileManager.default.contentsOfDirectory(atPath: pulled.appendingPathComponent("Shots").path).first)
+        try FileManager.default.removeItem(at: pulled.appendingPathComponent("Shots").appendingPathComponent(gone))
+        try FileManager.default.moveItem(at: pulled, to: drive)
+        wait(20, "the library doesn't see the drive is back", app) { places("any more") == 1 && places("plugged") == 0 }
+        keep(app, "the library, a photo gone from the drive")
+        shots.matching(NSPredicate(format: "label CONTAINS 'any more'")).firstMatch.tap()
+        let forget = app.buttons["library.kept.forget"]
+        XCTAssertTrue(forget.waitForExistence(timeout: 10), "no way to let go of it")
+        forget.tap()
+        wait(10, "it stays in the library", app) { held() == "1" }
+        // Chosen and deleted.
+        reach(select, in: app)
+        select.tap()
+        app.buttons["library.selected.all"].tap()
+        app.buttons["library.selected.delete"].tap()
+        let sure = app.buttons["Delete 1"].firstMatch
+        XCTAssertTrue(sure.waitForExistence(timeout: 5), "deleted without a question")
+        sure.tap()
+        wait(10, "it isn't deleted", app) { app.staticTexts["What you take with Tonalité’s camera shows here."].exists }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: drive.appendingPathComponent("Shots").path), [])
+    }
+
+    /// Merges that wait for the camera to be closed, then the dark screen they are watched on (the owner, 2027-01-02: "make the icon a
+    /// phone display with a black screen and a progress bar").
+    @MainActor
+    func testTheDarkScreenOfTheMerges() throws {
+        continueAfterFailure = false
+        let top = FileManager.default.temporaryDirectory.appendingPathComponent("library-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: top) }
+        let app = launch(top, ["-photo.series", "burst", "-camera.mergesWhileOpen", "NO"])
+        app.buttons["camera.open"].firstMatch.tap()
+        let shutter = app.buttons["camera.shutter"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 15), "no shutter")
+        for k in 1...4 {
+            wait(30, "the shutter isn't ready", app) { shutter.isEnabled }
+            shutter.tap()
+            wait(60, "burst \(k) isn't written", app) { ((try? FileManager.default.contentsOfDirectory(atPath: top.appendingPathComponent("Shots").path)) ?? []).count == k && shutter.isEnabled }
+        }
+        app.buttons["camera.close"].tap()
+        let dark = app.buttons["merging.dark"]
+        XCTAssertTrue(dark.waitForExistence(timeout: 10), "no way to the dark screen\n\(app.debugDescription)")
+        keep(app, "Home, photos merging")
+        dark.tap()
+        let ended = app.staticTexts["merging.ended"]
+        XCTAssertTrue(app.descendants(matching: .any)["working.progress"].firstMatch.waitForExistence(timeout: 5) || ended.exists, "the dark screen shows nothing")
+        keep(app, "the dark screen")
+        XCTAssertTrue(ended.waitForExistence(timeout: 180), "they never end\n\(app.debugDescription)")
+        XCTAssertEqual(ended.label, "4 photos merged.")
+        app.buttons["merging.back"].tap()
+        XCTAssertTrue(app.buttons["home.photos"].waitForExistence(timeout: 5))
+        XCTAssertFalse(dark.exists, "the button stays once nothing merges")
     }
 
     /// The camera left while its burst merges, and opened again: the shot it remembers is said to be merged once it is, and is

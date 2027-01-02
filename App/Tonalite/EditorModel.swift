@@ -3304,6 +3304,11 @@ final class EditorModel {
     func keepThumbnail() {
         guard let recentKey, let image = renderer?.thumbnail(longEdge: 512) else { return }
         RecentStore.shared.keepThumbnail(image, for: recentKey)
+        // One of the camera's own: large too, for when its drive is not there (ShotPreviews.swift).
+        if ShotPreviews.shared.isShot(recentKey), let large = renderer?.thumbnail(longEdge: ShotPreviews.large) {
+            let key = recentKey
+            Task.detached(priority: .utility) { ShotPreviews.shared.editedLarge(large, key: key) }
+        }
     }
 
     /// Back on the screen. Photos may have changed the photo meanwhile (Revert in the Photos app, or another app's

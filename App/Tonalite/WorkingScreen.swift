@@ -104,6 +104,8 @@ struct WorkingScreen<Done: View>: View {
     var failed: String?
     /// Under the bar: what is left as it is (the camera is off, the files stay).
     var note: String = "The camera is off. The screen stays on until this ends; keep Tonalité open."
+    /// When the work began, where that was before this screen was opened.
+    var since: Date?
     /// The way back while it works, where the work goes on without this screen (a develop); nil, none: the work is
     /// this screen's, and leaving would lose it (the owner, 2026-12-27: "there is no way back from the dark rendering
     /// screens"). It stays once the work has ended: the result can wait to be opened (the owner, 2026-12-31: "I couldn't go
@@ -146,7 +148,7 @@ struct WorkingScreen<Done: View>: View {
                     }
                     .frame(height: 6)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(Self.times(since: started, now: context.date, fraction: fraction))
+                        Text(Self.times(since: since ?? started, now: context.date, fraction: fraction))
                             .font(.footnote.monospacedDigit())
                             .foregroundStyle(Working.quiet)
                     }

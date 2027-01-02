@@ -231,14 +231,45 @@ depend on the look. The waveform's left is the picture's as the phone is held.
 
 ## The library
 
-`App/Tonalite/ShotLibrary.swift`, on the Photos page under Recent: everything in the Shots folder, newest first, each with
-what it is and whether it waits to be merged. **Merge while the camera is open** (Settings, both cameras' pages; the owner, 2027-01-02:
+`App/Tonalite/ShotLibrary.swift` and its page, `ShotLibraryView.swift`, on the Photos page under Recent: everything in the Shots
+folder, newest first under its month, each with what it is, where it is and whether it waits to be merged.
+
+**Finding one** (the owner, 2027-01-02: "It works fine for a small number of images, but it's getting difficult to find a specific image.
+Since all the images already hold tags, we could sort and search the library using them"). What each shot's own record says is kept in
+an index on the phone (`Library/ShotIndex.swift`, plain Swift with tests): its kind, lenses, day, ISO and time, depth, projection, size,
+place. The search takes words, each the beginning of one of those ("burst jan", "4x iso 800", "yesterday"), a number being a whole one.
+Filter unfolds rows under it: the order (newest, oldest, largest, by kind), and the kinds, lenses and places there are, those not merged
+and those with depth. A shot's folder is read again only where its date or its number of files has changed.
+
+**Several at once**: Select, then a bar at the foot says how many of those chosen each thing is for: Merge, Send, Move to the drive, Bring
+to this iPhone, Delete. All takes what the search and the filters leave.
+
+**Where each one is** (the same day: "We should also show a "external drive" icon for files stored on the external device and a phone icon for
+the ones stored in the phone's folder. Images that are on the external drive should still be shown in the library, with the drive icon
+turning yellow when the disk is absent and red if the disk is present but the file is not on it"). iOS tells no app that a drive has come or
+gone: the page looks every four seconds. One out of reach opens as the phone keeps it, and one gone from its drive can be let go of.
+For that each shot has a **large picture on the phone** ("The library preview would have to always be held in the phone's local folder
+[…] only a few thousand pixels"): 2048 pixels, as its edit renders it, made by the export's own develop, one after another while nothing
+else goes on, and before a shot leaves for the drive.
+
+**A move is whole or nothing** (`Storage.move`): each shot is copied under a name the library does not read, put on the drive itself and
+not in its memory, its sizes and dates checked, then named; only then is the other taken away, in one step too. Pulled out at any moment, the
+drive or the phone has each shot whole, and what was left halfway is cleared when the drive is back. A merge is written the same way
+(`LinearDNGWriter`): stopped halfway, half a picture stood under the merge's name and the library took it for one. A frame on a drive is
+read whole and not mapped (`FileBytes`): mapped, a drive pulled out stops the app. Settings → Test this phone tries all of it
+(docs/PHONE-TEST.md).
+
+**The merges' dark screen** is a tap away while they run (`MergingScreen.swift`; the owner, the same day: "let's say at the top right of
+the app, make the icon a phone display with a black screen and a progress bar"), on Home and on Photos. They go on if it is left.
+
+**Merge while the camera is open** (Settings, both cameras' pages; the owner, 2027-01-02:
 "I'm noticing a few slowdowns due to background processing, so I would like to be able to turn off merges whilst the camera is
 running") is on until turned off: off, what is taken waits, and merges once the camera is closed or the app left. The queue has one
 task of the system's for all it has to do, asked for while the app is still there: each merge had its own, and the second could not be
 asked for once the app was gone. Home says how many wait, and the library merges all of them at once. A bracket or a burst merges by itself behind the camera (`MergeQueue.swift`),
 one at a time; while the camera takes something the merge stops at its next step (`MergeGate`), and goes on a second after.
-Off the screen it works in a task iOS lends it. When iOS takes that back (the phone hot, Stop pressed on the system's own screen), the
+Off the screen it works in a task iOS lends it, whose progress moves every second: told of each step alone, a minute apart, iOS took it
+back 1 to 38 s after the app was left, four times of four (the owner's phone, 2027-01-02; not seen yet whether that was why). When iOS takes that back (the phone hot, Stop pressed on the system's own screen), the
 merge gives it up at once, stands still at its next step, and goes on from there when the app is on the screen again
 (`Stitch/MergeLeave.swift`; the owner, 2026-12-31: "fix the merges"); one lent no task does the same. Until then it went on without
 leave, which iOS may answer by ending the app. It has a thread of its own, none of Swift's workers.

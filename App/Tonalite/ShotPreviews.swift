@@ -9,9 +9,19 @@
 // The editor works on a copy it keeps under a key of its own (Decode's ReceivedFiles): which shot a key is of is noted
 // as the shot is opened (`opened`), and kept beside the pictures. In Application Support, on the phone, with the app's other
 // small state: a shot's files on the drive have theirs here too.
+//
+// Beside the tile's, a larger one (the owner, 2027-01-02: "The library preview would have to always be held in the phone's local folder,
+// but since the previews should be only a few thousand pixels that shouldn't be too heavy"): what is shown of a photo whose drive is not
+// plugged in. It is made by the editor's own develop (Export), for a DNG holds none larger than a tile's: one after another while nothing
+// else is going on (`Maker`), before a shot leaves for the drive, and by the editor as it lets go of one.
 
+import Develop
+import Export
 import Foundation
+import History
 import ImageIO
+import Render
+import Server
 import UIKit
 import UniformTypeIdentifiers
 
@@ -43,6 +53,115 @@ final class ShotPreviews: @unchecked Sendable {
     }
 
     private func file(_ name: String) -> URL { folder.appendingPathComponent(name.replacingOccurrences(of: "/", with: "~") + ".jpg") }
+    private func largeFile(_ name: String) -> URL { folder.appendingPathComponent(name.replacingOccurrences(of: "/", with: "~") + "~large.jpg") }
+
+    /// What the library knows of its shots (Library's ShotIndex), beside their pictures.
+    var indexFile: URL { folder.appendingPathComponent("library.json") }
+
+    // MARK: The large one
+
+    /// As long as the phone's screen, and some to look closer.
+    static let large = 2048
+
+    /// The large picture kept of a shot's `picture`, or the tile's where there is none yet: the file itself may be out of reach.
+    func shown(of picture: URL) -> UIImage? {
+        let name = Self.name(picture)
+        return UIImage(contentsOfFile: largeFile(name).path) ?? UIImage(contentsOfFile: file(name).path)
+    }
+
+    /// Whether the large one is there, no older than the picture.
+    func hasLarge(of picture: URL) -> Bool {
+        guard let when = Self.changed(largeFile(Self.name(picture))) else { return false }
+        return Self.changed(picture).map { when >= $0.addingTimeInterval(-3) } ?? true
+    }
+
+    /// Makes the large one of a shot's `picture` with its edit, or as it was taken. Off the main thread, with the app on the screen: it
+    /// works on the GPU. `exporter`: one for several.
+    func makeLarge(of picture: URL, by exporter: Exporter) throws {
+        let name = Self.name(picture), to = largeFile(name)
+        let key = lock.withLock { shots.first { $0.value == name }?.key }
+        var recipe = EditRecipe()
+        if let key, let edit = try? EditStore.standard().load(key) { recipe = edit.current } else { PhotoLook.kept(beside: picture)?.apply(to: &recipe) }
+        let settings = ExportSettings(format: .jpeg, quality: 82, longEdge: Self.large)
+        let part = to.appendingPathExtension("part")
+        defer { try? FileManager.default.removeItem(at: part) }
+        try exporter.render(source: picture, recipe: recipe, settings: settings, to: part)
+        _ = try FileManager.default.replaceItemAt(to, withItemAt: part)
+    }
+
+    /// Makes those that are missing of `pictures`, before they leave for the drive; one that cannot be made has the tile's. `made`: how many
+    /// are looked at, done.
+    static func makeLarge(of pictures: [URL], made: @escaping @Sendable (Int) -> Void = { _ in }) async {
+        await Task.detached(priority: .userInitiated) {
+            var exporter: Exporter?
+            for (i, picture) in pictures.enumerated() {
+                if !shared.hasLarge(of: picture) {
+                    if exporter == nil { exporter = (try? GPU()).flatMap { try? Exporter(gpu: $0) } }
+                    guard let by = exporter else { return }
+                    autoreleasepool { try? shared.makeLarge(of: picture, by: by) }
+                }
+                made(i + 1)
+            }
+        }.value
+    }
+
+    /// The photo under `key` as the editor shows it now, large.
+    func editedLarge(_ image: CGImage, key: String) {
+        guard let name = lock.withLock({ shots[key] }) else { return }
+        write(image, to: largeFile(name))
+    }
+
+    /// Whether `key` is a photo of the camera's.
+    func isShot(_ key: String) -> Bool { lock.withLock { shots[key] != nil } }
+
+    /// Makes those that are missing, one after another, the first given first: while the app is on the screen and no camera is open, nothing
+    /// merges and the phone is not hot. Asked again, it goes on with the new list.
+    @MainActor final class Maker {
+        static let shared = Maker()
+        private var task: Task<Void, Never>?
+        private var wanted: [URL] = []
+        /// Those that could not be made, not tried again until the app starts anew.
+        private var refused: Set<URL> = []
+
+        func fill(_ pictures: [URL]) {
+            wanted = pictures.filter { !refused.contains($0) }
+            guard task == nil, !wanted.isEmpty else { return }
+            task = Task {
+                defer { task = nil }
+                let missing = await Task.detached(priority: .utility) { [wanted] in wanted.filter { !ShotPreviews.shared.hasLarge(of: $0) } }.value
+                guard !missing.isEmpty, let box = await Task.detached(priority: .utility, operation: { (try? GPU()).flatMap { try? Exporter(gpu: $0) }.map(Box.init) }).value else { return }
+                wanted = missing
+                var made = 0
+                while !wanted.isEmpty {
+                    guard isQuiet else { break }
+                    let picture = wanted.removeFirst()
+                    // Nil where there was nothing to do.
+                    let ok = await Task.detached(priority: .utility) { () -> Bool? in
+                        guard !ShotPreviews.shared.hasLarge(of: picture), FileManager.default.fileExists(atPath: picture.path) else { return nil }
+                        return autoreleasepool { (try? ShotPreviews.shared.makeLarge(of: picture, by: box.exporter)) != nil }
+                    }.value
+                    guard let ok else { continue }
+                    if ok { made += 1 } else { refused.insert(picture) }
+                    // Room between two for whoever scrolls.
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                if made > 0 || !wanted.isEmpty { Diagnostics.note("library: \(made) large picture(s) made, \(wanted.count) left" + (refused.isEmpty ? "" : ", \(refused.count) could not be")) }
+            }
+        }
+
+        /// A photo is open in the editor, which wants the GPU for itself.
+        var editing = false { didSet { if !editing, oldValue { fill(wanted) } } }
+
+        private var isQuiet: Bool {
+            !editing && UIApplication.shared.applicationState == .active && !MergeQueue.shared.isBusy && !HomeNavigation.shared.camera
+                && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        }
+
+        private final class Box: @unchecked Sendable {
+            let exporter: Exporter
+            init(_ exporter: Exporter) { self.exporter = exporter }
+        }
+    }
 
     // MARK: Read, off the main thread
 
@@ -59,6 +178,8 @@ final class ShotPreviews: @unchecked Sendable {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.path)
             return image
         }
+        // Out of reach, on a drive that is not there: what was kept of it, whatever its date.
+        if Self.changed(picture) == nil { return UIImage(contentsOfFile: kept.path) }
         // The picture inside the DNG: a panorama's own may be half a gigabyte.
         guard let source = CGImageSourceCreateWithURL(picture as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [

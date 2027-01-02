@@ -86,6 +86,7 @@ struct HomeView: View {
             .navigationTitle("Tonalité")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: HomePage.self) { page in destination(page) }
+            .mergingScreen()
             .sheet(isPresented: $glossary) { GlossaryView() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

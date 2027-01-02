@@ -484,7 +484,7 @@ public enum Merge {
         let orientation = dngs[main].orientation
         // The main camera's depth, where the shot has it: the merge then has one too.
         let map = shot.depth.flatMap { d in
-            d.file == shot.cameras[main].file ? (try? Data(contentsOf: folder.appendingPathComponent(d.file), options: .mappedIfSafe)) : nil
+            d.file == shot.cameras[main].file ? (try? FileBytes.of(folder.appendingPathComponent(d.file))) : nil
         }.flatMap { DNGDepth($0, asStored: true) }.map { DepthMap(width: $0.width, height: $0.height, metres: $0.metres) }
         let base = (shot.cameras[main].file as NSString).deletingPathExtension.replacingOccurrences(of: "-main", with: "")
         // As bright as the main frame opens by itself: at the gain it states, as the preview showed it.

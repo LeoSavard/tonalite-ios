@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // Settings, Test this phone (App/Tonalite/PhoneTest*.swift; docs/PHONE-TEST.md), with the simulator's made-up camera: the camera's
-// own run to its end, its photos gone after it and the camera as it was; a step tried over the camera and answered; a question from
+// own run to its end, its photos gone after it and the camera as it was; the drive's, with a folder that stands in for one and pulls
+// itself out; a step tried over the camera and answered; a question from
 // a plan put in Files; and the report with all of it. What a real camera does, only the phone shows: that is what the page is for.
 
 import XCTest
@@ -70,7 +71,7 @@ final class PhoneTestCrawl: XCTestCase {
         XCTAssertTrue(ended.label.hasSuffix("done"), ended.label)
         reach(ended, in: app)
         keep(app, "What it found")
-        for name in ["Leaving the camera", "Low light at once", "Changing lens", "Two lenses at once", "Changing mode", "Photo to video", "Burst", "Changing lens while it merges",
+        for name in ["Leaving the camera", "Low light at once", "Changing lens", "Two lenses at once", "Changing mode", "Photo to video", "Burst", "Changing lens while it merges", "The print’s camera",
                      "Merging", "Memory"] {
             let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch
             XCTAssertTrue(row.exists, "nothing of \(name)\n\(app.debugDescription)")
@@ -78,6 +79,37 @@ final class PhoneTestCrawl: XCTestCase {
         for _ in 0..<2 { app.navigationBars.buttons.firstMatch.tap(); RunLoop.current.run(until: Date().addingTimeInterval(1)) }
         XCTAssertTrue(app.buttons["home.photos"].waitForExistence(timeout: 10), "not back on Home")
         atTheCamera { tele in XCTAssertTrue(tele.isSelected, "the lens was not put back") }
+    }
+
+    /// The owner, 2027-01-02: "Add a test to the on-device suite that tests the external drive discovery, failure recovery after
+    /// disconnecting the drive whilst its working".
+    @MainActor func testTheDriveTriesItself() throws {
+        let top = FileManager.default.temporaryDirectory.appendingPathComponent("drive-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: top) }
+        let drive = top.appendingPathComponent("drive"), phone = top.appendingPathComponent("phone")
+        let app = launch(["-phoneTest.fresh", "YES", "-TonaliteLibrary", phone.path, "-TonaliteDrive", drive.path])
+        page(app)
+        let start = app.buttons["test.drive.start"]
+        reach(start, in: app)
+        keep(app, "The drive, with you")
+        start.tap()
+        XCTAssertTrue(app.staticTexts["test.prompt"].waitForExistence(timeout: 120), "nothing is asked of the person\n\(app.debugDescription)")
+        keep(app, "Asked to pull the drive out")
+        let ended = app.staticTexts["test.drive.ended"]
+        XCTAssertTrue(ended.waitForExistence(timeout: 600), "it never ended\n\(app.debugDescription)")
+        XCTAssertTrue(ended.label.hasSuffix("done"), ended.label)
+        reach(ended, in: app)
+        keep(app, "What the drive's test found")
+        let said = (try? String(contentsOf: phone.appendingPathComponent("Tests/answers.json"), encoding: .utf8)) ?? ""
+        let all = XCTAttachment(string: said)
+        (all.name, all.lifetime) = ("The drive's answers", .keepAlways)
+        add(all)
+        XCTAssertFalse(said.contains("\"passed\" : false"), said)
+        XCTAssertTrue(said.contains("while photos merge"), said)
+        // Nothing of it stays, on either side.
+        for shots in [phone, drive].map({ $0.appendingPathComponent("Shots").path }) {
+            XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: shots)) ?? [], [], shots)
+        }
     }
 
     @MainActor func testAStepIsTriedAndAnswered() throws {

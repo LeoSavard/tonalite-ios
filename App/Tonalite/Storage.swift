@@ -26,6 +26,9 @@ final class Storage: @unchecked Sendable {
     private var named: String?
     private static let bookmarkKey = "storage.drive"
     private static let nameKey = "storage.drive.name"
+    /// What tells the drive's folder from another drive's: its volume's own mark, and its name; kept for when it is unplugged.
+    private var mark: String?
+    private static let markKey = "storage.drive.mark"
 
     /// The app's Documents. A debug build launched with `-TonaliteLibrary <folder>` keeps its videos' library (the takes,
     /// videos, pictures, exports, timelines and clips' edits) in that folder of the Mac's instead: a library the stress
@@ -45,6 +48,8 @@ final class Storage: @unchecked Sendable {
     private init() {
         phone = Self.documents
         refresh()
+        // A shot half moved when the app was stopped: whole where it came from.
+        sweep()
     }
 
     /// Where new files go: the drive while it is there, else the phone.
@@ -59,10 +64,26 @@ final class Storage: @unchecked Sendable {
     /// A drive was chosen (it may be unplugged now).
     var hasDrive: Bool { lock.withLock { chosen } }
 
+    /// The chosen drive as the library's index knows it (Library's ShotIndex), plugged in or not; nil where none was chosen.
+    var drivePlace: (id: String, name: String)? { lock.withLock { chosen ? (mark ?? named ?? "drive", named ?? "The drive") : nil } }
+
     /// `name` (a folder of the library: Takes, Videos, Pictures, Shots, Exports) where new files go, made if need be.
+    ///
+    /// The drive is looked at first: pulled out since it was last looked for, what was taken next went to a folder that was no more.
     func folder(_ name: String) -> URL {
-        let url = root.appendingPathComponent(name, isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        if let drive = driveFolder, (try? drive.checkResourceIsReachable()) != true { refresh() }
+        return (try? Self.made(name, in: root)) ?? root.appendingPathComponent(name, isDirectory: true)
+    }
+
+    /// The folder `path` names under `root`, made where it is not there; never `root` itself. With a drive pulled out a moment before, making all
+    /// of the path would make a folder in the drive's place, which takes files and is lost: PhoneTestDrive found four photos gone so,
+    /// with a stand-in drive (2027-01-02).
+    private static func made(_ path: String, in root: URL) throws -> URL {
+        var url = root
+        for part in path.split(separator: "/") {
+            url.appendPathComponent(String(part), isDirectory: true)
+            guard mkdir(url.path, 0o755) == 0 || errno == EEXIST else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
         return url
     }
 
@@ -91,13 +112,19 @@ final class Storage: @unchecked Sendable {
         // The crawl's stand-in for a drive: `-TonaliteDrive <folder>`, a folder of the Mac's, no bookmark.
         if let path = UserDefaults.standard.string(forKey: "TonaliteDrive") {
             let url = URL(fileURLWithPath: path, isDirectory: true)
+            // Pulled out by the walk (`standIn(plugged:)`): chosen, and not there.
+            if FileManager.default.fileExists(atPath: path + "-pulled") { return lock.withLock { (drive, chosen) = (nil, true) } }
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            lock.withLock { (drive, chosen, named) = (url, true, Self.name(of: url)) }
+            let back = lock.withLock {
+                defer { (drive, chosen, named, mark) = (url, true, Self.name(of: url), "stand-in") }
+                return chosen && drive == nil
+            }
+            if back { sweep() }
             return
         }
         #endif
         guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else {
-            lock.withLock { (drive, chosen, named) = (nil, false, nil) }
+            lock.withLock { (drive, chosen, named, mark) = (nil, false, nil, nil) }
             return
         }
         var stale = false
@@ -111,14 +138,46 @@ final class Storage: @unchecked Sendable {
             }
         }
         let name = found.map(Self.name(of:)) ?? UserDefaults.standard.string(forKey: Self.nameKey)
-        if found != nil { UserDefaults.standard.set(name, forKey: Self.nameKey) }
+        let now = found.map(Self.mark(of:)) ?? UserDefaults.standard.string(forKey: Self.markKey)
+        if found != nil {
+            UserDefaults.standard.set(name, forKey: Self.nameKey)
+            UserDefaults.standard.set(now, forKey: Self.markKey)
+        }
         let before = lock.withLock {
-            defer { (drive, chosen, named) = (found, true, name) }
+            defer { (drive, chosen, named, mark) = (found, true, name, now) }
             return chosen ? drive != nil : nil
         }
+        // What a move left half done when the drive was pulled out.
+        if before == false, found != nil { sweep() }
         // Only when it changed: looked for each time the app comes back.
         if before != (found != nil) { Diagnostics.note("the drive: " + (found == nil ? "not there, files go to the phone" : "there")) }
     }
+
+    private static func mark(of url: URL) -> String {
+        let v = try? url.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeNameKey])
+        return (v?.volumeUUIDString ?? v?.volumeName ?? "") + "/" + url.lastPathComponent
+    }
+
+    /// Looks for the drive again, off the main thread, and says whether it has come or gone since: for a page that shows where things
+    /// are, while it is on the screen. iOS tells no app that a drive was plugged in or pulled out.
+    func changed() async -> Bool {
+        let before = driveFolder
+        await Task.detached(priority: .utility) { self.refresh() }.value
+        return driveFolder != before
+    }
+
+    #if DEBUG
+    /// The walk's drive pulled out, or put back: its folder is under another name meanwhile, so that what is being written to it fails as it
+    /// would. A walk may rename it itself (LibraryCrawl).
+    func standIn(plugged: Bool) {
+        guard let path = UserDefaults.standard.string(forKey: "TonaliteDrive") else { return }
+        let aside = path + "-pulled"
+        if !plugged { rename(path, aside) } else {
+            try? FileManager.default.removeItem(atPath: path)
+            rename(aside, path)
+        }
+    }
+    #endif
 
     private static func name(of url: URL) -> String {
         FolderName.shown(path: url.path, volume: (try? url.resourceValues(forKeys: [.volumeNameKey]))?.volumeName)
@@ -137,10 +196,11 @@ final class Storage: @unchecked Sendable {
             Diagnostics.note("the drive: the folder chosen can't be kept: \(Diagnostics.why(error))")
             return "Tonalité can't keep that folder."
         }
-        let name = Self.name(of: url)
+        let name = Self.name(of: url), mark = Self.mark(of: url)
         UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
         UserDefaults.standard.set(name, forKey: Self.nameKey)
-        lock.withLock { (drive, chosen, named) = (url, true, name) }
+        UserDefaults.standard.set(mark, forKey: Self.markKey)
+        lock.withLock { (drive, chosen, named, self.mark) = (url, true, name, mark) }
         // How it is formatted: what iOS can do with a file there depends on it.
         let format = (try? url.resourceValues(forKeys: [.volumeLocalizedFormatDescriptionKey]))?.volumeLocalizedFormatDescription
         Task.detached(priority: .utility) { Diagnostics.note("the drive: chosen\(format.map { ", \($0)" } ?? ""), \(Storage.shared.room() ?? "its room unknown")") }
@@ -151,12 +211,132 @@ final class Storage: @unchecked Sendable {
     func forget() {
         UserDefaults.standard.removeObject(forKey: Self.bookmarkKey)
         UserDefaults.standard.removeObject(forKey: Self.nameKey)
+        UserDefaults.standard.removeObject(forKey: Self.markKey)
         lock.withLock {
             drive?.stopAccessingSecurityScopedResource()
-            (drive, chosen, named) = (nil, false, nil)
+            (drive, chosen, named, mark) = (nil, false, nil, nil)
         }
         Diagnostics.note("the drive: forgotten, files go to the phone")
     }
+
+    // MARK: Shots moved between the phone and the drive
+
+    struct Moved: Sendable {
+        /// The names of those moved.
+        var done: [String] = []
+        /// Why the others were not; nil where all were.
+        var problem: String?
+    }
+
+    /// Shots' folders, each to the drive, or to the phone. Each is copied whole under a name that is no shot's, every file as long as it was
+    /// and with its dates, and only then given its own name there and taken away here: whatever happens in between, a drive pulled out or
+    /// the app stopped, it is whole where it was. `progress`: how many are moved, and the bytes of this move so far.
+    func move(_ folders: [URL], toDrive: Bool, progress: @escaping @Sendable (Int, Int64) -> Void = { _, _ in }) async -> Moved {
+        guard let disk = driveFolder else { return Moved(problem: "The drive isn’t there.") }
+        let to = toDrive ? disk : phone
+        return await Task.detached(priority: .utility) { [self] in
+            let fm = FileManager.default, top = to.appendingPathComponent("Shots", isDirectory: true)
+            var moved = Moved(), bytes: Int64 = 0
+            _ = try? Self.made("Shots", in: to)
+            for folder in folders {
+                let name = folder.lastPathComponent, target = top.appendingPathComponent(name, isDirectory: true)
+                guard folder.deletingLastPathComponent().standardizedFileURL != top.standardizedFileURL else { continue }
+                let part = top.appendingPathComponent(Self.halfway + name, isDirectory: true)
+                do {
+                    // Pulled out since the last one: not a folder made again where the drive was.
+                    guard (try? disk.checkResourceIsReachable()) == true else { throw CocoaError(.fileNoSuchFile) }
+                    // There already, and the same: what a move that ended between the copy and the taking away left.
+                    if fm.fileExists(atPath: target.path) {
+                        guard Self.same(folder, target) else { throw CocoaError(.fileWriteFileExists) }
+                        try takeAway(folder)
+                        moved.done.append(name)
+                        progress(moved.done.count, bytes)
+                        continue
+                    }
+                    let dates = Self.dates(folder)
+                    if fm.fileExists(atPath: part.path) { try fm.removeItem(at: part) }
+                    try fm.createDirectory(at: part, withIntermediateDirectories: false)
+                    for file in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey]) where !file.lastPathComponent.hasPrefix(".") {
+                        let copy = part.appendingPathComponent(file.lastPathComponent)
+                        try fm.copyItem(at: file, to: copy)
+                        try? fm.setAttributes(Self.dates(file), ofItemAtPath: copy.path)
+                        let (was, now) = (Self.size(file), Self.size(copy))
+                        guard was == now else { throw CocoaError(.fileWriteUnknown) }
+                        try Self.written(copy)
+                        bytes += was
+                        progress(moved.done.count, bytes)
+                    }
+                    try Self.written(part, all: true)
+                    try fm.moveItem(at: part, to: target)
+                    try Self.written(top, all: true)
+                    try? fm.setAttributes(dates, ofItemAtPath: target.path)
+                    try takeAway(folder)
+                    moved.done.append(name)
+                    progress(moved.done.count, bytes)
+                } catch {
+                    try? fm.removeItem(at: part)
+                    Diagnostics.note("the drive: a shot not moved: \(Diagnostics.why(error))")
+                    // Gone in the middle of it: nothing after it can go either.
+                    if (try? disk.checkResourceIsReachable()) != true {
+                        refresh()
+                        let left = folders.count - moved.done.count
+                        moved.problem = "The drive went away. \(left == 1 ? "1 photo stays" : "\(left) photos stay") where \(left == 1 ? "it was" : "they were")."
+                        break
+                    }
+                    moved.problem = (error as? CocoaError)?.code == .fileWriteFileExists ? "One of them is there already." : (error as NSError).localizedDescription
+                }
+            }
+            Diagnostics.note(String(format: "the drive: %d of %d shot(s) moved to the %@, %.2f GB", moved.done.count, folders.count, toDrive ? "drive" : "phone", Double(bytes) / 1e9)
+                             + (moved.problem == nil ? "" : "; not all"))
+            return moved
+        }.value
+    }
+
+    /// A shot's folder taken away in one step, then its files: pulled out between two of them, the drive would keep half a shot.
+    private func takeAway(_ folder: URL) throws {
+        let out = folder.deletingLastPathComponent().appendingPathComponent(Self.halfway + folder.lastPathComponent, isDirectory: true)
+        try? FileManager.default.removeItem(at: out)
+        try FileManager.default.moveItem(at: folder, to: out)
+        // What is left of it goes at the next `sweep`.
+        try? FileManager.default.removeItem(at: out)
+    }
+
+    /// Two folders with the same files, as long.
+    private static func same(_ a: URL, _ b: URL) -> Bool {
+        func files(_ f: URL) -> [String: Int64]? {
+            (try? FileManager.default.contentsOfDirectory(at: f, includingPropertiesForKeys: nil)).map { all in
+                Dictionary(uniqueKeysWithValues: all.filter { !$0.lastPathComponent.hasPrefix(".") }.map { ($0.lastPathComponent, size($0)) })
+            }
+        }
+        guard let one = files(a), let other = files(b) else { return false }
+        return !one.isEmpty && one == other
+    }
+
+    /// Has what was written at `url` put on the drive itself, and not kept in memory for it: pulled out a moment later, it would be nowhere,
+    /// for the phone's own is taken away next. `all`: the drive's own memory too.
+    private static func written(_ url: URL, all: Bool = false) throws {
+        let file = open(url.path, O_RDONLY)
+        guard file >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(file) }
+        if all, fcntl(file, F_FULLFSYNC) == 0 { return }
+        // Not every drive's way of keeping files has it for a folder.
+        guard fsync(file) == 0 || errno == EINVAL || errno == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    /// What a shot on its way is called until it is whole. No shot's folder is read under such a name (ShotLibrary.swift).
+    static let halfway = ".moving-"
+
+    /// Takes away what a move left half done: the whole of each is where it came from.
+    private func sweep() {
+        for top in folders("Shots") {
+            for left in (try? FileManager.default.contentsOfDirectory(atPath: top.path)) ?? [] where left.hasPrefix(Self.halfway) {
+                try? FileManager.default.removeItem(at: top.appendingPathComponent(left))
+                Diagnostics.note("the drive: a shot left half moved was taken away")
+            }
+        }
+    }
+
+    private static func size(_ url: URL) -> Int64 { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? -1 }
 
     // MARK: Moving the phone's files to the drive
 
@@ -193,7 +373,16 @@ final class Storage: @unchecked Sendable {
             var stayed: [String: Int] = [:]
             var kept = Set<String>()
             Diagnostics.note("the drive: moving the phone's files to it")
-            for name in Self.movable {
+            let before = self.phoneBytes()
+            // The shots whole, each in its folder.
+            let shots = ((try? fm.contentsOfDirectory(at: phone.appendingPathComponent("Shots"), includingPropertiesForKeys: nil)) ?? [])
+                .filter { !$0.lastPathComponent.hasPrefix(".") }
+            kept = Set(shots.filter { busy.contains($0.standardizedFileURL.path) }.map(\.lastPathComponent))
+            let whole = await self.move(shots.filter { !kept.contains($0.lastPathComponent) }, toDrive: true) { progress($1) }
+            (moved, problem) = (whole.done.count, whole.problem)
+            bytes = before - self.phoneBytes()
+            for name in Self.movable where name != "Shots" {
+                guard (try? drive.checkResourceIsReachable()) == true else { break }
                 let top = phone.appendingPathComponent(name)
                 let walk = fm.enumerator(at: top, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey])
                 var files: [URL] = [], folders: [(URL, [FileAttributeKey: Any])] = []
@@ -213,9 +402,10 @@ final class Storage: @unchecked Sendable {
                     let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
                     if fm.fileExists(atPath: target.path) { continue }
                     do {
-                        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        _ = try Self.made((path as NSString).deletingLastPathComponent, in: drive)
                         try fm.copyItem(at: url, to: target)
                         try? fm.setAttributes(Self.dates(url), ofItemAtPath: target.path)
+                        try Self.written(target, all: true)
                         let copied = Int64((try? target.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? -1)
                         guard copied == size else {
                             try? fm.removeItem(at: target)
@@ -240,7 +430,7 @@ final class Storage: @unchecked Sendable {
                 }
             }
             if !kept.isEmpty, problem == nil { problem = "\(kept.count) still being merged or developed: \(kept.count == 1 ? "it stays" : "they stay") on this iPhone. Move again after." }
-            Diagnostics.note(String(format: "the drive: %d file(s) moved, %.2f GB", moved, Double(bytes) / 1e9)
+            Diagnostics.note(String(format: "the drive: %d shot(s) and file(s) moved, %.2f GB", moved, Double(bytes) / 1e9)
                              + (kept.isEmpty ? "" : "; \(kept.count) still at work stayed")
                              + stayed.sorted { $0.key < $1.key }.map { "; \($0.value) stayed: \($0.key)" }.joined())
             return (moved, problem)

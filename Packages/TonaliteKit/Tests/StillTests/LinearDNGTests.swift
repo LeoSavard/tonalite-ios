@@ -77,6 +77,31 @@ private func writeCropped(w: Int, h: Int, orientation: UInt16 = 1, crop: (x0: In
     return url
 }
 
+/// A merge stopped halfway left half a picture under the merge's own name, and the library showed it as merged (2027-01-02).
+@Test func aLinearDNGHasItsNameOnceItIsWhole() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("merged.dng"), row = [Float](repeating: 0.5, count: 300 * 3 * 100)
+    func names() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() }
+    var writer: LinearDNGWriter? = try LinearDNGWriter(url: url, width: 300, height: 200, baselineExposure: 0)
+    try row.withUnsafeBufferPointer { try writer!.append($0, rows: 100) }
+    #expect(names() == [".merged.dng.part"])
+    // Left halfway: nothing of it stays.
+    writer = nil
+    #expect(names().isEmpty)
+    let whole = try LinearDNGWriter(url: url, width: 300, height: 200, baselineExposure: 0)
+    for _ in 0..<2 { try row.withUnsafeBufferPointer { try whole.append($0, rows: 100) } }
+    try whole.finish()
+    #expect(names() == ["merged.dng"])
+    #expect(try LinearDNGWriter.pixel(url, x: 10, y: 150)[0] == 0.5)
+    // One made again takes its place only once it is whole.
+    var again: LinearDNGWriter? = try LinearDNGWriter(url: url, width: 300, height: 200, baselineExposure: 0)
+    try [Float](repeating: 0.25, count: row.count).withUnsafeBufferPointer { try again!.append($0, rows: 100) }
+    again = nil
+    #expect(try LinearDNGWriter.pixel(url, x: 10, y: 150)[0] == 0.5)
+}
+
 @Test func aLinearDNGSaysWhereItsPictureIsWholeAsACropToStartWith() throws {
     // DNG's DefaultUserCrop: top, left, bottom, right, each the picture's own pixels over its size.
     let url = try writeCropped(w: 300, h: 40, crop: (30, 4, 270, 38))

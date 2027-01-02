@@ -146,7 +146,8 @@ final class ShotMerge {
             await done(out.url)
             return true
         } catch {
-            let why = "The merge failed: " + (error as NSError).localizedDescription
+            // Its folder is nowhere: the drive was pulled out.
+            let why = FileManager.default.fileExists(atPath: folder.path) ? "The merge failed: " + (error as NSError).localizedDescription : "The drive went away before it was merged."
             Takes.shared.say("merge: \(folder.lastPathComponent) failed: \(Diagnostics.why(error))")
             problem = why
             failed(why)

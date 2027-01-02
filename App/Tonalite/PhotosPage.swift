@@ -25,6 +25,7 @@ struct PhotosPage: View {
     @State private var selected: [String]?
     /// The server's own Recent, shown among this phone's.
     @State private var onServer: [ServerRecent] = []
+    @State private var shots = ShotLibrary.shared
 
     private let client = ServerClient()
 
@@ -107,7 +108,11 @@ struct PhotosPage: View {
                     Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(Color.fg2)
                     Spacer()
                     if !recent.entries.isEmpty {
-                        Button(selected == nil ? "Select" : "Cancel") { selected = selected == nil ? [] : nil }
+                        Button(selected == nil ? "Select" : "Cancel") {
+                            selected = selected == nil ? [] : nil
+                            // One choice at a time, each with its own bar.
+                            shots.chosen = nil
+                        }
                             .controlButton(.quiet)
                             .identified("recent.select")
                     }
@@ -180,7 +185,10 @@ struct PhotosPage: View {
             .padding(16)
             .padding(.bottom, 76)
         }
-        .overlay(alignment: .bottomTrailing) { if selected == nil { SectionCameraButton(mode: .photo) } }
+        .scrollDismissesKeyboard(.immediately)
+        .overlay(alignment: .bottomTrailing) { if selected == nil, shots.chosen == nil, !shots.typing { SectionCameraButton(mode: .photo) } }
+        .onChange(of: shots.chosen == nil) { if shots.chosen != nil { selected = nil } }
+        .onDisappear { shots.chosen = nil }
         .safeAreaInset(edge: .bottom) {
             if let keys = selected {
                 SelectionBar(
@@ -193,6 +201,8 @@ struct PhotosPage: View {
                     })
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
+            } else if shots.chosen != nil {
+                LibrarySelectionBar().padding(.horizontal, 12).padding(.bottom, 8)
             }
         }
         .background(Color.ground)
@@ -200,6 +210,7 @@ struct PhotosPage: View {
             guard server.hasLibrary, let (url, token) = server.credentials else { onServer = []; return }
             onServer = (try? await client.recent(server: url, token: token)) ?? []
         }
+        .mergingScreen()
         .navigationTitle("Photos")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $merging) { MergePhotosView(open: openFile) }
