@@ -17,6 +17,7 @@ struct CameraSettingsView: View {
     var inCamera = false
     @State private var rules = SendRules.saved
     @AppStorage(HardwareButton.key) private var hardwareButton = true
+    @AppStorage(MergeQueue.withCameraKey) private var mergesWithCamera = true
 
     var body: some View {
         Form {
@@ -24,9 +25,10 @@ struct CameraSettingsView: View {
                 recording
                 developed
                 if !inCamera { sending }
+                MergingSection(on: $mergesWithCamera)
                 if HardwareButton.present { button }
                 Section {
-                    Button("Reset to defaults", role: .destructive) { (store.record, hardwareButton) = (RecordSettings(), true) }
+                    Button("Reset to defaults", role: .destructive) { (store.record, hardwareButton, mergesWithCamera) = (RecordSettings(), true, true) }
                         .identified("camera.reset")
                 }
             }

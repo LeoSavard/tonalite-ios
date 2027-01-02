@@ -11,11 +11,13 @@ import SwiftUI
 struct PhotoSettingsView: View {
     @AppStorage(PhotoOptions.fastFlashKey) private var fastFlash = false
     @AppStorage(HardwareButton.key) private var hardwareButton = true
+    @AppStorage(MergeQueue.withCameraKey) private var mergesWithCamera = true
 
     var body: some View {
         Form {
             Group {
                 flash
+                MergingSection(on: $mergesWithCamera)
                 if HardwareButton.present { button }
             }
             .listRowBackground(Color.panel)
@@ -52,6 +54,25 @@ struct PhotoSettingsView: View {
                 .identified("photo.hardwareButton")
             Hint("The button on the phone’s side sets exposure and focus; pressed, it is the shutter.",
                  more: "The volume buttons are the shutter too. It is the video camera’s setting as well. A change here counts from the next time the camera opens.")
+        }
+    }
+}
+
+/// Whether photos are merged behind the camera or once it is left: one setting for both cameras, on both of their pages (the owner,
+/// 2027-01-02).
+struct MergingSection: View {
+    @Binding var on: Bool
+
+    var body: some View {
+        Section {
+            Toggle("Merge while the camera is open", isOn: $on)
+                .identified("camera.mergesWhileOpen")
+                .onChange(of: on) { MergeQueue.shared.settle() }
+        } header: {
+            Text("Merging")
+        } footer: {
+            Hint(on ? "Photos merge behind the camera. It may slow down, above all when warm." : "Photos merge once you close the camera or leave the app.",
+                 more: "HDR, bursts and low light are merged from several photos: ten seconds to three minutes each, for most of the processor. Off, the camera has all of it, and they wait. Leaving the app, iOS lets them go on for a while; what is left goes on when you come back.")
         }
     }
 }

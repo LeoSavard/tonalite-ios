@@ -3,11 +3,20 @@
 // Merges that wait their turn behind the camera: a bracket's or a burst's as soon as it is taken, and any the library
 // asks for (ShotLibrary.swift), one at a time (ShotMerge.swift). A capture comes first ("it can do it but yield the
 // processor to a new capture and resume work once it's free", the owner, 2026-12-24): while one is under way the merge
-// stops at its next step (`MergeGate`) and goes on after it. One left when the app is closed stays unmerged, and the
-// library says so.
+// stops at its next step (`MergeGate`) and goes on after it. Or nothing merges while a camera is open (Settings, Photo camera,
+// Merge while the camera is open, off; the owner, 2027-01-02: "I'm noticing a few slowdowns due to background processing, so I
+// would like to be able to turn off merges whilst the camera is running […] Merges would then only happen when the user leaves the
+// camera or puts the app in the background"). One left when the app is closed stays unmerged, and the library says so, with a way to
+// merge all of them.
+//
+// The queue has one task of the system's for all of its merges, to work while the app is away (Stitch's MergeLeave): each had its own
+// until 2027-01-02, and the second could not be asked for once the app was gone, so one photo was merged and the rest waited for the
+// app to come back.
 
+import BackgroundTasks
 import Foundation
 import Stitch
+import SwiftUI
 
 /// Shut while the camera is taking something; a merge waits here between its steps, on its own thread.
 final class MergeGate: @unchecked Sendable {
@@ -17,11 +26,20 @@ final class MergeGate: @unchecked Sendable {
     /// Shut for a panorama, for as long as it takes: nothing merges beside it, and its end opens the gate.
     private var whole = false
     private var opens = Date.distantPast
+    /// Shut while a camera is open, where merges are to wait for it to be left.
+    private var held = false
     private var merging = 0
 
     /// A merge begins on its thread, or has ended (ShotMerge.swift); whether one is under way, for Pulse.swift.
     func merges(_ on: Bool) { condition.withLock { merging += on ? 1 : -1 } }
     var isMerging: Bool { condition.withLock { merging > 0 } }
+
+    func hold(_ on: Bool) {
+        condition.lock()
+        held = on
+        condition.broadcast()
+        condition.unlock()
+    }
 
     /// A capture begins, or has ended: open again a moment later, for the one that may follow at once.
     func capturing(_ on: Bool, whole: Bool = false) {
@@ -32,14 +50,14 @@ final class MergeGate: @unchecked Sendable {
         condition.unlock()
     }
 
-    /// Returns when nothing is being taken; after a minute in any case, but for a panorama.
+    /// Returns when nothing is being taken; after a minute in any case, but for a panorama, or while it is held.
     func wait() {
         var end = Date().addingTimeInterval(60)
         condition.lock()
         defer { condition.unlock() }
         while Date() < end {
-            if whole { end = Date().addingTimeInterval(60) }
-            if shut { _ = condition.wait(until: min(end, Date().addingTimeInterval(0.5))); continue }
+            if whole || held { end = Date().addingTimeInterval(60) }
+            if shut || held { _ = condition.wait(until: min(end, Date().addingTimeInterval(0.5))); continue }
             guard Date() < opens else { return }
             _ = condition.wait(until: opens)
         }
@@ -68,6 +86,22 @@ final class MergeQueue {
     private(set) var ended = 0
     /// Why a merge failed, by its folder's name.
     private(set) var failures: [String: String] = [:]
+    /// How many since the queue was last empty, and how many of them are done.
+    private(set) var total = 0
+    private(set) var finished = 0
+    /// Nothing is begun, and what was begun stands still: a camera is open, and merges are to wait for it to be left.
+    private(set) var holds = false
+
+    /// The share done of all of them.
+    var progress: Double { total == 0 ? 0 : min((Double(finished) + (merge?.share ?? 0)) / Double(total), 1) }
+    /// What it does, for the screen; nil with nothing to do.
+    var standing: String? {
+        guard current != nil || !waiting.isEmpty else { return nil }
+        if holds { return "Waiting for the camera to be closed" }
+        return "\(min(finished + 1, max(total, 1))) of \(max(total, 1)) · " + (merge?.step ?? "Merging")
+    }
+    /// The folders it has in hand or waits with.
+    var paths: Set<String> { Set((waiting + [current].compactMap { $0 }).map(\.folder.standardizedFileURL.path)) }
 
     func has(_ folder: URL) -> Bool { current?.id == folder.lastPathComponent || waiting.contains { $0.id == folder.lastPathComponent } }
     /// The share done of the one under way, if it is `folder`'s.
@@ -82,15 +116,28 @@ final class MergeQueue {
         guard kind != .single, !has(folder) else { return }
         failures[folder.lastPathComponent] = nil
         waiting.append(Item(folder: folder, kind: kind, projection: projection, again: again, watched: watched, done: done))
-        next()
+        total += 1
+        settle()
+    }
+
+    /// Those that wait are let go of, unmerged; the one in hand is ended.
+    func clear() {
+        total -= waiting.count
+        waiting = []
     }
 
     private func next() {
-        guard current == nil, !waiting.isEmpty else { return }
+        guard current == nil, !holds else { return }
+        guard !waiting.isEmpty else {
+            // All done: the system has its task back.
+            leave.end(well: true)
+            (total, finished) = (0, 0)
+            return
+        }
         let item = waiting.removeFirst()
         let m = ShotMerge()
         (current, merge) = (item, m)
-        m.start(folder: item.folder, kind: item.kind, projection: item.projection, again: item.again, behind: true, watched: item.watched) { [weak self, weak m] made in
+        m.behind(folder: item.folder, kind: item.kind, projection: item.projection, again: item.again, watched: item.watched, leave: leave, told: { [weak self] in self?.tell() }) { [weak self, weak m] made in
             self?.leftOut[item.id] = m?.leftOut.count ?? 0
             await item.done(made)
             self?.end()
@@ -103,10 +150,106 @@ final class MergeQueue {
     private func end() {
         (current, merge) = (nil, nil)
         ended += 1
-        // Once this one's task has been handed back to the system, which runs one at a time.
-        Task {
-            try? await Task.sleep(for: .milliseconds(300))
-            next()
+        finished += 1
+        next()
+    }
+
+    // MARK: The camera, and the app away
+
+    /// Merges go on behind an open camera (Settings, Photo camera); on unless turned off.
+    nonisolated static let withCameraKey = "camera.mergesWhileOpen"
+    nonisolated static var withCamera: Bool { UserDefaults.standard.object(forKey: withCameraKey) == nil || UserDefaults.standard.bool(forKey: withCameraKey) }
+    private var cameras = 0
+    private var away = false
+
+    /// A camera's screen has come, or gone.
+    func camera(open: Bool) {
+        cameras = max(0, cameras + (open ? 1 : -1))
+        settle()
+    }
+
+    /// The scene's phase. Leaving, it asks for the system's task while it still may: once the app is gone it is refused.
+    func app(_ phase: ScenePhase) {
+        away = phase == .background
+        switch phase {
+        case .inactive: if current != nil || !waiting.isEmpty { ask() }
+        case .background: if current != nil || !waiting.isEmpty, !leave.lent { aMoment() }
+        default: break
         }
+        settle()
+    }
+
+    /// The setting, or what it depends on, has changed.
+    func settle() {
+        holds = cameras > 0 && !away && !Self.withCamera
+        MergeGate.shared.hold(holds)
+        // Back at the camera with the system's task in hand and nothing to do with it.
+        if holds { leave.end(well: true) } else if !away, current != nil || !waiting.isEmpty { ask() }
+        next()
+    }
+
+    // MARK: The system's task, one for all
+
+    /// Every merge works by it, one after another.
+    @ObservationIgnored private let leave = MergeLeave(say: { Takes.shared.say($0) }, giveBack: nil)
+    @ObservationIgnored private var task: BGContinuedProcessingTask?
+    /// Asked for, and not begun yet.
+    @ObservationIgnored private var asked = Date.distantPast
+
+    /// Asks the system for a task of its own, unless there is one, or one is on its way. With the GPU in the background on the devices that
+    /// have it there, else without.
+    private func ask() {
+        guard !leave.lent, Date().timeIntervalSince(asked) > 4 else { return }
+        for gpu in BGTaskScheduler.supportedResources.contains(.gpu) ? [true, false] : [false] {
+            let id = "\(Bundle.main.bundleIdentifier ?? "com.leosavard.tonalite").merge.\(UUID().uuidString.prefix(8))"
+            // The handler is this main-actor type's closure: iOS must call it on the main queue (ShotMerge.swift says what it cost).
+            let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] task in
+                guard let continued = task as? BGContinuedProcessingTask else { return task.setTaskCompleted(success: false) }
+                self?.begun(continued)
+            }
+            guard registered else { return Takes.shared.say("merge: the Info.plist does not permit \(id): merging while the app is open") }
+            let request = BGContinuedProcessingTaskRequest(identifier: id, title: total == 1 ? "Merging a photo" : "Merging \(total) photos", subtitle: "Starting")
+            request.strategy = .fail
+            if gpu { request.requiredResources = .gpu }
+            do {
+                try BGTaskScheduler.shared.submit(request)
+                asked = Date()
+                return Takes.shared.say("merge: a continued processing task asked for, for \(total), \(gpu ? "with" : "without") the GPU in the background")
+            } catch {
+                Takes.shared.say("merge: no continued processing task\(gpu ? " with the GPU" : "") (\(error))")
+            }
+        }
+    }
+
+    private func begun(_ task: BGContinuedProcessingTask) {
+        asked = .distantPast
+        let box = MergeTask(task)
+        // Nothing left to do, one in hand already, or the camera to be waited for.
+        guard current != nil || !waiting.isEmpty, !holds || away, leave.lend({ box.task.setTaskCompleted(success: $0) }) else { return task.setTaskCompleted(success: true) }
+        self.task = task
+        let leave = leave
+        task.expirationHandler = { leave.withdrawn() }
+        task.progress.totalUnitCount = 1000
+        Takes.shared.say("merge: the system's task has begun")
+        tell()
+    }
+
+    /// How far it is, on the system's own view of it.
+    private func tell() {
+        guard let task, leave.lent else { return }
+        task.progress.completedUnitCount = Int64(progress * 1000)
+        task.updateTitle(total == 1 ? "Merging a photo" : "Merging \(total) photos", subtitle: standing ?? "")
+    }
+
+    /// Without the system's task, the half a minute iOS gives an app that leaves.
+    private func aMoment() {
+        let app = UIApplication.shared, leave = leave
+        nonisolated(unsafe) var id = UIBackgroundTaskIdentifier.invalid
+        id = app.beginBackgroundTask(withName: "merge") { leave.withdrawn() }
+        guard id != .invalid else { return }
+        let mine = id
+        if leave.lend({ _ in DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(mine) } }) {
+            Takes.shared.say("merge: the app left with no task of the system's: merging for the moment iOS gives")
+        } else { app.endBackgroundTask(mine) }
     }
 }

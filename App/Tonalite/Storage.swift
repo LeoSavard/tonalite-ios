@@ -179,7 +179,10 @@ final class Storage: @unchecked Sendable {
     /// The phone's library files moved to the drive, each to the same path, the phone's copy removed once the drive's
     /// is whole (a file already on the drive at that path is kept and the phone's left). `progress` gets the bytes moved.
     /// The files moved and why any failed.
-    func moveToDrive(progress: @escaping @Sendable (Int64) -> Void) async -> (moved: Int, problem: String?) {
+    ///
+    /// Each file and folder keeps its dates. `busy`: the paths of the folders a merge or a develop has in hand or waits for, which stay
+    /// until the next time: moved from under it, a merge would find half of its frames gone.
+    func moveToDrive(busy: Set<String>, progress: @escaping @Sendable (Int64) -> Void) async -> (moved: Int, problem: String?) {
         guard let drive = driveFolder else { return (0, "The drive isn't there.") }
         let phone = phone
         return await Task.detached(priority: .utility) {
@@ -188,13 +191,19 @@ final class Storage: @unchecked Sendable {
             var problem: String?
             // Why files stayed, each reason once, with how many.
             var stayed: [String: Int] = [:]
+            var kept = Set<String>()
             Diagnostics.note("the drive: moving the phone's files to it")
             for name in Self.movable {
                 let top = phone.appendingPathComponent(name)
                 let walk = fm.enumerator(at: top, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey])
-                var files: [URL] = []
+                var files: [URL] = [], folders: [(URL, [FileAttributeKey: Any])] = []
                 while let url = walk?.nextObject() as? URL {
-                    if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true, url.lastPathComponent != "names.json" {
+                    if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                        if busy.contains(url.standardizedFileURL.path) {
+                            kept.insert(url.lastPathComponent)
+                            walk?.skipDescendants()
+                        } else { folders.append((url, Self.dates(url))) }
+                    } else if url.lastPathComponent != "names.json" {
                         files.append(url)
                     }
                 }
@@ -206,6 +215,7 @@ final class Storage: @unchecked Sendable {
                     do {
                         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try fm.copyItem(at: url, to: target)
+                        try? fm.setAttributes(Self.dates(url), ofItemAtPath: target.path)
                         let copied = Int64((try? target.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? -1)
                         guard copied == size else {
                             try? fm.removeItem(at: target)
@@ -222,11 +232,25 @@ final class Storage: @unchecked Sendable {
                         stayed[Diagnostics.why(error), default: 0] += 1
                     }
                 }
+                // The folders' own dates, once nothing more is put in them; and those left empty here go. The deepest first.
+                for (folder, dates) in folders.sorted(by: { $0.0.path.count > $1.0.path.count }) {
+                    let path = String(folder.standardizedFileURL.path.dropFirst(phone.standardizedFileURL.path.count + 1))
+                    try? fm.setAttributes(dates, ofItemAtPath: drive.appendingPathComponent(path).path)
+                    if (try? fm.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? fm.removeItem(at: folder) }
+                }
             }
+            if !kept.isEmpty, problem == nil { problem = "\(kept.count) still being merged or developed: \(kept.count == 1 ? "it stays" : "they stay") on this iPhone. Move again after." }
             Diagnostics.note(String(format: "the drive: %d file(s) moved, %.2f GB", moved, Double(bytes) / 1e9)
+                             + (kept.isEmpty ? "" : "; \(kept.count) still at work stayed")
                              + stayed.sorted { $0.key < $1.key }.map { "; \($0.value) stayed: \($0.key)" }.joined())
             return (moved, problem)
         }.value
+    }
+
+    /// A file's or a folder's own dates, to be put on its copy.
+    private static func dates(_ url: URL) -> [FileAttributeKey: Any] {
+        let a = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
+        return a.filter { $0.key == .creationDate || $0.key == .modificationDate }
     }
 
     /// Where things go, in a sentence (Settings → Library, Takes).

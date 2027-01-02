@@ -255,12 +255,13 @@ struct LibrarySection: View {
     private func move() {
         moving = 0
         Task {
-            let result = await Storage.shared.moveToDrive { bytes in Task { @MainActor in moving = bytes } }
+            let result = await Storage.shared.moveToDrive(busy: MergeQueue.shared.paths.union(Takes.developing)) { bytes in Task { @MainActor in moving = bytes } }
             moving = nil
             problem = result.problem
             update()
             await VideoLibrary.shared.rescan()
             VideoLibrary.shared.scanPictures()
+            await ShotLibrary.shared.refresh()
         }
     }
 

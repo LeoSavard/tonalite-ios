@@ -34,6 +34,10 @@ final class ShotLibrary {
     }
 
     private(set) var items: [Item] = []
+    /// What waits to be merged and is not asked for yet.
+    var toMerge: [Item] { items.filter { $0.mergeable && !MergeQueue.shared.has($0.folder) } }
+    /// All of it into the queue, the oldest first.
+    func mergeAll() { for item in toMerge.reversed() { MergeQueue.shared.add(item.folder, kind: item.kind) } }
     private(set) var read = false
 
     func refresh() async {
@@ -66,18 +70,24 @@ final class ShotLibrary {
     nonisolated private static func list(_ roots: [URL]) -> [Item] {
         roots.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.creationDateKey])) ?? [] }
             .compactMap(item)
-            .sorted { $0.taken > $1.taken }
+            // Of one second, by their names: the later last.
+            .sorted { ($0.taken, $0.folder.lastPathComponent) > ($1.taken, $1.folder.lastPathComponent) }
     }
 
     nonisolated private static func item(_ folder: URL) -> Item? {
-        let taken = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+        // What the shot says itself, else its name (Library's TakenDate): a folder moved to the drive is as new as the move. Of photos
+        // merged from before, which say nothing, the folder's own.
+        let pano = try? Panorama.read(folder), shot = pano == nil ? try? Shot.read(folder) : nil
+        let print = pano == nil && shot == nil ? try? PrintCapture.Package.read(folder) : nil
+        let taken = TakenDate.of(record: pano?.taken ?? shot?.taken ?? print?.taken, name: folder.lastPathComponent)
+            ?? (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
         let when = taken.formatted(date: .abbreviated, time: .shortened)
         func there(_ name: String) -> URL? {
             let url = folder.appendingPathComponent(name)
             return FileManager.default.fileExists(atPath: url.path) ? url : nil
         }
         let whole = there(Shot.mergedName(in: folder))
-        if let p = try? Panorama.read(folder), let first = p.frames.first {
+        if let p = pano, let first = p.frames.first {
             let n = p.frames.count
             let made = Merge.made(in: folder)
             guard let picture = made.first?.picture ?? there(first.file) else { return nil }
@@ -86,7 +96,7 @@ final class ShotLibrary {
                         title: n > 1 ? "Panorama" : "Photo", details: "\(n) frame\(n == 1 ? "" : "s"), \(lens(p.lens))\(drawn) · \(when)", taken: taken,
                         made: made, choices: Merge.choices(p))
         }
-        if let s = try? Shot.read(folder), let main = s.cameras.first(where: { $0.name == "main" }) ?? s.cameras.first {
+        if let s = shot, let main = s.cameras.first(where: { $0.name == "main" }) ?? s.cameras.first {
             let last = PhotoModel.LastShot(folder: folder, shot: s)
             // Three cameras' merge is named after its main frame (Stitch's Merge.shot).
             let base = main.file.replacingOccurrences(of: "-\(main.name).dng", with: "")
@@ -103,7 +113,7 @@ final class ShotLibrary {
                         details: what + (s.depth == nil ? "" : ", depth") + " · " + when, taken: taken)
         }
         // A paper print's close-ups (PrintCamera.swift): merged, or waiting to be.
-        if let p = try? PrintCapture.Package.read(folder), !p.frames.isEmpty {
+        if let p = print, !p.frames.isEmpty {
             let n = p.frames.count
             guard let picture = whole ?? there(p.overview?.file ?? p.frames[0].file) ?? there(p.frames[0].file) else { return nil }
             return Item(folder: folder, kind: n > 1 ? .print : .single, picture: picture, merged: whole != nil, title: MergeKind.print.title,
@@ -145,6 +155,7 @@ struct ShotLibraryGrid: View {
                 .accessibilityValue("\(library.items.count)")
                 .identified("library.header")
             if let problem = library.problem { Text(problem).font(.footnote).foregroundStyle(Color.warning) }
+            merging
             if library.read, library.items.isEmpty {
                 Text("What you take with Tonalité’s camera shows here.").font(.footnote).foregroundStyle(Color.fg2)
             }
@@ -160,6 +171,31 @@ struct ShotLibraryGrid: View {
         }
         .task(id: "\(queue.ended) \(navigation.camera)") { await library.refresh() }
         .task(id: sender.ended) { await sender.look() }
+    }
+
+    /// Everything not merged yet, at once, as the takes page develops its takes (the owner, 2027-01-02: "The photos menu does not […]
+    /// offer to merge in bulk"); and, while the queue works, how far it is and the way to stop it.
+    @ViewBuilder private var merging: some View {
+        let left = library.toMerge.count
+        if left > 0 {
+            WideButton(left == 1 ? "Merge the one that isn’t yet" : "Merge all \(left) not merged yet", systemImage: "square.2.layers.3d", quiet: true) { library.mergeAll() }
+                .identified("library.merge.all")
+        }
+        if let what = queue.standing {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(what).font(.footnote.monospacedDigit()).foregroundStyle(Color.fg2).lineLimit(1)
+                    ProgressView(value: queue.progress).tint(Color.fg)
+                }
+                .accessibilityElement(children: .combine)
+                .identified("library.merging")
+                if !queue.waiting.isEmpty {
+                    Button { queue.clear() } label: { Text("Stop after this").padding(.horizontal, 12) }
+                        .controlButton()
+                        .identified("library.merging.stop")
+                }
+            }
+        }
     }
 }
 

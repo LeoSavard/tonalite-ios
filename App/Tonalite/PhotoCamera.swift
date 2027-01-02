@@ -2001,7 +2001,7 @@ struct PhotoModeView: View {
         } else if let last = model.last, MergeQueue.shared.has(last.folder) {
             HStack(spacing: 8) {
                 ProgressView(value: MergeQueue.shared.share(last.folder) ?? 0).tint(Color.fg).frame(width: 80)
-                Text("Merging, you can go on").font(.footnote).foregroundStyle(Color.fg2)
+                Text(MergeQueue.shared.holds ? "Merges once you close the camera" : "Merging, you can go on").font(.footnote).foregroundStyle(Color.fg2)
             }
             .accessibilityElement(children: .combine)
             .identified("photo.merging.behind")

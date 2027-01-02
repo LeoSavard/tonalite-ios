@@ -97,6 +97,7 @@ struct TonaliteApp: App {
                 .onChange(of: phase) { _, now in
                     Diagnostics.shared.scene(active: now == .active, background: now == .background)
                     MergeLeave.app(away: now == .background)
+                    MergeQueue.shared.app(now)
                     if now == .active {
                         PanoramaSender.shared.resume()
                         FolderSender.shared.resumeIfInterrupted()

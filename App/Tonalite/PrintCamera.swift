@@ -415,8 +415,16 @@ struct PrintCameraView: View {
         .foregroundStyle(Color.fg)
         .keepsScreenOn("print camera", while: model.stage != .merging)
         .sensoryFeedback(.impact, trigger: model.count)
-        .onAppear { model.open() }
-        .onDisappear { model.close(keep: model.stage == .merging || model.kept) }
+        .onAppear {
+            model.open()
+            MergeQueue.shared.camera(open: true)
+        }
+        // Its camera is closed while its photos merge, and open again for another print.
+        .onChange(of: model.stage == .merging) { _, merging in MergeQueue.shared.camera(open: !merging) }
+        .onDisappear {
+            if model.stage != .merging { MergeQueue.shared.camera(open: false) }
+            model.close(keep: model.stage == .merging || model.kept)
+        }
         .confirmationDialog("Leave without merging?", isPresented: $leaving, titleVisibility: .visible) {
             if model.count >= 2 {
                 Button("Keep them, to merge later") {

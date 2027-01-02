@@ -89,6 +89,9 @@ final class Takes: CameraHost, @unchecked Sendable {
         Task { await TakesModel.shared.sendIfAllowed() }
     }
 
+    /// The paths of the takes being developed, or asked for.
+    @MainActor static var developing: Set<String> { Set((DevelopQueue.shared.asked + [DevelopQueue.shared.current].compactMap { $0 }).map(\.standardizedFileURL.path)) }
+
     /// The names of what the phone develops of a take (Capture's `MosaicDevelop.filmNames`): the video editor's
     /// footage. Here so that the editor need not import Capture.
     static var filmNames: [String] { MosaicDevelop.filmNames }
@@ -124,6 +127,9 @@ struct CameraCover: View {
     var body: some View {
         // In one place whichever the camera is: the phone's own test stands over both (PhoneTestView.swift).
         ZStack { camera }.phoneTestHost("camera")
+            // What merges behind it, or not until it is closed (MergeQueue.swift).
+            .onAppear { MergeQueue.shared.camera(open: true) }
+            .onDisappear { MergeQueue.shared.camera(open: false) }
     }
 
     @ViewBuilder private var camera: some View {

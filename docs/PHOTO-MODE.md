@@ -232,7 +232,11 @@ depend on the look. The waveform's left is the picture's as the phone is held.
 ## The library
 
 `App/Tonalite/ShotLibrary.swift`, on the Photos page under Recent: everything in the Shots folder, newest first, each with
-what it is and whether it waits to be merged. A bracket or a burst merges by itself behind the camera (`MergeQueue.swift`),
+what it is and whether it waits to be merged. **Merge while the camera is open** (Settings, both cameras' pages; the owner, 2027-01-02:
+"I'm noticing a few slowdowns due to background processing, so I would like to be able to turn off merges whilst the camera is
+running") is on until turned off: off, what is taken waits, and merges once the camera is closed or the app left. The queue has one
+task of the system's for all it has to do, asked for while the app is still there: each merge had its own, and the second could not be
+asked for once the app was gone. Home says how many wait, and the library merges all of them at once. A bracket or a burst merges by itself behind the camera (`MergeQueue.swift`),
 one at a time; while the camera takes something the merge stops at its next step (`MergeGate`), and goes on a second after.
 Off the screen it works in a task iOS lends it. When iOS takes that back (the phone hot, Stop pressed on the system's own screen), the
 merge gives it up at once, stands still at its next step, and goes on from there when the app is on the screen again

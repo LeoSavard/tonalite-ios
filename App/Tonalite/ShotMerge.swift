@@ -87,6 +87,16 @@ final class ShotMerge {
         Task { _ = await run(folder: folder, kind: kind, projection: projection, again: again, behind: behind, watched: watched, task: nil, leave: Self.none(), done: done, failed: failed) }
     }
 
+    /// The same behind the camera, for the queue (MergeQueue.swift), whose `leave` every one of its merges works by. `told`: as it goes
+    /// forward, for the system's view of the queue.
+    func behind(folder: URL, kind: Kind, projection: Projection?, again: Bool, watched: Bool, leave: MergeLeave, told: @escaping @MainActor () -> Void,
+                done: @escaping @MainActor (URL) async -> Void, failed: @escaping @MainActor (String) -> Void) {
+        guard step == nil else { return }
+        (step, share, problem, made, self.told) = ("Merging", 0, nil, nil, told)
+        Task { _ = await run(folder: folder, kind: kind, projection: projection, again: again, behind: true, watched: watched, task: nil, leave: leave, done: done, failed: failed) }
+    }
+    @ObservationIgnored private var told: (@MainActor () -> Void)?
+
     /// No task of the system's: the merge works while the app is on the screen.
     nonisolated private static func none() -> MergeLeave { MergeLeave(say: { Takes.shared.say($0) }, giveBack: nil) }
 
@@ -161,6 +171,7 @@ final class ShotMerge {
             Task { @MainActor in
                 guard let merge, merge.step != nil else { return }
                 (merge.step, merge.share) = (what, share)
+                merge.told?()
             }
         }
     }
@@ -177,7 +188,7 @@ final class Turn {
 }
 
 /// The system's continued processing task for a merge, handed from its handler's queue to the merge.
-private final class MergeTask: @unchecked Sendable {
+final class MergeTask: @unchecked Sendable {
     let task: BGContinuedProcessingTask
     init(_ task: BGContinuedProcessingTask) { self.task = task }
 }

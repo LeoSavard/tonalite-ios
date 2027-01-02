@@ -167,7 +167,7 @@ struct HomeView: View {
                     Text(text).font(.subheadline).foregroundStyle(Color.fg2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                    if page == .videos { TakesToDevelop() }
+                    if page == .videos { TakesToDevelop() } else if page == .photos { PhotosToMerge() }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").foregroundStyle(Color.fg2)
@@ -179,6 +179,28 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .identified("home.\(title.lowercased())")
+    }
+}
+
+/// How many photos wait to be merged, under Photos, as the takes to develop are under Videos (the owner, 2027-01-02: "The photos menu
+/// does not show merges that have not yet been done on the home page"). Nothing where there are none.
+private struct PhotosToMerge: View {
+    @State private var library = ShotLibrary.shared
+    @State private var queue = MergeQueue.shared
+    @State private var navigation = HomeNavigation.shared
+
+    var body: some View {
+        let left = library.toMerge.count, merging = queue.waiting.count + (queue.current == nil ? 0 : 1)
+        VStack(spacing: 0) {
+            if left > 0 {
+                Text(left == 1 ? "1 photo to merge" : "\(left) photos to merge").font(.footnote).foregroundStyle(Color.warning)
+                    .identified("home.toMerge")
+            } else if merging > 0 {
+                Text(merging == 1 ? "Merging 1 photo" : "Merging \(merging) photos").font(.footnote).foregroundStyle(Color.fg2)
+                    .identified("home.merging")
+            }
+        }
+        .task(id: "\(queue.ended) \(navigation.camera)") { await library.refresh() }
     }
 }
 

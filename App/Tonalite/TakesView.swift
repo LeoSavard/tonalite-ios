@@ -156,7 +156,9 @@ final class TakesModel {
             let failed = (try? Data(contentsOf: folder.appendingPathComponent("develop-failed.json")))
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 .map { ($0["error"] as? String) ?? "the develop failed" }
-            let recorded = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+            // By the movie's name, else its run's; a file moved to the drive is as new as the move.
+            let recorded = TakenDate.named(names.first { $0.contains(".mosaic") } ?? "") ?? TakenDate.named(folder.deletingLastPathComponent().lastPathComponent)
+                ?? (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
             out.append(Take(folder: folder, footage: footage, bytes: bytes, films: films, serverFilms: serverFilms, developFailed: failed,
                             recorded: recorded, toDevelop: MosaicDevelop.needsDeveloping(folder)))
         }

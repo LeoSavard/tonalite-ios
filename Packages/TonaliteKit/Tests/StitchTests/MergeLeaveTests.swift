@@ -94,4 +94,28 @@ private final class Back: @unchecked Sendable {
         try await merge.value
         #expect(back.given == [false])
     }
+
+    /// A queue's merges share one task, lent when iOS gives it: begun with none, and again after one was taken back.
+    @Test(.timeLimit(.minutes(10))) func aTaskLentLaterLetsTheMergeWorkWhileTheAppIsAway() async throws {
+        defer { MergeLeave.app(away: false) }
+        let steps = Steps(), back = Back(), leave = MergeLeave(giveBack: nil)
+        let merge = Task { try await steps.run(leave) }
+        try await until { steps.count > 0 }
+        MergeLeave.app(away: true)
+        try await until { leave.standing }
+        #expect(leave.lend { back.give($0) } && leave.lent)
+        #expect(!leave.lend { _ in Issue.record("a second task was taken") }, "one at a time")
+        let from = steps.count
+        try await until { steps.count > from + 5 }
+        leave.withdrawn()
+        try await until { leave.standing }
+        #expect(back.given == [false])
+        #expect(leave.lend { back.give($0) })
+        let again = steps.count
+        try await until { steps.count > again + 5 }
+        steps.end()
+        try await merge.value
+        leave.end(well: true)
+        #expect(back.given == [false, true])
+    }
 }

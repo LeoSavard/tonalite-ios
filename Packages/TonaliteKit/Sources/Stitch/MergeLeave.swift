@@ -33,6 +33,16 @@ public final class MergeLeave: @unchecked Sendable {
         (self.say, self.giveBack) = (say, giveBack)
     }
 
+    /// A task lent after the merge began, or again after one was taken back. False, and it is not taken, where the merge has one.
+    @discardableResult public func lend(_ back: @escaping (Bool) -> Void) -> Bool {
+        Self.screen.withLock {
+            guard giveBack == nil else { return false }
+            giveBack = back
+            Self.screen.broadcast()
+            return true
+        }
+    }
+
     /// The system's task is still the merge's.
     public var lent: Bool { Self.screen.withLock { giveBack != nil } }
 

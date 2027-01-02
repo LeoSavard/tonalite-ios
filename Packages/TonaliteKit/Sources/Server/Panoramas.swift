@@ -465,6 +465,8 @@ extension ServerClient {
     /// The files of a package as the plan lists them: `Shots/<package>/<name>`, with each file's size, time and day.
     public static func pushFiles(folder: URL, names: [String], timeZone: TimeZone = .current) throws -> [PushFile] {
         let package = folder.lastPathComponent
+        // The day in the package's name, which a move to a drive does not change; else its files'.
+        let taken = package.firstMatch(of: /(?:^|\D)(\d{8})-\d{6}(?!\d)/).flatMap { FootagePath.day(stamp: $0.output.1) }
         return try names.map { name in
             let url = folder.appendingPathComponent(name)
             guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -472,7 +474,7 @@ extension ServerClient {
             let changed = (a[.modificationDate] as? Date) ?? Date()
             return PushFile(path: "Shots/\(package)/\(name)", size: size,
                             modified: Int64((changed.timeIntervalSince1970 * 1000).rounded()),
-                            day: FootagePath.day(of: changed, timeZone: timeZone))
+                            day: taken ?? FootagePath.day(of: changed, timeZone: timeZone))
         }
     }
 

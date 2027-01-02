@@ -396,7 +396,7 @@ final class PhoneTestRun {
     private static let keptKey = "phoneTest.kept"
     /// The camera's choices the test changes.
     private static let choices = [CameraMode.key, PhotoOptions.threeCamerasKey, PhotoOptions.lensKey, PhotoOptions.depthKey, PhotoOptions.seriesKey, PhotoOptions.flashKey,
-                                  PhotoOptions.fastFlashKey, PhotoLook.key, PanoramaOptions.onKey, HorizonView.key, steadyKey]
+                                  PhotoOptions.fastFlashKey, PhotoLook.key, PanoramaOptions.onKey, HorizonView.key, MergeQueue.withCameraKey, steadyKey]
     @ObservationIgnored private static var sessionBack: (@MainActor () -> Void)?
 
     /// Writes down the camera's choices, once until they are put back: in the defaults, for the app may be stopped meanwhile. Then the
@@ -415,6 +415,8 @@ final class PhoneTestRun {
         d.set(false, forKey: PanoramaOptions.onKey)
         d.set("", forKey: PhotoOptions.seriesKey)
         d.set("", forKey: PhotoLook.key)
+        // The lenses are tried while a burst merges.
+        d.set(true, forKey: MergeQueue.withCameraKey)
         (PhotoSession.shared.seconds, PhotoSession.shared.iso, PhotoSession.shared.bias) = (nil, nil, 0)
     }
 
