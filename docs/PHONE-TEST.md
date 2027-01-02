@@ -74,3 +74,10 @@ time. The report (Settings, Report a problem) begins with them in words. Nothing
 
 `PhoneTestCrawl` walks it all in the simulator, with the made-up camera (`-phoneTest.short YES`: fewer things; `-phoneTest.fresh YES`:
 nothing answered; `-phoneTest.plan <file>`: a plan more).
+
+## What it has found
+
+- **2027-01-01 and 02, the first runs**, the owner's: five of the camera's own, 24 steps. By day every check passed: 0.35 to 0.40 s for a
+  lens, 0.38 for photo to video and back, low light 1.1 s from the camera's opening to the photo, 84 s for six merges. By night, the same
+  but for 2.2 s a lens, and once the app stopped: both in docs/PHOTO-MODE.md, "Changing lens or mode". What the answers led to is
+  beside each subject there and in docs/PANORAMA.md.

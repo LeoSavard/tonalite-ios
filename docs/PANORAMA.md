@@ -244,12 +244,19 @@ only the points in what was looked at. The next point is the nearest to where th
 
 The overlap, the share of a frame its neighbours see too, is the lens's (`PanoramaModel.overlap`, 2026-12-19): 50 %
 for the telephoto, 35 % for the main lens, 30 % for the ultra wide; a survey that measured near and far things 8
-pixels of parallax apart or more asks for a tenth more (at most half).
+pixels of parallax apart or more asks for a tenth more (at most half). **With no survey the first photo's focus says how far the
+subject is** (`PanoramaSurvey.focused`; the owner, 2027-01-02: "since there is a feature close to the camera, there should be more frames
+required to properly scan it. The focus distance could be used as a marker"): over 8 pixels of parallax between frames, the phone
+turning 8 cm from its lens, a tenth more; over 40, two tenths (55 % at most), and "Close: turn the phone, don’t move it" under the ring.
+The owner's two panoramas of that day, focused at about 1.2 m, had their matches 43 and 58 px apart after the turns were found.
+What is that far apart no turn can bring together: more frames give the seams more room to go round it, and no more than that.
 
 Each direction is a burst: as many of the sensor's frames in a row as the survey asked for (1 to 8), or with no
 survey 4, more where its exposure was split ("Hold" above; `StillCamera.burst`). The shutter is free again as soon as they have come; they are merged and written
 behind it (`PanoramaCapture.write`), one direction after the other, and the shutter waits when two are still to be
 merged, or four while the app may still take a gigabyte and a half (each holds its frames in memory: 26 MB a frame).
+No other merge works meanwhile (`MergeGate`, from the first photo to the last one's write; 2027-01-02): beside the merge of the photos
+before, a direction took 12 to 23 s where it takes 2.2 by itself, and the phone was held still for it.
 
 The simulator has no camera and no motion: its stand-in phone turns a step to the left after each frame, and each
 frame is a made-up world all around (`Still/TestWorld.swift`), so that dev/crawl takes three frames, merges them and

@@ -331,6 +331,16 @@ public struct CameraControlPanel: View {
 
 /// What each of the camera's settings does, as they are set now: said over the picture once chosen (`SettingNotes`).
 @MainActor enum CameraNotes {
+    /// What is by hand of the exposure and the white as the camera opens, from the last time, in one note; none where all is the
+    /// camera's.
+    static func held(_ c: CameraControls, fps: Int) -> [SettingNote] {
+        var all: [String] = []
+        if c.shutter != .auto { all.append("shutter " + c.shutterLabel(fps: fps)) }
+        if c.iso > 0 { all.append("ISO \(c.iso)") }
+        if c.whiteBalance == .kelvin { all.append("white balance " + c.whiteBalanceLabel) }
+        return all.isEmpty ? [] : [.init("held." + all.joined(separator: "."), "As you left it", all.joined(separator: ", ") + ".")]
+    }
+
     static func now(_ model: CameraModel) -> [SettingNote] {
         let c = model.controls
         var all: [SettingNote] = []

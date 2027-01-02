@@ -117,6 +117,9 @@ final class PanoramaModel {
     @ObservationIgnored var looking: Rotation?
     /// Auto's reading of the motion: whether the camera is on the next point, and still enough. Not watched either.
     @ObservationIgnored private(set) var auto = PanoramaAuto()
+    /// The subject is close enough to move against what is behind it: how to turn the phone is said under the ring until the next
+    /// frame is taken.
+    private(set) var isClose = false
     /// Why a direction the camera looks at is not taken yet; nil when there is nothing to say.
     private(set) var waiting: Waiting?
     /// Where the camera looks is being read (a phone's motion; the simulator's stand-in phone).
@@ -538,7 +541,21 @@ final class PanoramaModel {
                             guide = g
                             point = g.targets().firstIndex { PanoramaGuide.angle($0.direction, seen.forward) < 1e-6 }
                         } else {
-                            guide = PanoramaGuide(first: seen, rows: rows, columns: columns, overlap: Self.overlap(lens))
+                            var share = Self.overlap(lens)
+                            #if !targetEnvironment(simulator)
+                            // A subject close by moves against what is behind it: the frames share more of each other.
+                            if let now = camera.lensNow, let nearest = now.nearest,
+                               let near = PanoramaSurvey.focused(lensPosition: Double(now.position), nearest: Double(nearest) / 100) {
+                                let close = PanoramaSurvey.overlap(share, near: near, focal: intrinsics.focal, across: columns)
+                                if close.overlap > share {
+                                    share = close.overlap
+                                    session.pano.notes.append(String(format: "the subject is about %.1f m away: it moves %.0f pixels between frames, which share %.0f %% of each other",
+                                                                     near, close.pixels, share * 100))
+                                    isClose = true
+                                }
+                            }
+                            #endif
+                            guide = PanoramaGuide(first: seen, rows: rows, columns: columns, overlap: share)
                         }
                     }
                     #if targetEnvironment(simulator)
@@ -642,6 +659,7 @@ final class PanoramaModel {
         sort()
         auto = PanoramaAuto()
         waiting = nil
+        isClose = false
         glanceLevel = nil
         plan = nil
         surveyed = []

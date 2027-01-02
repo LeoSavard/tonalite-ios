@@ -60,14 +60,16 @@ public struct SettingNotes: Sendable {
 extension View {
     /// Shows over this view's foot what the settings chosen in a menu do, once it is closed. `open`: a menu is; `now`: what
     /// is set, with what it does.
-    public func settingNotes(open: Bool, now: @escaping () -> [SettingNote], inset: CGFloat = 8) -> some View {
-        modifier(SettingNotesOverlay(open: open, now: now, inset: inset))
+    /// `say`: notes to show at once, whatever was said before, each time they change (what is held from the last time).
+    public func settingNotes(open: Bool, now: @escaping () -> [SettingNote], say: [SettingNote] = [], inset: CGFloat = 8) -> some View {
+        modifier(SettingNotesOverlay(open: open, now: now, say: say, inset: inset))
     }
 }
 
 private struct SettingNotesOverlay: ViewModifier {
     let open: Bool
     let now: () -> [SettingNote]
+    let say: [SettingNote]
     let inset: CGFloat
     @State private var notes = SettingNotes()
     @State private var shown: [SettingNote] = []
@@ -93,6 +95,11 @@ private struct SettingNotesOverlay: ViewModifier {
                     .identified("camera.note")
                     .transition(.opacity)
                 }
+            }
+            .onChange(of: say) { _, new in
+                guard !new.isEmpty, !open else { return }
+                withAnimation(.easeOut(duration: 0.2)) { shown = new }
+                AccessibilityNotification.Announcement(new.map { "\($0.name): \($0.words)" }.joined(separator: " ")).post()
             }
             .onChange(of: open) { _, open in
                 if open {

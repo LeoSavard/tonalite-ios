@@ -523,6 +523,8 @@ public final class CameraModel: ObservableObject {
         // Lock is meant for the focus found before this tap: it holds that, not the next one.
         if lockingFocus { focus(lens: record?.lens?.position ?? status.lensPosition) }
         record?.focus(at: point, hold: hold)
+        // A tap with the focus locked sets where it exposes alone: said, for the mark is the same (the owner, 2027-01-02).
+        if controls.focus == .manual { lockedTaps += 1 } else { lockedTaps = 0 }
         (focusedAt, focusTaps, focusing) = (point, focusTaps + 1, true)
         mark = (where_, hold)
         let current = where_
@@ -534,6 +536,8 @@ public final class CameraModel: ObservableObject {
     /// The focus slider beside the picture (FocusSlider.swift), since the last tap.
     @Published public var focusing = false
     public private(set) var focusTaps = 0
+    /// How many taps in a row found the focus locked.
+    @Published public private(set) var lockedTaps = 0
     /// Another control beside the picture was touched: what came with the tap stays its few seconds more.
     public func touchedFocus() { focusTaps += 1 }
     private var focusedAt = CGPoint(x: 0.5, y: 0.5)
@@ -844,6 +848,9 @@ public struct CameraView: View {
     /// "it's not obvious that the process takes two steps").
     @State private var recorded: String?
     @State private var recordedCount = 0
+    /// What was by hand as the camera opened, to be said over the picture, and whether it was.
+    @State private var held: [SettingNote] = []
+    @State private var saidHeld = false
     /// The phone is being turned: the layout is out of sight until the screen has its new shape (Turning.swift).
     @State private var turning = false
     @State private var recording = false
@@ -921,6 +928,9 @@ public struct CameraView: View {
             // The light is out when the camera opens, however it was left.
             if script == nil {
                 settings.record.controls.light = 0
+                // So is a lock of the focus, found for a shot of another day: a tap moved nothing and nothing said why (the owner,
+                // 2027-01-02: "the focus was locked from a previous session. That was not obvious").
+                settings.record.controls.focus = .auto
                 (model.bias, model.waveform, monitorView) = (CameraMemory.bias, CameraMemory.waveform, CameraMemory.monitorView)
             }
             model.start(lab: lab, settings: script?.settings ?? settings.record)
@@ -939,6 +949,11 @@ public struct CameraView: View {
                     try? await Task.sleep(for: .seconds(7))
                     if recordedCount == this { recorded = nil }
                 }
+            }
+            // What is by hand since the last time, said once as the camera opens: the shutter, the ISO, the white.
+            if script == nil, model.state == .standby, !saidHeld {
+                saidHeld = true
+                held = CameraNotes.held(model.controls, fps: model.fps)
             }
             if let script, scripted != script.id, model.state == .standby {
                 scripted = script.id
@@ -1007,6 +1022,9 @@ public struct CameraView: View {
                 }
             }
             .onChange(of: model.focusTaps) { compensating = true }
+            .onChange(of: model.lockedTaps) { _, n in
+                held = n == 1 ? [SettingNote("focus.locked", "Focus locked", "the tap set the exposure. Auto focuses by itself again.")] : []
+            }
             .overlay { if horizon, model.state != .starting { HorizonView(front: model.lens == .front) } }
             .overlay(alignment: .topTrailing) {
                 // The waveform, small, over the picture's corner; in the grid's place in the monitoring view.
@@ -1026,7 +1044,7 @@ public struct CameraView: View {
             }
             // What the settings just chosen do, once their menu is closed: over the chip at the foot (and the lenses, between
             // takes), and gone by itself.
-            .settingNotes(open: open != nil, now: { CameraNotes.now(model) }, inset: model.state == .recording ? 44 : 96)
+            .settingNotes(open: open != nil, now: { CameraNotes.now(model) }, say: held, inset: model.state == .recording ? 44 : 96)
             .overlay {
                 switch model.state {
                 case .starting: ProgressView("Starting the camera…").tint(Color.fg).foregroundStyle(Color.fg)

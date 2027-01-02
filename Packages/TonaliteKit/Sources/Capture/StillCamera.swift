@@ -83,6 +83,14 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var hold: CameraHandover.Hold?
     /// What shows the session, made before it runs, until the screen takes it (`previewLayer`). Under `lock`.
     private var shownBy: AVCaptureVideoPreviewLayer?
+    /// A slow shutter is set up on shorter frames (`expose`); the exposure of the shot where the picture shows another, and how many
+    /// stops brighter than its frames the picture is shown for it. Under `lock`.
+    private var smoothly = false
+    private var unseen: (seconds: Double, iso: Double)?
+    private var handLift = 0.0
+    private var lowLightShown = false
+    /// What a low light photo's picture is shown brighter by, now: on the frames' queue.
+    private var lowLift = 0.0
     /// Its screen has gone while it was opening. Under `lock`.
     private var givenUp = false
     private let frames = DispatchQueue(label: "still.frames", qos: .userInitiated)
@@ -144,6 +152,8 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private struct Pending {
         var after: Double
         var wantsDepth: Bool
+        /// Only a frame that shows this exposure, where the picture on the screen has another (`unseen`).
+        var asked: (seconds: Double, iso: Double)?
         var frames: [CaptureCamera: ShotWriter.Frame] = [:]
         var depth: ShotWriter.Depth?
         var failures: [String] = []
@@ -336,10 +346,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             for c in lensesAfter {
                 guard let dev = devices[c], let f = Self.rawFormats(dev, multi: false).first(where: { Self.holds($0, 30) }),
                       (try? dev.lockForConfiguration()) != nil else { continue }
-                dev.activeFormat = f
-                _ = dev.askForFramesOfItsFormat()
-                dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-                dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                try? dev.takeFormat(say) {
+                    dev.activeFormat = f
+                    _ = dev.askForFramesOfItsFormat()
+                    dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+                    dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                }
                 dev.unlockForConfiguration()
             }
             if !lensesAfter.isEmpty {
@@ -772,31 +784,35 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             guard steps[i] < held.count else { return false }
             let format = held[steps[i]]
             try dev.lockForConfiguration()
-            dev.activeFormat = format
+            defer { dev.unlockForConfiguration() }
+            try dev.takeFormat(say) { dev.activeFormat = format }
             // A camera that cuts its frames to a ratio (the front one): the format's own, lying (FrameShape.swift).
             if let shape = dev.askForFramesOfItsFormat() {
                 say("photo: \(c.label): \(shape.note)")
                 if shape.asked { lock.withLock { shapeWait.asked = true } }
             }
             let each = CMTime(value: 1, timescale: CMTimeScale(rate))
-            dev.activeVideoMinFrameDuration = each
-            // One camera: the exposure may stretch to 1/15 s in the dark rather than the ISO climbing. Several
-            // cameras keep one fixed rate, so that their frames stay together.
-            dev.activeVideoMaxFrameDuration = !multi && rate > Self.slowest && Self.holds(format, Self.slowest)
-                ? CMTime(value: 1, timescale: CMTimeScale(Self.slowest)) : each
-            if c == .main, depthWay == .throughLidarCamera, let depth = Self.largestDepth(format) { dev.activeDepthDataFormat = depth }
-            dev.unlockForConfiguration()
+            try dev.takeFormat(say) {
+                dev.activeVideoMinFrameDuration = each
+                // One camera: the exposure may stretch to 1/15 s in the dark rather than the ISO climbing. Several
+                // cameras keep one fixed rate, so that their frames stay together.
+                dev.activeVideoMaxFrameDuration = !multi && rate > Self.slowest && Self.holds(format, Self.slowest)
+                    ? CMTime(value: 1, timescale: CMTimeScale(Self.slowest)) : each
+                if c == .main, depthWay == .throughLidarCamera, let depth = Self.largestDepth(format) { dev.activeDepthDataFormat = depth }
+            }
         }
         if depthWay == .beside, let lidar {
             let formats = lidar.formats.filter { $0.isMultiCamSupported && !$0.supportedDepthDataFormats.isEmpty && Self.holds($0, rate) }
             guard let format = formats.min(by: { Self.area($0) < Self.area($1) }), let depth = Self.largestDepth(format) else { return false }
             try lidar.lockForConfiguration()
-            lidar.activeFormat = format
-            lidar.activeDepthDataFormat = depth
+            defer { lidar.unlockForConfiguration() }
             let each = CMTime(value: 1, timescale: CMTimeScale(rate))
-            lidar.activeVideoMinFrameDuration = each
-            lidar.activeVideoMaxFrameDuration = each
-            lidar.unlockForConfiguration()
+            try lidar.takeFormat(say) {
+                lidar.activeFormat = format
+                lidar.activeDepthDataFormat = depth
+                lidar.activeVideoMinFrameDuration = each
+                lidar.activeVideoMaxFrameDuration = each
+            }
         }
         return true
     }
@@ -1090,8 +1106,16 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     /// Holds the main camera's exposure as `handExposure` says, so the picture shows it (a long exposure's frames are
     /// shown one at a time); nil for both gives the camera its own exposure again.
-    public func expose(seconds: Double?, iso: Float?) {
-        lock.withLock { handExposed = seconds == nil && iso == nil ? nil : (seconds, iso) }
+    ///
+    /// `smooth`: a shutter longer than `ExposureByHand.smooth` is not shown as it is: the picture's frames are shorter and as bright, and
+    /// the shot sets its own exposure as it is taken (`unseen`). Nil: as it was last asked.
+    public func expose(seconds: Double?, iso: Float?, smooth: Bool? = nil) {
+        let smooth = lock.withLock { () -> Bool in
+            handExposed = seconds == nil && iso == nil ? nil : (seconds, iso)
+            if let smooth { smoothly = smooth }
+            (unseen, handLift) = (nil, 0)
+            return smoothly
+        }
         // Fast flash: the photo format is iOS's to expose; the hand's is set when the frames are back (`disarm`).
         if lock.withLock({ photoFormatHeld }) { return }
         guard let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
@@ -1107,10 +1131,34 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             ownExposure = Self.own(dev)
             ownLongestFrame = dev.activeVideoMaxFrameDuration
         }
-        guard let hand = handExposure(seconds: seconds, iso: iso), dev.isExposureModeSupported(.custom) else { return }
+        guard var hand = handExposure(seconds: seconds, iso: iso), dev.isExposureModeSupported(.custom) else { return }
+        if smooth, hand.seconds > ExposureByHand.smooth * 1.01 {
+            // The light of all of it: a long exposure's frames share it.
+            let shown = ExposureByHand.preview(light: max(seconds ?? 0, hand.seconds) * Double(hand.iso), isos: Double(isoRange.lowerBound)...Double(isoRange.upperBound))
+            lock.withLock { (unseen, handLift) = ((hand.seconds, Double(hand.iso)), shown.lift) }
+            hand = (shown.seconds, Float(shown.iso))
+            if let t = ownLongestFrame, dev.activeVideoMaxFrameDuration > t { dev.activeVideoMaxFrameDuration = t }
+        }
         let frame = CMTime(seconds: max(hand.seconds, 1.0 / 30), preferredTimescale: 1_000_000)
         if frame > dev.activeVideoMaxFrameDuration { dev.activeVideoMaxFrameDuration = frame }
         dev.setExposureModeCustom(duration: CMTime(seconds: hand.seconds, preferredTimescale: 1_000_000), iso: hand.iso)
+    }
+
+    /// The low light mode is on the screen: its picture is shown as bright as its photo will be (`lift`).
+    public func showsLowLight(_ on: Bool) { lock.withLock { lowLightShown = on } }
+
+    /// How many stops brighter than its frames the picture is to be shown: what a slow shutter's shorter frames lack, or a low
+    /// light photo's. On the frames' queue, for each of them.
+    public func lift() -> Double {
+        let (hand, lowLight, byHand) = lock.withLock { (handLift, lowLightShown, handExposed != nil) }
+        guard lowLight, !byHand, let dev = devices[.main] else {
+            lowLift = 0
+            return hand
+        }
+        let atItsEnd = dev.iso >= dev.activeFormat.maxISO * 0.97 && dev.exposureDuration.seconds >= dev.activeVideoMaxFrameDuration.seconds * 0.93
+        // Over a third of a second, so that it glides.
+        lowLift += (ExposureByHand.lowLightLift(offset: Double(dev.exposureTargetOffset), atItsEnd: atItsEnd) - lowLift) * 0.2
+        return lowLift
     }
 
     /// A long exposure of `seconds` (Still's Stack): the main camera's frames, each as long as a frame may be, at
@@ -2020,9 +2068,23 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let angle = rotation.map { Int($0.videoRotationAngleForHorizonLevelCapture.rounded()) } ?? 90
         let orientation = Self.tiffOrientation(rotation: angle)
         let inSession = depthWay == .throughLidarCamera || depthWay == .beside
-        lock.withLock { pending = Pending(after: now, wantsDepth: inSession) }
+        // A slow shutter the picture is not showing: set for the shot, and the picture's again after it.
+        let slow = lock.withLock { unseen }
+        lock.withLock { pending = Pending(after: now, wantsDepth: inSession, asked: slow) }
+        func setSlow() {
+            guard let slow, let dev = devices[.main], (try? dev.lockForConfiguration()) != nil else { return }
+            defer { dev.unlockForConfiguration() }
+            let frame = CMTime(seconds: slow.seconds, preferredTimescale: 1_000_000)
+            if frame > dev.activeVideoMaxFrameDuration { dev.activeVideoMaxFrameDuration = frame }
+            dev.setExposureModeCustom(duration: frame, iso: min(max(Float(slow.iso), isoRange.lowerBound), isoRange.upperBound))
+        }
+        setSlow()
+        defer { if slow != nil, let hand = lock.withLock({ handExposed }) { expose(seconds: hand.seconds, iso: hand.iso) } }
         var got: Pending?
-        for _ in 0..<100 {
+        // Two seconds, and for a slow shutter as long as six of its frames more; asked for again halfway.
+        let looks = 100 + Int((slow?.seconds ?? 0) * 6 / 0.02)
+        for look in 0..<looks {
+            if slow != nil, look == looks / 2 { setSlow() }
             got = lock.withLock { () -> Pending? in
                 guard let p = pending, p.frames.count == cameras.count, !p.wantsDepth || p.depth != nil else { return nil }
                 pending = nil
@@ -2038,7 +2100,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                 defer { pending = nil }
                 return pending
             }
-            guard let g = got, g.frames[.main] != nil else { throw err("no frame came from the main camera") }
+            guard let g = got, g.frames[.main] != nil else {
+                throw err(slow == nil ? "no frame came from the main camera" : "The camera did not take the shutter asked for. Try again.")
+            }
             for c in cameras where g.frames[c] == nil { shotNotes.append("no frame came from the \(c.label) camera") }
             if g.wantsDepth, g.depth == nil { shotNotes.append("depth: no map came") }
         }
@@ -2475,7 +2539,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         session.sessionPreset = .inputPriority
         let writes = session.canAddOutput(f.video)
         if writes { session.addOutput(f.video) }
-        f.kept.restore()
+        f.kept.restore(say)
         tried("the camera did not take its frames back after the flash") { session.commitConfiguration() }
         if let conn = f.video.connection(with: .video) {
             if conn.isVideoStabilizationSupported { conn.preferredVideoStabilizationMode = .off }
@@ -2499,7 +2563,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             lock.withLock { reviving = false }
         } else {
             session.stopRunning()
-            f.kept.restore()
+            f.kept.restore(say)
             do { try rawFrames() } catch { said.append("after the flash: \((error as NSError).localizedDescription)") }
             said.append("after the flash: " + bringBack(why: "after the flash").note)
         }
@@ -2831,7 +2895,12 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             camera = lens
         }
         let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
-        let wanted = lock.withLock { pending.map { $0.frames[camera] == nil && t >= $0.after } ?? false }
+        let (wanted, asked) = lock.withLock { (pending.map { $0.frames[camera] == nil && t >= $0.after } ?? false, pending?.asked) }
+        if wanted, let asked {
+            let exif = CMGetAttachment(sb, key: kCGImagePropertyExifDictionary, attachmentModeOut: nil) as? [String: Any]
+            guard Bracketing.shows(seconds: (exif?[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue,
+                                   iso: (exif?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue, asked: asked) else { return }
+        }
         guard wanted, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
         do {
             let frame = try copyFrame(pb, sb: sb, camera: camera, time: t)
@@ -2934,7 +3003,7 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         // The LiDAR's session is gone (released at the end of `depthAlone`) before the cameras' starts again, in the
         // format they had, their frames 'btp2' again.
         if depthWay == .after {
-            format?.restore()
+            format?.restore(say)
             do { try rawFrames() } catch { said.append("after the depth: \((error as NSError).localizedDescription)") }
         }
         said.append("after the depth: " + bringBack(why: "after the depth").note)
@@ -2961,8 +3030,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let catcher = DepthCatcher()
         if let best = lidar.formats.filter({ Self.largestDepth($0) != nil }).min(by: { Self.area($0) < Self.area($1) }),
            let format = Self.largestDepth(best), (try? lidar.lockForConfiguration()) != nil {
-            lidar.activeFormat = best
-            lidar.activeDepthDataFormat = format
+            try? lidar.takeFormat(say) {
+                lidar.activeFormat = best
+                lidar.activeDepthDataFormat = format
+            }
             lidar.unlockForConfiguration()
         }
         // The camera's own output goes too: the LiDAR camera's format has no 'btp2' for it.
@@ -2994,7 +3065,9 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if fits { session.addInput(camera) }
         let writes = session.canAddOutput(video)
         if writes { session.addOutput(video) }
-        kept.restore()
+        kept.restore(say)
+        // What a hand holds of the exposure went with the format.
+        if let hand = lock.withLock({ handExposed }) { expose(seconds: hand.seconds, iso: hand.iso) }
         tried("the camera did not take its own camera back after the depth") { session.commitConfiguration() }
         guard fits, writes else { return (depth, false, notes + ["after the depth: the session refuses its camera back"]) }
         if let conn = video.connection(with: .video) {
@@ -3030,13 +3103,15 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             (device, format, shortest, longest) = (d, d.activeFormat, d.activeVideoMinFrameDuration, d.activeVideoMaxFrameDuration)
         }
 
-        func restore() {
+        func restore(_ say: (String) -> Void) {
             guard (try? device.lockForConfiguration()) != nil else { return }
             defer { device.unlockForConfiguration() }
-            device.activeFormat = format
-            _ = device.askForFramesOfItsFormat()
-            device.activeVideoMinFrameDuration = shortest
-            device.activeVideoMaxFrameDuration = longest
+            try? device.takeFormat(say) {
+                device.activeFormat = format
+                _ = device.askForFramesOfItsFormat()
+                device.activeVideoMinFrameDuration = shortest
+                device.activeVideoMaxFrameDuration = longest
+            }
         }
     }
 
@@ -3059,8 +3134,10 @@ public final class StillCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         if let best = lidar.formats.filter({ Self.largestDepth($0) != nil }).min(by: { Self.area($0) < Self.area($1) }),
            let depth = Self.largestDepth(best) {
             try lidar.lockForConfiguration()
-            lidar.activeFormat = best
-            lidar.activeDepthDataFormat = depth
+            try lidar.takeFormat(say) {
+                lidar.activeFormat = best
+                lidar.activeDepthDataFormat = depth
+            }
             lidar.unlockForConfiguration()
         }
         out.isFilteringEnabled = false

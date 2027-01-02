@@ -46,6 +46,9 @@ final class PhotoSession {
     var seconds: Double?
     var iso: Float?
     var scope: ScopeTool?
+    /// A slow shutter's picture as the shutter takes it, a frame at a time; else its frames are quick, and as bright (Still's
+    /// ExposureByHand; the owner, 2027-01-02).
+    var slowPreview = false
     /// The exposure's compensation, in stops, which Camera Control sets.
     var bias: Float = 0
     @ObservationIgnored fileprivate var last: PhotoModel.LastShot?
@@ -162,6 +165,19 @@ final class PhotoModel {
     var merging: String? { shotMerge.step }
     var mergeShare: Double { shotMerge.share }
     private let stopFlag = StopFlag()
+    /// A single photo's shutter is set up on quick frames (`PhotoSession.slowPreview`): not a series', whose first frames are the
+    /// picture's own, nor a panorama's.
+    @ObservationIgnored private var setsUpSmoothly = false
+    /// The new camera's picture was on the screen before it had said it was open.
+    @ObservationIgnored private var seenEarly = false
+    /// The shutter takes low light: the picture is shown as bright as its photo will be.
+    var lowLight = false {
+        didSet {
+            #if !targetEnvironment(simulator)
+            camera?.showsLowLight(lowLight)
+            #endif
+        }
+    }
     /// The exposure by hand, applied again when the camera opens.
     private var hand: (seconds: Double?, iso: Float?) = (nil, nil)
     private var camera: StillCamera?
@@ -276,8 +292,12 @@ final class PhotoModel {
         #if targetEnvironment(simulator)
         return false
         #else
-        guard state == .ready, !forPanorama, opening == nil, lost == nil, let camera else { return false }
-        return camera.adopt(.init(threeCameras: threeCameras, depth: depth, lens: lens, series: series))
+        guard state == .ready, !forPanorama, opening == nil, lost == nil, let camera,
+              camera.adopt(.init(threeCameras: threeCameras, depth: depth, lens: lens, series: series)) else { return false }
+        setsUpSmoothly = !series && !threeCameras
+        // A series begins with the hand's own exposure: the picture has it again, or a single photo's its quicker frames.
+        if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
+        return true
         #endif
     }
 
@@ -308,6 +328,9 @@ final class PhotoModel {
     func start(threeCameras: Bool, depth: Bool, lens: CaptureCamera = .main, series: Bool = false, panoramaLens: CaptureCamera? = nil) {
         state = .starting
         forPanorama = panoramaLens != nil
+        // What merges behind it leaves it two cores.
+        Parallel.limit = max(2, ProcessInfo.processInfo.activeProcessorCount - 2)
+        setsUpSmoothly = !series && !threeCameras && panoramaLens == nil
         openings += 1
         openLens = panoramaLens ?? lens
         notes = []
@@ -336,9 +359,28 @@ final class PhotoModel {
         (inPhotoFormat, lightDeclined, lightByItself) = (false, false, false)
         opening?.giveUp()
         opening = cam
+        seenEarly = false
+        // The picture in colour, once its kernels are ready; until then the camera's own shows (`-photo.colour NO`:
+        // it alone). Seen on the owner's phone, 2026-12-24: through every change of mode and two depth photos,
+        // 44 to 49 of the frames drawn in two seconds shown.
+        let inColour = UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour")
         Task {
             do {
-                try await CameraCalls.run { try cam.open() }
+                // Opened while the picture in colour is made, which then has the camera's first frame: made after it, it was a tenth of a
+                // second of each change of lens (the phone's own test, 2027-01-01).
+                async let opened: Void = CameraCalls.run { try cam.open() }
+                let m = inColour ? await Self.monitor(on: StillMonitor.makeLayer(), shown: Self.shownHandler(self, cam)) : nil
+                if let m {
+                    if opening === cam {
+                        monitor = m
+                        showLook()
+                        followScreen(m)
+                        // Under the last camera's picture at once; with none, once the camera says how its picture lies.
+                        if before != nil { colour = m.layer }
+                        Self.draw(cam, on: m, stillScope)
+                    } else { m.end() }
+                }
+                try await opened
                 // Its screen went, or asked for another, while it opened: nobody else would close it, and it ran on with the
                 // phone's green light lit (the owner, 2026-12-30: "it stays on anytime I've used the camera").
                 guard opening === cam else {
@@ -350,6 +392,7 @@ final class PhotoModel {
                 camera = cam
                 cam.setFastFlash(UserDefaults.standard.bool(forKey: PhotoOptions.fastFlashKey))
                 cam.setFlash(flash)
+                cam.showsLowLight(lowLight)
                 previewLight = false
                 if PhotoSession.shared.bias != 0 { cam.setBias(PhotoSession.shared.bias) }
                 let layer = cam.previewLayer()
@@ -385,7 +428,12 @@ final class PhotoModel {
                     panorama.open(lens: lens, fieldOfView: cam.fieldOfView, size: cam.frameSize, camera: cam)
                 }
                 state = .ready
-                PhotoModel.log("photo: ready")
+                PhotoModel.log("photo: ready; the colour picture: " + (m == nil ? "none" : seenEarly ? "on the screen" : "on its way"))
+                if let m { colour = m.layer }
+                if m == nil || seenEarly {
+                    before = nil
+                    seen()
+                }
                 // The last picture goes when this one's is seen; at the latest in a second, whatever keeps it.
                 if before != nil {
                     Task {
@@ -394,29 +442,7 @@ final class PhotoModel {
                     }
                 }
                 if hand.seconds != nil || hand.iso != nil { expose(seconds: hand.seconds, iso: hand.iso) }
-                Self.draw(cam, on: nil, stillScope)
-                // The picture in colour, once its kernels are ready; until then the camera's own shows (`-photo.colour NO`:
-                // it alone). Seen on the owner's phone, 2026-12-24: through every change of mode and two depth photos,
-                // 44 to 49 of the frames drawn in two seconds shown.
-                guard UserDefaults.standard.object(forKey: "photo.colour") == nil || UserDefaults.standard.bool(forKey: "photo.colour") else {
-                    before = nil
-                    seen()
-                    return
-                }
-                let over = StillMonitor.makeLayer()
-                PhotoModel.log("photo: the colour picture is being made ready")
-                let m = await Self.monitor(on: over, shown: Self.shownHandler(self, cam))
-                PhotoModel.log("photo: the colour picture: " + (m == nil ? "none" : "ready"))
-                if let m, camera === cam {
-                    monitor = m
-                    showLook()
-                    followScreen(m)
-                    colour = m.layer
-                    Self.draw(cam, on: m, stillScope)
-                } else if camera === cam {
-                    before = nil
-                    seen()
-                }
+                if m == nil { Self.draw(cam, on: nil, stillScope) }
             } catch {
                 // Why, in the log: what iOS refuses means nothing to a person holding a camera.
                 let why = (error as NSError).localizedDescription
@@ -424,6 +450,8 @@ final class PhotoModel {
                 guard opening === cam else { return }
                 opening = nil
                 before = nil
+                monitor?.end()
+                (monitor, colour) = (nil, nil)
                 state = .failed(why.contains("access") ? "Tonalité isn't allowed to use the camera. Allow it in Settings, under Privacy."
                                 : "The camera didn't start. Leave it and open it again.")
             }
@@ -486,7 +514,10 @@ final class PhotoModel {
     nonisolated private static func shownHandler(_ model: PhotoModel, _ cam: StillCamera) -> @Sendable () -> Void {
         { [weak model, weak cam] in
             Task { @MainActor in
-                guard let model, let cam, model.camera === cam else { return }
+                guard let model, let cam else { return }
+                // Before the camera has said it is open: taken note of, and done as it does.
+                if model.opening === cam { model.seenEarly = true }
+                guard model.camera === cam else { return }
                 model.before = nil
                 model.seen()
             }
@@ -495,8 +526,9 @@ final class PhotoModel {
 
     /// The camera's frames to the monitor, on the frames' queue (made here for the reason `say` is).
     nonisolated private static func draw(_ cam: StillCamera, on m: StillMonitor?, _ scope: StillScope) {
-        cam.show {
-            m?.draw($0)
+        // Holding no camera (Handler.swift): it keeps this.
+        cam.show { [weak cam] in
+            m?.draw($0, lift: cam?.lift() ?? 0)
             scope.read($0)
         }
     }
@@ -517,7 +549,10 @@ final class PhotoModel {
     /// `changing`: for another camera at once, whose picture this one's waits for (`before`).
     func stop(changing: Bool = false) {
         if !panorama.isEmpty { finishPanorama() }
-        if !changing { before = nil }
+        if !changing {
+            before = nil
+            Parallel.limit = nil
+        }
         panorama.close()
         rotationWatch = nil
         rotation = nil
@@ -607,7 +642,8 @@ final class PhotoModel {
     func expose(seconds: Double?, iso: Float?) {
         hand = (seconds, iso)
         guard let cam = camera else { return }
-        CameraCalls.set { cam.expose(seconds: seconds, iso: iso) }
+        let smooth = setsUpSmoothly && !PhotoSession.shared.slowPreview
+        CameraCalls.set { cam.expose(seconds: seconds, iso: iso, smooth: smooth) }
     }
 
     /// The shutter. With `series`, a bracket or a burst of the main camera's frames, merged at once.
@@ -1067,7 +1103,9 @@ struct PhotoModeView: View {
     /// series puts out).
     private var lens: CaptureCamera { series != nil || !threeCameras ? CaptureCamera(rawValue: photoLens) ?? .main : .main }
 
-    var body: some View {
+    var body: some View { follows(screen) }
+
+    private var screen: some View {
         // To the screen's edges (the owner, 2026-12-25: "being mindful of the Dynamic Island and the screen's curved
         // corners"): the way back beside the island, the same place as in video (Capture's CameraEdges), the rest under it.
         GeometryReader { g in
@@ -1133,8 +1171,12 @@ struct PhotoModeView: View {
             exposureMenu = nil
             if !panoramaOn { panoramaOptions = false }
         }
-        // A merge behind the camera waits while it takes something (MergeQueue.swift).
-        .onChange(of: model.state == .taking || model.state == .exposing || model.panorama.taking) { _, on in MergeGate.shared.capturing(on) }
+        // A merge behind the camera waits while it takes something (MergeQueue.swift), and for the whole of a panorama: its frames are
+        // merged as it goes, and beside another merge each took five times as long, the phone held still for it (the owner,
+        // 2027-01-02: "now it asks to hold still for a very long time because it's saving files").
+        .onChange(of: model.state == .taking || model.state == .exposing || !model.panorama.isEmpty) { _, on in
+            MergeGate.shared.capturing(on, whole: !model.panorama.isEmpty)
+        }
         .onChange(of: scope) { model.watch(scope != nil) }
         .onChange(of: flash) { model.setFlash(flash) }
         .onChange(of: fastFlash) { model.setFastFlash(fastFlash) }
@@ -1152,6 +1194,11 @@ struct PhotoModeView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { turns += 1 }
         }
+    }
+
+    /// What the camera follows of the choices made on its screen (apart from it: one expression of both was too long to compile).
+    private func follows(_ screen: some View) -> some View {
+        screen
         // A long shutter kept from a single photo, or longer than this lens's frames may be: the mode stays, and the shutter is
         // the camera's own again.
         .onChange(of: longRefused, initial: true) { _, on in if on { session.seconds = nil } }
@@ -1161,6 +1208,8 @@ struct PhotoModeView: View {
                 model.panoramaShutter(hold: hold, vary: vary, keep: keepFrames)
             }
         }
+        .onChange(of: series, initial: true) { model.lowLight = series == .lowLight }
+        .onChange(of: session.slowPreview) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: seconds) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: iso) { model.expose(seconds: seconds, iso: iso) }
         .onChange(of: scenePhase) {
@@ -1307,10 +1356,27 @@ struct PhotoModeView: View {
     /// The compensation can be set: the camera chooses the exposure, and no panorama holds it.
     private var compensates: Bool { session.seconds == nil && session.iso == nil && !panoramaOn && !model.inPhotoFormat }
 
+    /// The shutter by hand is longer than the picture's frames are while a photo is set up.
+    private var slowShutter: Bool { takesLong && (seconds ?? 0) > ExposureByHand.smooth * 1.01 }
+
+    /// The picture as the slow shutter takes it, or moving with the phone.
+    private var slowPreviewButton: some View {
+        Button { session.slowPreview.toggle() } label: {
+            Image(systemName: "timer").font(.system(size: 18))
+                .foregroundStyle(session.slowPreview ? Color.pick : Color.fg).shadow(color: .black.opacity(0.7), radius: 2)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show the picture at the shutter's speed")
+        .accessibilityAddTraits(session.slowPreview ? .isSelected : [])
+        .identified("photo.slowPreview")
+    }
+
     /// The switches over the picture's top.
     @ViewBuilder private var glyphs: some View {
         HStack(alignment: .top) {
             horizonButton
+            if slowShutter { slowPreviewButton }
             if compensates { compensationButton }
             // The bulb comes on the flash's far side: the flash's glyph stays where it is (the owner, 2026-12-27).
             if flashOffered, flash != .off { previewLightButton }
@@ -1467,6 +1533,9 @@ struct PhotoModeView: View {
         if let seconds, long {
             all.append(.init("photo.long.\(seconds)", topic: "photo.long", "Long exposure",
                              "frames of \(HandExposure.label(seconds: model.longestFrame)) added up to \(HandExposure.label(seconds: seconds)); hold the phone still."))
+        }
+        if slowShutter {
+            all.append(.init("photo.slow.\(seconds ?? 0)", topic: "photo.slow", "Slow shutter", "the picture moves as usual meanwhile; the timer shows it as it is taken."))
         }
         switch threeCameras ? nil : series {
         case .bracket: all.append(.init("photo.hdr", "HDR", "a few photos, some brighter and some darker, merged into one."))
@@ -1984,8 +2053,9 @@ struct PhotoModeView: View {
                 return model.layer?.layerPointConverted(fromCaptureDevicePoint: point)
                 #endif
             }
-            if let waiting = model.panorama.waiting {
-                Text(waiting.words)
+            // Close by, how the phone is turned matters more than anything the merge can do.
+            if let words = model.panorama.waiting?.words ?? (model.panorama.isClose && model.panorama.frames.count == 1 ? "Close: turn the phone, don’t move it" : nil) {
+                Text(words)
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Color.ground.opacity(0.7), in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
@@ -2059,8 +2129,6 @@ struct PhotoModeView: View {
                             .identified("photo.frames")
                     }
                     .padding(10)
-                } else {
-                    ProgressView().tint(Color.fg)
                 }
             case .exposing:
                 if let sum = model.stackShown(mirrored: lens == .front) {
@@ -2135,6 +2203,9 @@ struct PhotoModeView: View {
                     .overlay(Circle().stroke(Color.fg, lineWidth: 3).padding(-6))
                     .shadow(color: .black.opacity(panoramaOn ? 0.35 : 0), radius: 4)
                     .opacity(model.state == .ready && !model.panorama.taking ? 1 : 0.4)
+                    // At work, on the button itself and not over the picture (the owner, 2027-01-02: "The wait would feel less long if the
+                    // shutter button was animated instead of the spinning in the centre of the screen").
+                    .overlay { if model.state == .taking { ShutterAtWork() } }
             }
             .disabled(model.state != .ready || model.panorama.taking || model.merging != nil)
             .accessibilityLabel(panoramaOn ? "Take a panorama's frame" : long ? "Take a long exposure"
@@ -2214,6 +2285,26 @@ private struct FocusMark: View {
                 guard !Task.isCancelled else { return }
                 gone()
             }
+    }
+}
+
+/// The shutter while its photo is taken, with its depth: the button presses in and a light goes round it.
+private struct ShutterAtWork: View {
+    @State private var round = false
+    @State private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.fg).frame(width: 64, height: 64).scaleEffect(pressed ? 0.8 : 1)
+            Circle().trim(from: 0, to: 0.28).stroke(Color.fg, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .frame(width: 76, height: 76).rotationEffect(.degrees(round ? 270 : -90))
+        }
+        .onAppear {
+            withAnimation(.spring(duration: 0.2)) { pressed = true }
+            if !still { withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) { round = true } }
+        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -46,6 +46,7 @@ import Metal
 import Video
 import MetalKernels
 import RawIngest
+import Still
 import UIKit
 
 public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate,
@@ -254,6 +255,8 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     /// Starts the camera and makes the developer from its first frame; with a preview, starts developing for it.
     /// Why the camera's frames are not read, if they are not (on the frames' queue).
     private var refusedFrame: String?
+    /// The frames counted for a tap's exposure (`meterSpot`), on the frames' queue.
+    private var spotCount = 0
 
     public func open() throws {
         events.write("recorders", ["alive": Recorder.alive.withLock { Recorder.count }, "footprintMB": Telemetry.footprint() / 1_000_000])
@@ -355,7 +358,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             session.addOutput(video)
         }
         try cam.lockForConfiguration()
-        cam.activeFormat = format
+        do { try cam.takeFormat(say) { cam.activeFormat = format } } catch {
+            cam.unlockForConfiguration()
+            throw error
+        }
         // A camera that cuts its frames to a ratio (the front one): the format's own, lying (FrameShape.swift).
         if let shape = cam.askForFramesOfItsFormat() {
             say("\(settings.camera.label) camera: \(shape.note)")
@@ -768,8 +774,10 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
             guard session.canAddConnection(c) else { throw err("the session refuses the depth connection") }
             session.addConnection(c)
             try plan.device.lockForConfiguration()
-            plan.device.activeFormat = plan.format
-            plan.device.activeDepthDataFormat = plan.depth
+            try? plan.device.takeFormat(say) {
+                plan.device.activeFormat = plan.format
+                plan.device.activeDepthDataFormat = plan.depth
+            }
             let each = CMTime(value: 1, timescale: CMTimeScale(plan.fps))
             plan.device.activeVideoMinFrameDuration = each
             plan.device.activeVideoMaxFrameDuration = each
@@ -904,7 +912,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     /// with `hold`, then hold the exposure where it settles (the focus has its own lock).
     /// Not `exposing`: the focus alone.
     public func focus(at point: CGPoint, hold: Bool = false, exposing: Bool = true) {
-        cameraControl?.focus(at: Self.sensorPoint(point, framesStand: outputSize.width < outputSize.height), hold: hold, exposing: exposing)
+        cameraControl?.focus(at: Self.sensorPoint(point, framesStand: outputSize.width < outputSize.height), inFrame: point, hold: hold, exposing: exposing)
     }
 
     /// A place in the frame as it comes, as the camera wants it: across and down its sensor lying, the phone's top to
@@ -1268,6 +1276,7 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                                         "redAndBlueChangedOver": Btp2Frame.reading(pattern: info.sensorPattern)?.turned ?? false])
             }
             latest = info
+            meterSpot(pb, info)
             if keepSample { sample = (info, pb) }
         }
         var take = lock.withLock { recording && !finished }
@@ -1567,6 +1576,21 @@ public final class Recorder: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                                    intrinsics: nil), status: why)
         }
         events.write("drop", ["reason": why, "pts": CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb)), "phase": take ? "recording" : "standby"])
+    }
+
+    /// The place a tap gave, read on one frame in four (SpotMeter.swift), on the frames' queue.
+    private func meterSpot(_ pb: CVPixelBuffer, _ f: Btp2Frame) {
+        spotCount &+= 1
+        guard spotCount % 4 == 0, let control = cameraControl, let at = control.spotToRead else { return }
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let (w, h, row) = (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb), CVPixelBufferGetBytesPerRow(pb))
+        // Only its greens are read: on the one diagonal of each block or on the other, by the sensor's pattern.
+        let pattern: [UInt8] = f.sensorPattern == 1 || f.sensorPattern == 2 ? [1, 0, 2, 1] : [2, 1, 1, 0]
+        guard let base = CVPixelBufferGetBaseAddress(pb),
+              let stops = SpotMeter.stops(UnsafeRawBufferPointer(start: base, count: row * h), width: w, height: h, bytesPerRow: row, pattern: pattern,
+                                          black: Double(f.black), white: Double(f.white), at: (Double(at.x), Double(at.y))) else { return }
+        control.spotRead(stops)
     }
 
     /// Times the capture stage's packing on a frame from the camera, before the take.

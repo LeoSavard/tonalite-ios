@@ -160,7 +160,7 @@ private func spdx(_ expression: String) -> [String] {
         }
         // The works sources say they come from.
         for (marker, id) in [("vkdt", "vkdt"), ("colour-science", "colour-science"), ("ACES", "aces"),
-                             ("Inter Display", "inter"), ("translated by naga", "naga"), ("OKLab", "oklab"),
+                             ("Inter Display", "inter"), ("OKLab", "oklab"),
                              ("Jakob", "jakob-hanika"), ("tonality-nle", "tonality-nle"), ("tonality-editor", "tonality-editor")]
         where contents.contains(marker) {
             #expect(ids.contains(id), "\(path) names \(marker), not credited as \(id)")

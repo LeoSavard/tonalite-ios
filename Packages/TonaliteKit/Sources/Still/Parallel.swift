@@ -10,7 +10,17 @@ public enum Parallel {
     /// as it is, unchecked. Dispatch's `concurrentPerform` asks for a closure that is safe to send; one that captures
     /// a pointer is a warning from it on a Mac and an error on Linux (Swift 6.3.3), where a module with such a loop
     /// did not compile.
-    public static func each(_ n: Int, _ body: (Int) -> Void) { each(n, atMost: most, body) }
+    public static func each(_ n: Int, _ body: (Int) -> Void) { each(n, atMost: most ?? limit, body) }
+
+    /// At most this many at once while something else needs the processor: the photo camera on the screen has two cores left to it
+    /// (the owner, 2027-01-02, of low light photos one after another: "After 4 or 5 shutter presses it chugs a little"). Nil, every
+    /// core. From any thread, for the loops begun after it.
+    public static var limit: Int? {
+        get { lock.withLock { held } }
+        set { lock.withLock { held = newValue.map { max(1, $0) } } }
+    }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var held: Int?
 
     /// The same, `atMost` of them at once (nil: every core).
     static func each(_ n: Int, atMost most: Int?, _ body: (Int) -> Void) {

@@ -248,6 +248,23 @@ public struct PanoramaSurvey: Sendable, Equatable {
                     parallaxPixels: parallax, notes: notes)
     }
 
+    /// How far what the lens is focused on is, from where the lens is: 0 the nearest it focuses, `nearest` metres away. The reciprocal of
+    /// the distance falls in a line to nothing at 0.86, the far end: three photos of the main lens with the LiDAR's distance beside
+    /// them, its lens at 0.64, were 0.87 m from what this says is 0.9 (the owner's phone, 2027-01-02). Nil where it is far, or not said.
+    public static func focused(lensPosition: Double, nearest: Double) -> Double? {
+        guard nearest > 0, lensPosition.isFinite else { return nil }
+        let dioptres = (1 - max(lensPosition, 0) / 0.86) / nearest
+        return dioptres > 0.1 ? 1 / dioptres : nil
+    }
+
+    /// The share neighbouring frames need where the subject is `near` metres away and the rest far: `overlap`, the lens's own, and more
+    /// the more the subject moves against what is behind it as the phone turns (the owner, 2027-01-02: "there should be more frames
+    /// required to properly scan it. The focus distance could be used as a marker that a subject is close"), with how many pixels that is.
+    public static func overlap(_ overlap: Double, near: Double, focal: Double, across: Double) -> (overlap: Double, pixels: Double) {
+        let pixels = focal * 2 * 0.08 * sin(across * (1 - overlap) / 2) * max(1 / near - 0.2, 0)
+        return (pixels > 40 ? min(0.55, max(overlap, overlap + 0.2)) : pixels > 8 ? min(0.5, max(overlap, overlap + 0.1)) : overlap, pixels)
+    }
+
     /// The camera's own exposure, split again for a panorama taken with no survey.
     public struct Split: Sendable, Equatable {
         public var exposureSeconds: Double

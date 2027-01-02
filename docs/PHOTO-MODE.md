@@ -158,12 +158,20 @@ colour, 0.5 to 0.75 s: iOS's stop of the old session 0.09 to 0.19 s, its start o
 preview's layer, 0.03 to 0.23 to the first frame on the screen. A lens swapped into the running session is no quicker (above). So:
 
 - **The preview's layer is made before the session starts** (`StillCamera.opened`): added to one that runs, it had the session set up
-  again. What it saves is not measured yet; iOS's own stop and start, about 0.3 s, stay.
+  again. Measured on the owner's phone (its own test, 2027-01-01, docs/PHONE-TEST.md): 0.35 to 0.40 s from the tap to the new picture,
+  0.53 at most in 96 changes; iOS's own stop (0.09 to 0.15) and start (0.17 to 0.18) are most of it. The owner: "Almost" quick enough.
+- **The picture in colour is made while the camera opens** (`PhotoModel.start`), not after, and its layer has its size from the start:
+  it drew nothing of the camera's first tenth of a second.
+- **In the dark it was 2.2 s**: a picture nearly all black waited for thirty frames of it before it was shown, at fifteen a second. Four
+  (`StillMonitor`).
 - **The last picture stays, softened, until the next is on the screen** (`PhotoModel.before`), where there was black, then the
   sensor's flat grey; a second at most. "Starting the camera…" is said from 0.8 s.
 - **Single, HDR, Burst and Low light with the same lens are the same camera, and it goes on** (`StillCamera.adopt`): each change of
   mode closed it and opened it again. It is still opened again where the depth is lit for one and not the other (low light takes
   none), for Three cameras and a panorama, and where Fast flash holds the camera ready.
+- **A camera lets go of an exposure held by hand before it takes another format** (`FormatTaken.swift`). The video camera held ISO 12096 in
+  the dark; the photo camera opened after it, whose format ends at 5184, had it set again by iOS with the frame times, which raised,
+  and the app stopped (2027-01-01, in the phone's own test).
 - **Each camera opened chooses its exposure, white and focus itself** (`byItself`), then has what the photo screen holds by hand. A lens
   keeps what was last held on it: the video camera's 2800 K and its focus were the photo camera's after it.
 - **The video camera holds its place until its session has stopped** (`CameraHandover`), as the photo camera did: opened from it, the
@@ -259,6 +267,22 @@ its row of values (Final Cut Camera's two-tap menus); the chosen value tapped ag
 picture shows the exposure as it is set. A shutter alone keeps the light the camera's own exposure aimed at, by the
 ISO; an ISO alone by the shutter. "Aimed at": in the dark the camera's own exposure runs out of shutter and ISO and
 falls short, by `exposureTargetOffset` stops; the hand's exposure makes that up.
+
+**A slow shutter is set up on quick frames** (`ExposureByHand.preview`; the owner, 2027-01-02: "The preview in single with a long shutter
+speed is very difficult to use, it should be possible to set up the shot smoothly, and if someone wanted to, they could switch to a
+preview of the slow shutter below 1/15s"). With a shutter over 1/15 s by hand, a single photo's picture has frames of 1/30 or 1/15 s at
+the ISO that makes them as bright, and past the highest ISO they are shown brighter (`StillCamera.lift`, five stops at most: as noisy
+as that). The shot sets its own exposure as it is taken, takes the first frame that shows it, and the picture has its quick frames
+again. The timer over the picture, there with such a shutter alone, shows it at the shutter's own speed. Not for a series, whose first frames
+are the picture's, nor a panorama.
+
+**A low light photo's picture is as bright as the photo will be** (`ExposureByHand.lowLightLift`; the owner, 2027-01-02: "Exposure
+compensation does not apply to the preview, but it does work to change exposure"): in the dark the camera is at the end of its time
+and its ISO, and a compensation changed nothing it showed. What it falls short by is now made up on the screen, two stops at most,
+which is what frames of a quarter of a second reach.
+
+**The shutter says it is at work** where the middle of the picture had a wheel (the owner, the same day): the button presses in, a light
+goes round it, for as long as a photo and its depth take.
 
 ## The flash
 
@@ -412,6 +436,14 @@ set again on the first frame back, and the frames until the camera says they hav
 recorded; the level shows nothing for a second, nor the peak its start left. In photo mode a shutter, an ISO, a focus or a
 compensation set by hand is set again too: they were lost, and the next photo was the camera's own exposure under the hand's
 numbers. The session's diary says when each was `restored`, and from which frame it was `settledFrom`.
+
+**A tap's exposure with the shutter or the ISO by hand**, in video (`Still/SpotMeter.swift`, `CameraControl`; the owner, 2027-01-02: "With or
+without focus lock, the camera exposes for the most coverage of the frame"). iOS reads the place tapped only while it chooses the whole
+exposure; with a shutter of 180° held, its meter stays the whole picture's. So the place is read from the sensor's frames, one in
+four: how many stops its green is over the whole frame's moves what iOS's meter says, and the ISO glides there as before. The middle,
+by a double tap, is the whole picture. The compensation moves an exposure held by a long press too, at once (it waited for the
+hold to be let go of). And a **lock of the focus does not outlast the camera's screen**, while a shutter, an ISO or a white left by hand
+is said as the camera opens ("As you left it: …"); a tap that finds the focus locked says so.
 
 **The focus slider** (`Capture/FocusSlider.swift`): a tap that focuses brings it at the thumb's edge (Settings, Hand), far at the
 top, near at the foot with the nearest the lens goes. **Auto** stands at its far end and **Lock** at its near one, one of them lit
@@ -782,7 +814,9 @@ Seventeen shots by the owner, sixteen of the main lens and one of the telephoto,
   detail against its own turn (correlation −0.9; none at all with the time as the start) says 0.65 to 1.1 is left, the
   middle one of six shots 0.82. The app asks iOS for no stabilising of these frames. `-photo.steady standard` (or
   `lowLatency`, `previewOptimized`, `auto`) at launch asks for it, to be tried: a shot's notes say what was in force. Settings,
-  Test this phone, Steadying takes three photos each way (docs/PHONE-TEST.md).
+  Test this phone, Steadying takes three photos each way (docs/PHONE-TEST.md). Tried on 2027-01-02, twelve photos: these frames
+  are offered `standard` alone, and with it a frame keeps about 0.6 of the hand's turn across, against about 1.05 with none; but it
+  states no intrinsics then, which the merge reads the turn by. Not used yet.
 - **On a rest the finger was taken for a hand** (0.010 to 0.013 rad/s with it, 0.001 to 0.002 up to it).
 - **By hand 1/2 s was too long**: the main lens's picture moved 2.4 sensels in the middle frame and 3 to 7 in the worst; at
   1/4 s 1.4 and 2.5. Sixteen frames of 1/15 s at ISO 4000 beside eight of 1/2 s at ISO 400, the same view: a plain part's

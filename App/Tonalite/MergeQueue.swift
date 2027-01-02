@@ -14,23 +14,31 @@ final class MergeGate: @unchecked Sendable {
     static let shared = MergeGate()
     private let condition = NSCondition()
     private var shut = false
+    /// Shut for a panorama, for as long as it takes: nothing merges beside it, and its end opens the gate.
+    private var whole = false
     private var opens = Date.distantPast
+    private var merging = 0
+
+    /// A merge begins on its thread, or has ended (ShotMerge.swift); whether one is under way, for Pulse.swift.
+    func merges(_ on: Bool) { condition.withLock { merging += on ? 1 : -1 } }
+    var isMerging: Bool { condition.withLock { merging > 0 } }
 
     /// A capture begins, or has ended: open again a moment later, for the one that may follow at once.
-    func capturing(_ on: Bool) {
+    func capturing(_ on: Bool, whole: Bool = false) {
         condition.lock()
-        shut = on
+        (shut, self.whole) = (on, on && whole)
         if !on { opens = Date().addingTimeInterval(1) }
         condition.broadcast()
         condition.unlock()
     }
 
-    /// Returns when nothing is being taken; after a minute in any case.
+    /// Returns when nothing is being taken; after a minute in any case, but for a panorama.
     func wait() {
-        let end = Date().addingTimeInterval(60)
+        var end = Date().addingTimeInterval(60)
         condition.lock()
         defer { condition.unlock() }
         while Date() < end {
+            if whole { end = Date().addingTimeInterval(60) }
             if shut { _ = condition.wait(until: min(end, Date().addingTimeInterval(0.5))); continue }
             guard Date() < opens else { return }
             _ = condition.wait(until: opens)

@@ -1039,11 +1039,12 @@ and once again after an update that changes the list (`CreditsView.swift`, `Cred
   `text`, its licence's text: vkdt's BSD-2-Clause, colour-science's BSD-3-Clause (as NOTICE has them) and Inter's OFL
   (its `OFL.txt`). Apache-2.0 alone (Tonalité's editor and NLE, ACES) shows the bundled `LICENSE.txt`; NOTICE is
   bundled as `NOTICE.txt` and shown under Tonalité. Published methods and specifications (DNG, OKLab, Jakob and
-  Hanika) are listed as the server lists them, with no text; tools (naga, Temml) are marked "A tool: not shipped".
+  Hanika) are listed as the server lists them, with no text; tools the app is only built with
+  (naga, Temml) are not listed (the owner, 2027-01-02), nor is Adobe, whose converter wrote the DNGs the cameras' numbers are read from.
 - **It can't drift** (TonaliteKit's `CreditsTests`): no Swift package but TonaliteKit; every SPDX licence other than
   Apache-2.0 in a shipped source (App/Tonalite, the package's library targets) is a credited project's; every font
   has its OFL.txt and a Fonts entry; no model, LUT or ICC profile is shipped without teaching the test; a source naming
-  vkdt, colour-science, ACES, Inter, naga, OKLab, Jakob, tonality-editor or tonality-nle has that project listed;
+  vkdt, colour-science, ACES, Inter, OKLab, Jakob, tonality-editor or tonality-nle has that project listed;
   each `text` is NOTICE's (or the font's own); `NOTICE.txt` and `LICENSE.txt` are NOTICE and LICENSE. The `hash` is
   the web's formula (the first 16 hex digits of the SHA-256 of `JSON.stringify` of the projects' `[id, name,
   licence]` and the libraries' `[name, licence]`), so it changes when who or what is credited changes, not with a

@@ -138,6 +138,13 @@ private func phone(yaw: Double, pitch: Double = 0) -> Rotation {
     #expect(abs(extent.low + 47.5 * deg) < 1e-9 && abs(extent.high - 47.5 * deg) < 1e-9)
     // Things 1.2 m away move against the far ones: more shared between frames, and the person told.
     #expect(try #require(plan.parallaxPixels) > 8 && plan.overlap > 0.35)
+    // With no survey, by what the first photo is focused on: the owner's depth photos and panoramas of 2027-01-02, the main lens, which
+    // focuses from 24 cm.
+    #expect(abs(try #require(PanoramaSurvey.focused(lensPosition: 0.639, nearest: 0.24)) - 0.87) < 0.08)
+    #expect(PanoramaSurvey.focused(lensPosition: 0.85, nearest: 0.24) == nil && PanoramaSurvey.focused(lensPosition: 0.5, nearest: 0) == nil)
+    let near = try #require(PanoramaSurvey.focused(lensPosition: 0.69, nearest: 0.24)), close = PanoramaSurvey.overlap(0.35, near: near, focal: 2900, across: 0.95)
+    #expect(near > 1 && near < 1.5 && close.pixels > 40 && abs(close.overlap - 0.55) < 1e-9, "\(near) m, \(close)")
+    #expect(PanoramaSurvey.overlap(0.35, near: 8, focal: 2900, across: 0.95).overlap == 0.35)
     #expect(plan.notes.contains { $0.contains("turn the phone about its camera") })
     // A dim room: the exposure stops where a hand blurs it by a pixel, and the ISO rises instead.
     var dim = PanoramaSurvey()

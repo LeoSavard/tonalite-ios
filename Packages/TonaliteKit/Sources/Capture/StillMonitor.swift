@@ -21,7 +21,11 @@ import Render
 
 public final class StillMonitor: @unchecked Sendable {
     /// Its layer on the way from the main thread to `init`, which only keeps it.
-    public struct Layer: @unchecked Sendable { public let layer: CAMetalLayer }
+    public struct Layer: @unchecked Sendable {
+        public let layer: CAMetalLayer
+        /// Its pictures' size, where it was known as it was made.
+        let size: CGSize?
+    }
 
     /// The picture, as the sensor reads it: the view turns it.
     public let layer: CAMetalLayer
@@ -49,6 +53,8 @@ public final class StillMonitor: @unchecked Sendable {
     /// The layer to give `init`. Made on the main thread, whose loop hands its changes to the screen: made on a
     /// background thread, as the first two versions were, it was drawn thirty times in two seconds and shown never
     /// (measured on the owner's phone, 2026-12-24).
+    ///
+    /// Ready for the frames every camera of the phone gives (4224 × 3024): sized once the first had come, it let that one go.
     @MainActor public static func makeLayer() -> Layer {
         let layer = CAMetalLayer()
         // As the editor's view (PhotoRenderer.attach): what is drawn is the editor's picture.
@@ -62,7 +68,10 @@ public final class StillMonitor: @unchecked Sendable {
         layer.backgroundColor = nil
         // Not hidden: a hidden layer's frames are never shown, and nothing would say that one was.
         layer.opacity = 0.01
-        return Layer(layer: layer)
+        guard let device = MTLCreateSystemDefaultDevice() else { return Layer(layer: layer, size: nil) }
+        let size = CGSize(width: 4224 / 2 / LiveDevelop.scale, height: 3024 / 2 / LiveDevelop.scale)
+        (layer.device, layer.drawableSize) = (device, size)
+        return Layer(layer: layer, size: size)
     }
 
     /// Nil where there is no GPU. Compiles the kernels: call it off the main thread. `say`: the log, each line once. `shown`: its
@@ -75,6 +84,7 @@ public final class StillMonitor: @unchecked Sendable {
             return nil
         }
         (self.say, self.shown, layer) = (say, shown, made.layer)
+        sized = made.size != nil
     }
 
     /// The GPU, for what a look brings to it (a LUT's table).
@@ -103,16 +113,17 @@ public final class StillMonitor: @unchecked Sendable {
     }
 
     /// One frame, on the frames' queue. Skipped while two are still on the GPU.
-    public func draw(_ pb: CVPixelBuffer) {
+    /// `lift`: shown that many stops brighter than it is.
+    public func draw(_ pb: CVPixelBuffer, lift: Double = 0) {
         guard lock.withLock({ () -> Bool in
             if !ended, inFlight >= 2 { spent.skipped += 1 }
             return !ended && inFlight < 2
         }) else { return }
         // Thirty frames a second of textures and command buffers: let go at each, not when the queue pleases.
-        autoreleasepool { develop(pb) }
+        autoreleasepool { develop(pb, lift: lift) }
     }
 
-    private func develop(_ pb: CVPixelBuffer) {
+    private func develop(_ pb: CVPixelBuffer, lift: Double) {
         var attachments = (CVBufferCopyAttachments(pb, .shouldPropagate) as? [String: Any]) ?? [:]
         for (k, v) in (CVBufferCopyAttachments(pb, .shouldNotPropagate) as? [String: Any]) ?? [:] { attachments[k] = v }
         let frame: Btp2Frame
@@ -134,12 +145,12 @@ public final class StillMonitor: @unchecked Sendable {
         self.slot = (slot + 1) % LiveDevelop.slots
         let said = LiveDevelop.Frame(width: frame.width, height: frame.height, black: frame.black, white: frame.white,
                                      cameraToXYZ: frame.cameraToXYZ, gain: frame.gain)
-        guard live.encode(into: cmd, words: words, frame: said, slot: slot) else {
+        guard live.encode(into: cmd, words: words, frame: said, slot: slot, lift: lift) else {
             if first { lock.withLock { size = (0, 0) } }
             return once("no room for \(frame.width) × \(frame.height)")
         }
         let image = live.images[slot]
-        if first {
+        if first, lock.withLock({ !sized || Int(layer.drawableSize.width) != image.width || Int(layer.drawableSize.height) != image.height }) {
             let (drawn, device) = (CGSize(width: image.width, height: image.height), live.gpu.device)
             DispatchQueue.main.async { [self] in
                 (layer.device, layer.drawableSize) = (device, drawn)
@@ -179,15 +190,16 @@ public final class StillMonitor: @unchecked Sendable {
         blit.endEncoding()
         #if !targetEnvironment(simulator)  // which has neither this nor a camera
         to.addPresentedHandler { [weak self] d in
-            // Black but for a hundredth: nothing worth covering the camera's own with, for a second; then it is the
+            // Black but for a hundredth: nothing worth covering the camera's own with, for four frames; then it is the
             // scene that is dark (the front camera in a dark room, the owner's report of 2026-12-28: no picture until
-            // the camera was left and opened again), and the picture is shown as it is.
+            // the camera was left and opened again), and the picture is shown as it is. It was thirty frames, which at the
+            // dark's fifteen a second was two seconds at every change of lens (the phone's own test, 2027-01-01).
             guard let self, d.presentedTime > 0 else { return }
             let darkOnes = self.lock.withLock { () -> Int in
                 self.darkShown = dark < 0.99 ? 0 : self.darkShown + 1
                 return self.darkShown
             }
-            guard dark < 0.99 || darkOnes >= 30 else { return }
+            guard dark < 0.99 || darkOnes >= 4 else { return }
             self.uncover()
         }
         #endif

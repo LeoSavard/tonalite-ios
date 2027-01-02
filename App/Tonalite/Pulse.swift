@@ -82,6 +82,13 @@ final class Pulse: @unchecked Sendable {
             }
             state.unlock()
             news.forEach { Diagnostics.note($0) }
+            // A merge behind the camera works on all there are for what waits, and what waits does: nothing is stuck. Said in a line, not
+            // in two hundred of threads, nine times over (the owner's report, 2027-01-02).
+            if MergeGate.shared.isMerging {
+                let busy = late.filter { $0 == Self.workers[0].name || $0 == Self.workers[2].name }
+                if !busy.isEmpty { Diagnostics.note("busy: a merge has had " + busy.joined(separator: " and ") + " for \(Int(Self.longest)) s") }
+                late.removeAll(where: busy.contains)
+            }
             if !late.isEmpty {
                 Diagnostics.note("STUCK: no answer in \(Int(Self.longest)) s from " + late.joined(separator: ", nor from ") + "; where every thread stands:\n" + Threads.standing())
             }

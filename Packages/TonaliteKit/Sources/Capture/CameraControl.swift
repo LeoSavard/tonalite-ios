@@ -200,11 +200,19 @@ public final class CameraControl {
     private var controls: CameraControls
     private var exposureHeld = false
     private var takeWhiteBalance = false
+    /// Where a tap has the exposure read, as the frame comes, and how many stops that place is over the whole picture
+    /// (SpotMeter.swift): what the camera's own meter says is moved by it while the shutter or the ISO is held by hand.
+    private var spot: CGPoint?
+    private var spotStops = 0.0
+    /// The same place as the camera takes it, for when the exposure is all its own again.
+    private var spotOnSensor: CGPoint?
     /// The last white balance the camera gave (`whiteNow`); daylight before any.
     private var lastWhite: (kelvin: Float, tint: Float) = (5500, 0)
     // On `queue`.
     private var meter: DispatchSourceTimer?
     private var drifts = 0
+    /// The exposure a long press holds, as it was held, and the compensation then.
+    private var heldAt: (duration: CMTime, iso: Float, bias: Float)?
     /// The light last asked of the camera.
     private var lightAsked: Float = 0
     private var lastDriftNote = Date.distantPast
@@ -307,7 +315,9 @@ public final class CameraControl {
         case (nil, nil):
             // The cap is set in the camera's own exposure mode, then held there if a long press held it.
             // Held there already, it is left as it is: another control changed (the focus locked, the white balance).
-            if !(held && cam.exposureMode == .locked) {
+            // So is one moved meanwhile by the compensation.
+            if !(held && (cam.exposureMode == .locked || cam.exposureMode == .custom)) {
+                if cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = lock.withLock { spotOnSensor } ?? CGPoint(x: 0.5, y: 0.5) }
                 if cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
                 cam.activeMaxExposureDuration = longest.map { duration(CMTimeGetSeconds($0)) } ?? .invalid
                 if held, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
@@ -328,6 +338,13 @@ public final class CameraControl {
         // the camera's own a second later, the mode still custom: set once, they do not stay.
         let byHand = shutter != nil || fixedISO != nil
         if byHand, meter == nil {
+            // The place a tap gave the camera's meter stays with it: back to the whole picture, the place read from the frames.
+            if cam.isExposurePointOfInterestSupported, cam.exposurePointOfInterest != CGPoint(x: 0.5, y: 0.5), cam.isExposureModeSupported(.continuousAutoExposure) {
+                let (d, i) = (shutter ?? cam.exposureDuration, fixedISO ?? iso(cam.iso))
+                cam.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+                cam.exposureMode = .continuousAutoExposure
+                cam.setExposureModeCustom(duration: duration(CMTimeGetSeconds(d)), iso: i, completionHandler: nil)
+            }
             let t = DispatchSource.makeTimerSource(queue: queue)
             t.schedule(deadline: .now() + 0.2, repeating: pace.every)
             t.setEventHandler { [weak self] in self?.step() }
@@ -380,7 +397,7 @@ public final class CameraControl {
     /// if the camera has moved from it; the other, if it is the camera's, moved a small part of the way to the meter's
     /// target, so that it glides there rather than steps, and settles rather than hunts.
     private func step() {
-        let (c, held) = lock.withLock { (controls, exposureHeld) }
+        let (c, held, place) = lock.withLock { (controls, exposureHeld, spot == nil ? 0 : spotStops) }
         guard !held, !away else { return metered = nil }
         // Asked, and not taken yet: left to finish its frame (under 24 frames a second).
         guard pace.mayAsk(at: ProcessInfo.processInfo.systemUptime) else { return }
@@ -396,7 +413,8 @@ public final class CameraControl {
         if (shutter == nil) != (fixedISO == nil) {
             let before = metered ?? (fixedISO == nil ? Double(nowISO) : CMTimeGetSeconds(nowDuration))
             var next = before
-            let offset = Double(cam.exposureTargetOffset)
+            // Where a tap asked for it, by that place.
+            let offset = Double(cam.exposureTargetOffset) + place
             if offset.isFinite, abs(offset) > 0.02 {
                 next = before * pow(2, max(-pace.most, min(pace.most, -offset * pace.gain)))
             }
@@ -518,9 +536,18 @@ public final class CameraControl {
     public func setBias(_ stops: Float) {
         queue.async { [self] in
             guard (try? cam.lockForConfiguration()) != nil else { return }
-            cam.setExposureTargetBias(min(max(stops, cam.minExposureTargetBias), cam.maxExposureTargetBias))
-            cam.unlockForConfiguration()
+            defer { cam.unlockForConfiguration() }
+            let asked = min(max(stops, cam.minExposureTargetBias), cam.maxExposureTargetBias)
+            cam.setExposureTargetBias(asked)
             log("control", ["bias": stops])
+            // An exposure held is moved by as much at once, by its ISO and then, where the shutter is the camera's, by its time: the
+            // slider moved and nothing changed until the hold was let go of (the owner, 2027-01-02).
+            guard let was = heldAt, lock.withLock({ exposureHeld }), cam.isExposureModeSupported(.custom) else { return }
+            let by = pow(2, Double(asked - was.bias)), c = lock.withLock { controls }
+            let sensitivity = c.iso > 0 ? was.iso : iso(Float(Double(was.iso) * by))
+            let left = by * Double(was.iso) / Double(sensitivity)
+            let time = c.shutter == .auto ? duration(CMTimeGetSeconds(was.duration) * left, capped: true) : was.duration
+            cam.setExposureModeCustom(duration: duration(CMTimeGetSeconds(time)), iso: sensitivity, completionHandler: nil)
         }
     }
 
@@ -535,19 +562,29 @@ public final class CameraControl {
     /// it), and keep doing so there; with `hold`, then hold the exposure where it settles, and the exposure alone: the
     /// focus has a lock of its own (FocusLock.swift; the owner, 2026-12-28: "I don't want to lock focus and exposure at
     /// the same time"). Not `exposing`: the focus alone, and the exposure as it is, held or not.
-    public func focus(at point: CGPoint, hold: Bool = false, exposing: Bool = true) {
+    /// `inFrame`: the same place as the frames come, where that is another (the front camera's stand).
+    public func focus(at point: CGPoint, inFrame: CGPoint? = nil, hold: Bool = false, exposing: Bool = true) {
         queue.async { [self] in
             let c = lock.withLock { () -> CameraControls in
-                if exposing { exposureHeld = false }
+                if exposing {
+                    exposureHeld = false
+                    // The middle, which a double tap asks for, is the whole picture again.
+                    spot = point == CGPoint(x: 0.5, y: 0.5) ? nil : inFrame ?? point
+                    spotStops = 0
+                    spotOnSensor = spot == nil ? nil : point
+                }
                 return controls
             }
+            if exposing { heldAt = nil }
             guard (try? cam.lockForConfiguration()) != nil else { return }
             if c.focus == .auto {
                 if cam.isFocusPointOfInterestSupported { cam.focusPointOfInterest = point }
                 if cam.isFocusModeSupported(.continuousAutoFocus) { cam.focusMode = .continuousAutoFocus }
             }
-            if exposing, cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
             let cameraExposes = exposing && c.shutter == .auto && c.iso == 0
+            // With the shutter or the ISO by hand the place is read from the frames (`spot`), and the camera's meter stays the whole
+            // picture's: it takes a place only as it chooses the whole exposure.
+            if cameraExposes, cam.isExposurePointOfInterestSupported { cam.exposurePointOfInterest = point }
             if cameraExposes, cam.isExposureModeSupported(.continuousAutoExposure) { cam.exposureMode = .continuousAutoExposure }
             cam.unlockForConfiguration()
             log("control", ["focus": [point.x, point.y], "hold": hold, "exposing": exposing])
@@ -557,11 +594,20 @@ public final class CameraControl {
                 guard (try? cam.lockForConfiguration()) != nil else { return }
                 if cameraExposes, cam.isExposureModeSupported(.locked) { cam.exposureMode = .locked }
                 cam.unlockForConfiguration()
+                heldAt = (cam.exposureDuration, cam.iso, cam.exposureTargetBias)
                 lock.withLock { exposureHeld = true }
                 log("control", ["held": "exposure", "iso": cam.iso, "exposureMs": CMTimeGetSeconds(cam.exposureDuration) * 1000])
             }
         }
     }
+
+    /// Where the frames are to be read for a tap's exposure; nil while nothing of it is by hand, or no place was tapped.
+    var spotToRead: CGPoint? {
+        lock.withLock { !exposureHeld && (controls.shutter != .auto || controls.iso > 0) && !(controls.shutter != .auto && controls.iso > 0) ? spot : nil }
+    }
+
+    /// How many stops that place is over the whole picture, by one frame; the meter goes there over a few of them.
+    func spotRead(_ stops: Double) { lock.withLock { spotStops += (stops - spotStops) * 0.35 } }
 
     // MARK: White balance
 

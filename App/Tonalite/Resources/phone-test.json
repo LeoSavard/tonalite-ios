@@ -80,6 +80,108 @@
    }
   },
   {
+   "id": "slow-preview",
+   "kind": "try",
+   "title": "Setting up a slow shutter",
+   "since": "2027-01-02",
+   "lines": [
+    "Single, a shutter of 1 s. Move the phone: the picture follows.",
+    "Tap the timer over the picture, then take a photo each way."
+   ],
+   "asks": [
+    {
+     "id": "easy",
+     "text": "Is the shot easy to set up now?",
+     "choices": [
+      "Yes",
+      "Almost",
+      "No"
+     ]
+    },
+    {
+     "id": "same",
+     "text": "Is the photo as bright as the picture was?",
+     "choices": [
+      "Yes",
+      "Darker",
+      "Brighter"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "lens": "main",
+    "mode": "single"
+   }
+  },
+  {
+   "id": "video-tap-exposure",
+   "kind": "try",
+   "title": "A tap’s exposure, in video",
+   "since": "2027-01-02",
+   "lines": [
+    "Shutter 180°, ISO auto. Tap something bright, then something dark.",
+    "Press and hold, then move the exposure slider."
+   ],
+   "asks": [
+    {
+     "id": "follows",
+     "text": "Does it expose for what you tap?",
+     "choices": [
+      "Yes",
+      "Too weakly",
+      "Too strongly",
+      "No"
+     ]
+    },
+    {
+     "id": "held",
+     "text": "Does the slider change a held exposure at once?",
+     "choices": [
+      "Yes",
+      "No"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "video"
+   }
+  },
+  {
+   "id": "panorama-close",
+   "kind": "try",
+   "title": "A panorama with something close",
+   "since": "2027-01-02",
+   "lines": [
+    "A panorama with something about a metre away.",
+    "Turn the phone about its camera, and keep it in place."
+   ],
+   "asks": [
+    {
+     "id": "flow",
+     "text": "Does it go from point to point without waiting?",
+     "choices": [
+      "Yes",
+      "A little",
+      "No"
+     ]
+    },
+    {
+     "id": "merge",
+     "text": "Is what is close whole in the merge?",
+     "choices": [
+      "Yes",
+      "Broken at a seam",
+      "Doubled"
+     ]
+    }
+   ],
+   "open": {
+    "screen": "photo",
+    "mode": "panorama"
+   }
+  },
+  {
    "id": "low-light-hand",
    "kind": "try",
    "title": "Low light, by hand",

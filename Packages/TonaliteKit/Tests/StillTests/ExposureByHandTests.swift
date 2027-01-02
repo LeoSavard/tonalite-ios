@@ -2,6 +2,7 @@
 // Part of Tonalité for iPhone: https://github.com/LeoSavard/tonalite-ios
 // An exposure set by hand stays (Sources/Still/ExposureByHand.swift): the owner's long exposures of 2026-12-29, their numbers.
 
+import Foundation
 import Testing
 
 @testable import Still
@@ -40,4 +41,28 @@ struct ExposureByHandTests {
         #expect(ExposureByHand.words(ofNotes: ["depth: none", note]) == "The camera stopped after 1 of 8 frames. The photo has those; try again for all of it.")
         #expect(ExposureByHand.words(ofNotes: ["stopped short: 2 frames of 4"]) == nil)
     }
+}
+
+/// A shot of a second is set up on frames of 1/30 or 1/15 s as bright as it will be (the owner, 2027-01-02).
+@Test func aSlowShutterIsSetUpOnQuickFrames() {
+    let isos = 50.0...5000.0
+    for (seconds, iso) in [(1.0, 50.0), (0.5, 100), (2, 80), (0.25, 400), (4, 200), (8, 1600), (0.1, 50)] {
+        let p = ExposureByHand.preview(light: seconds * iso, isos: isos)
+        #expect(p.seconds <= ExposureByHand.smooth + 1e-9 && isos.contains(p.iso))
+        // 8 s at ISO 1600 is further past the ISO than the picture is lifted.
+        #expect(abs(log2(p.seconds * p.iso / (seconds * iso)) + p.lift) < 1e-6 || p.lift == 5, "\(seconds) s at \(iso)")
+    }
+    // As short as the ISO allows, and lifted only past it.
+    #expect(ExposureByHand.preview(light: 50, isos: isos).seconds == 1.0 / 30)
+    #expect(ExposureByHand.preview(light: 200, isos: isos).seconds == 1.0 / 15)
+    #expect(ExposureByHand.preview(light: 1000, isos: isos).lift > 1.5)
+    #expect(ExposureByHand.preview(light: 1e9, isos: isos).lift == 5)
+}
+
+@Test func aLowLightPictureIsShownAsBrightAsItsPhoto() {
+    #expect(ExposureByHand.lowLightLift(offset: -1.2, atItsEnd: true) == 1.2)
+    #expect(ExposureByHand.lowLightLift(offset: -6, atItsEnd: true) == 2)
+    // The camera still finding its exposure, or over its aim: as it is.
+    #expect(ExposureByHand.lowLightLift(offset: -1.2, atItsEnd: false) == 0)
+    #expect(ExposureByHand.lowLightLift(offset: 0.5, atItsEnd: true) == 0 && ExposureByHand.lowLightLift(offset: .nan, atItsEnd: true) == 0)
 }

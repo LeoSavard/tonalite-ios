@@ -109,6 +109,8 @@ final class ShotMerge {
         defer { step = nil }
         do {
             let out = try await MergeLeave.thread(behind && !watched ? .utility : .userInitiated) {
+                MergeGate.shared.merges(true)
+                defer { MergeGate.shared.merges(false) }
                 if behind { MergeGate.shared.wait() }
                 leave.wait()
                 let out: Merge.Outcome = switch kind {

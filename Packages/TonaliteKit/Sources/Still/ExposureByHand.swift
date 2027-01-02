@@ -36,6 +36,29 @@ public enum ExposureByHand {
         return placed.map { time >= $0 } ?? false
     }
 
+    /// The longest a frame of the picture on the screen is while a shot is set up: longer, it follows the phone in jumps (the owner,
+    /// 2027-01-02: "The preview in single with a long shutter speed is very difficult to use, it should be possible to set up the shot
+    /// smoothly, and if someone wanted to, they could switch to a preview of the slow shutter below 1/15s").
+    public static let smooth = 1.0 / 15
+
+    /// What the screen's frames are exposed at for a shot of `light` (its seconds times its ISO) that takes longer than `smooth`: as
+    /// short as the camera's ISO allows, and how many stops brighter they are to be shown, for what the ISO does not reach.
+    public static func preview(light: Double, isos: ClosedRange<Double>) -> (seconds: Double, iso: Double, lift: Double) {
+        let light = max(light, 1e-9)
+        for seconds in [smooth / 2, smooth] where light / seconds <= isos.upperBound {
+            // So little light that the lowest ISO is too much: a shorter frame.
+            return light / seconds >= isos.lowerBound ? (seconds, light / seconds, 0) : (light / isos.lowerBound, isos.lowerBound, 0)
+        }
+        return (smooth, isos.upperBound, min(log2(light / smooth / isos.upperBound), 5))
+    }
+
+    /// How many stops brighter than its frames a low light shot will be, and its picture is shown: the stops the camera falls short of
+    /// its aim, the compensation counted, once it is at the end of its time and its ISO; its frames of a quarter of a second
+    /// reach two of them. (The compensation changed the photo and not the picture: the owner, 2027-01-02.)
+    public static func lowLightLift(offset: Double, atItsEnd: Bool) -> Double {
+        atItsEnd && offset.isFinite ? min(max(-offset, 0), 2) : 0
+    }
+
     /// How long without a frame, of any exposure, the camera has stopped: three of the frames asked for, and what a change takes.
     public static func patience(frameSeconds: Double) -> Double { 3 * max(frameSeconds, 1.0 / 30) + 2 }
 

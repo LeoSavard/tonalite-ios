@@ -132,9 +132,10 @@ public final class LiveDevelop: @unchecked Sendable {
         set { lock.withLock { if abs(newValue / bright - 1) > 0.02 { bright = max(1, newValue) } } }
     }
 
-    /// `frame` developed into `images[slot]`; its rows' 32-bit words are `words`. False where there was no memory for it.
+    /// `frame` developed into `images[slot]`; its rows' 32-bit words are `words`. `lift`: as if it had had that many stops more light.
+    /// False where there was no memory for it.
     @discardableResult
-    public func encode(into commands: MTLCommandBuffer, words: MTLTexture, frame: Frame, slot: Int) -> Bool {
+    public func encode(into commands: MTLCommandBuffer, words: MTLTexture, frame: Frame, slot: Int, lift: Double = 0) -> Bool {
         guard fit(frame), let working, images.indices.contains(slot), let encoder = commands.makeComputeCommandEncoder() else { return false }
         let (look, key) = lock.withLock {
             (wanted, Key(changes: changes, headroom: bright, camera: wanted.recipe.readsCamera ? frame.cameraToXYZ : nil))
@@ -146,7 +147,7 @@ public final class LiveDevelop: @unchecked Sendable {
             toWorking = (frame.cameraToXYZ, camera.proxyMatrix(developed: false))
         }
         guard let matrix = toWorking?.matrix else { return false }
-        let gain = Double(max(frame.gain, 0))
+        let gain = Double(max(frame.gain, 0)) * pow(2, lift)
         func column(_ c: Int) -> SIMD4<Float> { SIMD4(Float(matrix[0, c] * gain), Float(matrix[1, c] * gain), Float(matrix[2, c] * gain), 0) }
         var u = Uniforms(m0: column(0), m1: column(1), m2: column(2), scale: UInt32(Self.scale), black: frame.black,
                          range: max(frame.white - frame.black, 1), dark: 1 / 512)
