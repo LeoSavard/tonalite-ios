@@ -101,4 +101,32 @@ final class HorizonCrawl: XCTestCase {
         app.buttons["photo.iso.auto"].tap()
         XCTAssertTrue(glyph.waitForExistence(timeout: 5))
     }
+
+    /// A slow shutter has a timer beside it, which shows the picture at the shutter's own speed; any other has none (the owner,
+    /// 2027-01-02: "it should be possible to set up the shot smoothly").
+    @MainActor
+    func testASlowShutterHasItsTimer() {
+        continueAfterFailure = false
+        let app = launch(0, 0)
+        let shutter = app.buttons["photo.shutterSpeed"], timer = app.buttons["photo.slowPreview"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 20), "no Shutter\n\(app.debugDescription)")
+        func choose(_ id: String) {
+            shutter.tap()
+            let value = app.buttons[id]
+            XCTAssertTrue(value.waitForExistence(timeout: 5), "no \(id)")
+            for _ in 0..<8 where !value.isHittable { app.scrollViews.containing(.button, identifier: id).firstMatch.swipeLeft() }
+            value.tap()
+        }
+        choose("photo.shutterSpeed.1/250")
+        XCTAssertFalse(timer.waitForExistence(timeout: 2), "a timer for a quick shutter")
+        choose("photo.shutterSpeed.2 s")
+        XCTAssertTrue(timer.waitForExistence(timeout: 5), "no timer for a slow shutter")
+        XCTAssertFalse(timer.isSelected, "the picture is at the shutter's speed without being asked")
+        keep(app, "Photo a slow shutter")
+        timer.tap()
+        XCTAssertTrue(timer.isSelected, "the timer does not answer")
+        timer.tap()
+        choose("photo.shutterSpeed.auto")
+        XCTAssertTrue(timer.waitForNonExistence(timeout: 5), "the timer stays")
+    }
 }
